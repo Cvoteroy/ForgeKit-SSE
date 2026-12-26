@@ -31,8 +31,8 @@ pub struct Frame {
 
 pub struct Player {
     nif: Nif,
-    /// Формы сцены и их материалы из файла.
-    shapes: Vec<(At, Material)>,
+    /// Формы сцены, их материалы из файла и место.
+    shapes: Vec<(At, Material, Transform)>,
     clouds: Vec<Cloud>,
     /// Контроллеры, которые работают сами, без последовательности.
     free: Vec<usize>,
@@ -46,7 +46,7 @@ pub struct Player {
 }
 
 /// Модель показывается уже «разгоревшейся»: дым и искры успели вылететь.
-const WARM: f32 = 2.0;
+pub(crate) const WARM: f32 = 2.0;
 const STEP: f32 = 1.0 / 30.0;
 
 #[derive(Default)]
@@ -83,7 +83,7 @@ impl Player {
             (long + life).clamp(0.2, 30.0)
         });
         let clouds: Vec<Cloud> = s.meshes.iter().filter(|m| m.at.cloud).filter_map(|m| Cloud::new(&nif, m.at.block)).collect();
-        let mut p = Player { shapes: s.meshes.iter().map(|m| (m.at, m.material.clone())).collect(), clouds, free, sequence: None, once, now: f32::MAX, held: HashMap::new(), nif };
+        let mut p = Player { shapes: s.meshes.iter().map(|m| (m.at, m.material.clone(), m.world)).collect(), clouds, free, sequence: None, once, now: f32::MAX, held: HashMap::new(), nif };
         // Размер вспышки виден в середине.
         let f = p.at(once.unwrap_or(0.0) * 0.4, ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]));
         for (m, x) in s.meshes.iter_mut().zip(&f.states).filter(|x| x.0.at.cloud) {
@@ -143,7 +143,8 @@ impl Player {
         let n = self.controllers(to);
         let (at, spots) = walk(&self.nif, &n.moved, &n.shown, &self.held);
         let spots: HashMap<usize, &Spot> = spots.iter().map(|s| (s.block, s)).collect();
-        let states = self.shapes.iter().map(|(a, m)| {
+        let states = self.shapes.iter().map(|(a, m, home)| {
+            if a.own { return State { world: *home, seen: true, billboard: None, material: None, cut: None, quads: None } }
             let s = spots.get(&a.block);
             if a.wire {
                 let w = at.get(a.block).copied().flatten();

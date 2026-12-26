@@ -1,10 +1,14 @@
 //! Главное окно: дерево типов, таблица записей, форма, сравнение, ссылки, проверка.
 pub mod assist;
+pub mod basics;
+mod bodies;
+pub mod boughs;
 mod cells;
 pub mod checks;
 mod code;
 pub mod copies;
 pub mod faces;
+pub mod flat;
 pub mod lod;
 mod loot;
 pub mod deeds;
@@ -23,6 +27,9 @@ pub mod proctree;
 mod quest;
 mod refs;
 mod scene;
+pub mod screen;
+pub mod skies;
+pub mod stars;
 mod story;
 pub mod texts;
 pub mod voice;
@@ -51,6 +58,7 @@ use fk_core::schema::{schema, RecordDef};
 use fk_core::session::*;
 use fk_core::tree::{self, Decoded};
 use fk_core::{env, sig_str, Sig};
+use dock::Pane;
 use keys::Cmd;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -126,6 +134,13 @@ enum AskKind {
     Cell(Option<Key>),
     World,
     Region,
+    /// Новая анимация или путь камеры: родитель и предыдущая.
+    Bough(Sig, Option<Key>, Option<Key>),
+    Weather,
+    /// Новый эффект экрана.
+    Screen,
+    /// Новый перк в дерево навыка.
+    Perk(Key, [f32; 2]),
     Script,
 }
 impl Ask {
@@ -182,6 +197,11 @@ pub struct Editor {
     pub keymap: keys::Keys,
     pub maps: relief::Maps,
     pub wide: wide::Wide,
+    pub stars: stars::Stars,
+    pub boughs: boughs::Boughs,
+    pub basics: basics::Basics,
+    pub screens: screen::Screens,
+    pub skies: skies::Skies,
     pub general: options::General,
     cmp_cache: Option<(Key, u64, Vec<(String, Vec<Option<String>>)>, bool)>,
     cmp_diff: bool,
@@ -249,7 +269,7 @@ impl Editor {
             s, query: String::new(), scope: Scope::Cat(t!("Предметы")), sort: (0, false), view: vec![], view_key: None,
             cells: HashMap::new(), cells_rev: (Scope::All, 0), counts: (u64::MAX, HashMap::new()), sel: HashSet::new(), anchor: 0, current: None,
             back: vec![], fwd: vec![], scroll_to: None, tab: Tab::Fields, show_empty: false, field_filter: String::new(),
-            refs: RefState::Building(rx), ref_cache: None, loot: Default::default(), deeds: None, pile: None, checks: Default::default(), keymap: keys::Keys::load(), maps: Default::default(), wide: Default::default(), general: Default::default(), cmp_cache: None, cmp_diff: true, picker: None, procs: Default::default(), ref_picker: None, names: Default::default(), create: None, bulk: None, renum: None, script: None, manager: Default::default(), alias_uses: None, lib: None, lib_rx: None, mode: Mode::Table, ask: None, qw: Default::default(), code: Default::default(), story: Default::default(), decs: (0, HashMap::new()), nested: None, nested_q: String::new(), meta: None,
+            refs: RefState::Building(rx), ref_cache: None, loot: Default::default(), deeds: None, pile: None, checks: Default::default(), keymap: keys::Keys::load(), maps: Default::default(), wide: Default::default(), stars: Default::default(), boughs: Default::default(), basics: Default::default(), screens: Default::default(), skies: Default::default(), general: Default::default(), cmp_cache: None, cmp_diff: true, picker: None, procs: Default::default(), ref_picker: None, names: Default::default(), create: None, bulk: None, renum: None, script: None, manager: Default::default(), alias_uses: None, lib: None, lib_rx: None, mode: Mode::Table, ask: None, qw: Default::default(), code: Default::default(), story: Default::default(), decs: (0, HashMap::new()), nested: None, nested_q: String::new(), meta: None,
             confirm: None, help: false, options: false, copies: Default::default(), pack: Default::default(), faces: Default::default(), lod: Default::default(), voice: Default::default(), texts: Default::default(), audio: None, sounds: Default::default(), issues: None, msg, focus_search: false, last_edit: Instant::now(), quit: false, leave: false, form_width: 0.0,
         };
         e.s.rules = options::load();
@@ -685,6 +705,16 @@ impl Editor {
                 for p in wide::Page::ALL { if item(ui, true, &format!("{}…", p.title()), "") { self.open_wide(p) } }
                 if item(ui, true, t!("Дальняя земля (LOD)…"), "") { self.open_lod() }
             });
+            ui.menu_button(t!("Игра"), |ui| {
+                if item(ui, true, t!("Навыки и перки…"), "") { self.open_stars(None) }
+                if item(ui, true, t!("Анимации…"), "") { self.open_boughs(*b"IDLE", None) }
+                if item(ui, true, t!("Пути камеры…"), "") { self.open_boughs(*b"CPTH", None) }
+                if item(ui, true, t!("Объекты по умолчанию…"), "") { self.basics.open = true }
+                ui.separator();
+                if item(ui, true, t!("Лицо и мимика"), "") { self.open_mimics() }
+                if item(ui, true, t!("Погода…"), "") { self.open_skies(None) }
+                if item(ui, true, t!("Эффекты экрана…"), "") { self.open_screen(None) }
+            });
             ui.menu_button(t!("Вид"), |ui| self.view_menu(ui));
             ui.menu_button(t!("Проверить"), |ui| {
                 if item(ui, true, t!("Активный плагин"), &keys.text(Cmd::Validate)) {
@@ -947,17 +977,20 @@ impl Editor {
 
     fn record(&mut self, ui: &mut Ui) {
         let Some((k, _, p, h, dec, def)) = self.current.and_then(|k| self.decoded(k)) else {
-            ui.centered_and_justified(|ui| ui.weak(t!("Выберите запись в таблице\n\nCtrl+N — создать · Ctrl+F — поиск · F1 — справка")));
+            let keys = self.bound();
+            let v: Vec<String> = [(Cmd::Create, t!("создать")), (Cmd::Search, t!("поиск")), (Cmd::Help, t!("справка"))].iter().filter(|x| !keys.of(x.0).is_empty()).map(|x| format!("{} — {}", keys.text(x.0), x.1)).collect();
+            ui.centered_and_justified(|ui| ui.weak(format!("{}\n\n{}", t!("Выберите запись в таблице"), v.join(" · "))));
             return;
         };
         let editable = schema().editable(h.sig);
         let mine = p == self.s.active.idx;
+        let keys = self.bound();
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(!self.back.is_empty(), egui::Button::new("◀").small()).on_hover_text(t!("Назад (Alt+←)")).clicked() {
+            if ui.add_enabled(!self.back.is_empty(), egui::Button::new("◀").small()).on_hover_text(keys.tip(t!("Назад по истории"), Cmd::Back)).clicked() {
                 self.nav(true);
             }
-            if ui.add_enabled(!self.fwd.is_empty(), egui::Button::new("▶").small()).on_hover_text(t!("Вперёд (Alt+→)")).clicked() {
+            if ui.add_enabled(!self.fwd.is_empty(), egui::Button::new("▶").small()).on_hover_text(keys.tip(t!("Вперёд по истории"), Cmd::Forward)).clicked() {
                 self.nav(false);
             }
             let r = self.s.row(k);
@@ -1104,6 +1137,21 @@ impl Editor {
         self.ref_card(ui, k);
         if sig == *b"PERK" {
             self.perk_choices(ui, k);
+        }
+        if sig == *b"RACE" {
+            self.phoneme_card(ui, k);
+            self.tint_card(ui, k);
+        }
+        if sig == *b"IMGS" {
+            self.grade_card(ui, k);
+        }
+        if sig == *b"BPTD" {
+            self.bones_card(ui, k);
+        }
+        // Записи, у которых есть своё окно с картинкой.
+        let window = match &sig { b"AVIF" => t!("Показать дерево перков"), b"IDLE" => t!("Показать в дереве анимаций"), b"CPTH" => t!("Показать в дереве путей камеры"), b"DOBJ" => t!("Показать таблицей"), b"WTHR" => t!("Показать таблицей по времени суток"), b"IMAD" => t!("Показать на шкале времени"), _ => "" };
+        if !window.is_empty() && ui.button(window).clicked() {
+            match &sig { b"AVIF" => self.open_stars(Some(k)), b"DOBJ" => self.basics.open = true, b"WTHR" => self.open_skies(Some(k)), b"IMAD" => self.open_screen(Some(k)), _ => self.open_boughs(sig, Some(k)) }
         }
         if matches!(&sig, b"LVLI" | b"LVLN" | b"LVSP" | b"CONT" | b"OTFT" | b"NPC_") {
             self.loot_card(ui, k);
@@ -1364,6 +1412,11 @@ impl Editor {
             AskKind::Cell(_) => t!("Копия ячейки"),
             AskKind::World => t!("Новый мир"),
             AskKind::Region => t!("Новый регион"),
+            AskKind::Perk(..) => t!("Новый перк"),
+            AskKind::Weather => t!("Новая погода"),
+            AskKind::Screen => t!("Новый эффект экрана"),
+            AskKind::Bough(s, ..) if s == *b"IDLE" => t!("Новая анимация"),
+            AskKind::Bough(..) => t!("Новый путь камеры"),
             AskKind::Script => t!("Новый скрипт"),
         };
         let script = matches!(a.kind, AskKind::Script);
@@ -1421,6 +1474,10 @@ impl Editor {
                 Some(k)
             }),
             AskKind::Region => self.new_region(&name),
+            AskKind::Bough(s, up, after) => self.s.sprout(s, &name, up, after).map(|k| { self.open_boughs(s, Some(k)); Some(k) }),
+            AskKind::Weather => self.s.create(*b"WTHR", &name).map(|k| { self.open_skies(Some(k)); Some(k) }),
+            AskKind::Screen => self.s.create(*b"IMAD", &name).map(|k| { self.open_screen(Some(k)); Some(k) }),
+            AskKind::Perk(skill, at) => self.s.create(*b"PERK", &name).map(|k| { self.add_star(skill, k, at); Some(k) }),
             AskKind::World => self.s.create_world(&name).map(|k| {
                 self.cells_view.world = Some(k);
                 self.world.open(fk_core::stage::Area::Outside(k, (0, 0)), None);
@@ -1449,7 +1506,8 @@ impl Editor {
                 move |e: &mut Editor, r: anyhow::Result<BulkReport>| match r {
                     Ok(r) => {
                         e.last_edit = Instant::now() - Duration::from_secs(1);
-                        e.say(tf!("Изменено: {}, без изменений: {}. Отмена — Ctrl+Z", r.changed, r.skipped), false);
+                        let z = e.undo_key();
+                        e.say(tf!("Изменено: {}, без изменений: {}. Отмена — {z}", r.changed, r.skipped), false);
                     }
                     Err(x) => {
                         b.err = Some(format!("{x:#}"));
@@ -1552,6 +1610,7 @@ impl Editor {
             }
         }
         if let Some(mut c) = self.create.take() {
+            let copy = self.bound().aside(Cmd::Duplicate);
             let mut open = true;
             let mut go = false;
             egui::Window::new(t!("Новая запись")).open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
@@ -1593,7 +1652,7 @@ impl Editor {
                         ui.weak(t!("Без скелета, движений и частей тела раса в игре не работает: их нужно задать самим."));
                     }
                 }
-                ui.weak(t!("Быстрее бывает продублировать похожую запись: Ctrl+D"));
+                ui.weak(tf!("Быстрее бывает продублировать похожую запись{copy}"));
                 if let Some(e) = &c.err {
                     ui.colored_label(ERR, e);
                 }
@@ -1738,6 +1797,12 @@ impl Editor {
         self.checks_window(ctx);
         self.relief_window(ctx);
         self.wide_window(ctx);
+        self.recipe_window(ctx);
+        self.stars_window(ctx);
+        self.boughs_window(ctx);
+        self.basics_window(ctx);
+        self.screen_window(ctx);
+        self.skies_window(ctx);
         self.copies_window(ctx);
         self.pack_window(ctx);
         self.texts_window(ctx);

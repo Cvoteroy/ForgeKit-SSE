@@ -1,6 +1,6 @@
 //! Сборка головы по записи: морфы, текстуры, кости, окраска.
 mod common;
-use common::{part, tri};
+use common::{dolly, part, slab, tri, tripod};
 use fk_core::face::{Bit, Face, Layer};
 use fk_model::assets::Assets;
 use fk_model::dds::{Format, Texture};
@@ -69,6 +69,12 @@ fn a_head_is_built_by_the_record() {
     let mut g = f.clone();
     g.sliders[0] = -1.0;
     assert!((apart(&b.nif, &shop.head(&g).unwrap().nif).unwrap() - 0.5).abs() < 1e-4);
+    // Мимика берётся из того же файла, что худоба: звук «Aah» сдвигает лицо, волосам двигаться нечем.
+    assert_eq!(shop.mimics(&f), ["Aah"]);
+    let said = Face { mimic: vec![("Aah".into(), 0.5), ("Нет такого".into(), 1.0)], ..f.clone() };
+    let n = Nif::read(&shop.head(&said).unwrap().nif).unwrap();
+    let x: Vec<f32> = n.blocks.iter().filter_map(|b| if let Block::Shape(s) = b { Some(s.verts.pos[0][0]) } else { None }).collect();
+    assert!((x[0] - (want[0] + 45.0)).abs() < 1e-3 && x[1] == 0.0, "{x:?}");
     g.bits.pop();
     assert_eq!(apart(&b.nif, &shop.head(&g).unwrap().nif), None);
 }
@@ -99,4 +105,35 @@ fn the_tint_is_layered_and_packed_like_the_games_own() {
     assert_eq!((p.format, p.width, p.mips), (Format::Bc3, SIDE, 9));
     let far = p.pixels().unwrap().iter().zip(&dots).map(|(p, q)| (0..4).map(|i| p[i].abs_diff(q[i])).max().unwrap()).max().unwrap();
     assert!(far <= 6, "сжатие ушло на {far}");
+}
+
+#[test]
+fn a_camera_shot_is_followed_from_start_to_end() {
+    use fk_model::way::Way;
+    let w = Way::of(Nif::read(&dolly([0.0, -200.0, 100.0], [100.0, 0.0, 100.0], 2.0)).unwrap()).expect("узел камеры найден");
+    assert_eq!((w.name.as_str(), w.long, w.keys.len()), ("Camera01", 2.0, 61));
+    let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.5);
+    assert!(near(w.keys[0].t, [0.0, -200.0, 100.0]) && near(w.keys[30].t, [50.0, -100.0, 100.0]) && near(w.keys[60].t, [100.0, 0.0, 100.0]), "{:?} {:?} {:?}", w.keys[0].t, w.keys[30].t, w.keys[60].t);
+    // Неподвижные камеры игры — файл с одним узлом, и «camera» в его имени бывает не всегда: Base.nif, ExportCam.
+    let w = Way::of(Nif::read(&tripod("Base", [0.0, -90.0, 110.0])).unwrap()).expect("единственный узел файла и есть камера");
+    assert_eq!((w.name.as_str(), w.keys.iter().all(|k| k.t == [0.0, -90.0, 110.0])), ("Base", true));
+    // В обычной модели камеры нет.
+    assert!(Way::of(Nif::read(&slab()).unwrap()).is_none());
+}
+/// Начерченное программой (путь камеры, метка кости) стоит на месте и видно, даже когда модель движется.
+#[test]
+fn what_the_editor_draws_is_seen_in_a_moving_model() {
+    use fk_model::nif::Transform;
+    use fk_model::play::Player;
+    use fk_model::scene::Scene;
+    let n = Nif::read(&dolly([0.0, -200.0, 100.0], [100.0, 0.0, 100.0], 2.0)).unwrap();
+    let mut s = Scene::new(&n);
+    let at = Transform { t: [5.0, 6.0, 7.0], ..Default::default() };
+    s.sketch("метка", at, vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[0, 1, 2]], [1.0; 4], Default::default());
+    let mut p = Player::new(n, &mut s).expect("узел движется");
+    for t in [0.0, 1.0] {
+        let f = p.at(t, ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]));
+        let m = f.states.last().unwrap();
+        assert!(m.seen && m.world.t == at.t, "{t}: {:?} {}", m.world.t, m.seen);
+    }
 }

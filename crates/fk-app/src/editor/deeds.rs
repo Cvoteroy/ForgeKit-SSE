@@ -161,9 +161,9 @@ impl Editor {
         if word { self.picker = Some(Picker::new(Target::DeedWord, &[*b"KYWD"])) }
         if open { self.deeds = Some(w) }
         if let Some(b) = go {
-            let n = keys.len();
-            self.run(t!("Действие над объектами"), n, move |s| s.batch(&keys, &b), |e, r| {
-                let text = r.as_ref().ok().map(|o| if o.skipped > 0 { tf!("Изменено: {}, пропущено: {} — им это не подходит. Отмена — Ctrl+Z", o.changed, o.skipped) } else { tf!("Изменено: {}. Отмена — Ctrl+Z", o.changed) });
+            let (n, z) = (keys.len(), self.undo_key());
+            self.run(t!("Действие над объектами"), n, move |s| s.batch(&keys, &b), move |e, r| {
+                let text = r.as_ref().ok().map(|o| if o.skipped > 0 { tf!("Изменено: {}, пропущено: {} — им это не подходит. Отмена — {z}", o.changed, o.skipped) } else { tf!("Изменено: {}. Отмена — {z}", o.changed) });
                 e.done(r, |_| text);
             });
         }

@@ -41,13 +41,19 @@ impl Assist {
     pub fn close(&mut self) {
         self.open = false;
     }
-    /// Клавиши списка. Вызывается перед показом поля.
-    pub fn before(&mut self, ui: &Ui, id: egui::Id, text: &mut String) -> Before {
+    /// Клавиши списка. Вызывается перед показом поля; `keys` — чем просят подсказку.
+    pub fn before(&mut self, ui: &Ui, id: egui::Id, text: &mut String, keys: &super::keys::Bound) -> Before {
+        // Esc закрывает список. Курсор egui забрал у поля ещё до этого, в начале кадра: возвращаем.
+        if self.open && self.id == Some(id) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, K::Escape)) {
+            self.open = false;
+            ui.memory_mut(|m| m.request_focus(id));
+            return Before::Nothing;
+        }
         if !ui.memory(|m| m.has_focus(id)) {
             if self.id == Some(id) { self.open = false }
             return Before::Nothing;
         }
-        if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, K::Space)) {
+        if keys.hit(ui.ctx(), Cmd::Suggest) {
             (self.asked, self.seen) = (true, None);
             return Before::Nothing;
         }
@@ -56,7 +62,6 @@ impl Assist {
         }
         let n = self.help.tips.len();
         let hit = |k: K| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        if hit(K::Escape) { self.open = false; return Before::Nothing }
         if hit(K::ArrowDown) { (self.cur, self.scroll) = ((self.cur + 1) % n, true) }
         if hit(K::ArrowUp) { (self.cur, self.scroll) = ((self.cur + n - 1) % n, true) }
         let Some(at) = Assist::cursor(ui.ctx(), id) else { return Before::Nothing };

@@ -321,9 +321,10 @@ impl Editor {
     pub fn lay_map(&mut self) {
         let (Some(w), Some(m), was, how) = (self.maps.world, self.maps.map.clone(), self.maps.was.clone(), self.maps.lay) else { return };
         self.run(t!("Карта высот"), usize::MAX, move |s| s.lay_relief(w, &m, was.as_ref(), how), |e, r| {
+            let z = e.undo_key();
             let text = |l: &Laid| {
                 if l.cells == 0 { return t!("Карта не отличается от земли мира").to_string() }
-                let mut t = tf!("Земля записана: ячеек {}, из них новых {}. Отмена — Ctrl+Z", l.cells, l.new);
+                let mut t = tf!("Земля записана: ячеек {}, из них новых {}. Отмена — {z}", l.cells, l.new);
                 if l.cut > 0 { t += &tf!(". Слишком крутых точек опущено: {}", l.cut) }
                 t + t!(". Навмеш, наибольшие высоты и дальняя земля остались прежними: обновите их")
             };

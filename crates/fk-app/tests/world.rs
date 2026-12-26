@@ -809,6 +809,11 @@ fn weather_and_hour_reach_the_picture() {
     t.sync();
     assert!(Arc::ptr_eq(last(&mut t).weather.as_ref().unwrap(), s.weather.as_ref().unwrap()));
     t.key(Modifiers::NONE, K::Y);
+    // Листва выключается отдельно от деревьев.
+    t.key(Modifiers::NONE, K::V);
+    t.drawn("без листвы", |v| !v.sight.leaves && v.sight.grass);
+    t.key(Modifiers::NONE, K::V);
+    t.drawn("листва вернулась", |v| v.sight.leaves);
     t.key(Modifiers::NONE, K::Num8);
     t.drawn("без неба и травы", |v| !v.sight.sky && !v.sight.grass);
     let s = last(&mut t);
@@ -1924,4 +1929,162 @@ fn water_flow_is_painted_undone_and_saved() {
     let spare = fk_core::env::config_dir().join("backups").join("Flow");
     fn count(d: &std::path::Path) -> usize { std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| if e.path().is_dir() { count(&e.path()) } else { 1 }).sum() }
     assert_eq!(count(&spare), 1, "прежняя картинка соседа — в копиях");
+}
+
+/// Кнопки «сетка от объекта» и «Указать в окне мира» ждут щелчка в любом режиме, и режим от него не меняется.
+#[test]
+fn an_object_is_pointed_at_in_any_mode() {
+    use fk_app::Tool;
+    let mut t = T::opened();
+    let v = t.crates();
+    for tool in [Tool::Nav, Tool::Land, Tool::Region] {
+        t.ed().world.tool = tool;
+        t.steps(2);
+        t.h.get_by_label("сетка мира").click();
+        t.steps(2);
+        let on = t.on([60.0, 0.0, 32.0]);
+        t.click(on, PointerButton::Primary, 1);
+        assert_eq!((t.ed().world.snap_to, t.ed().world.tool), (Some(v[1]), tool), "сетка: {tool:?}");
+        // Второй щелчок — уже обычный для этого режима: выбор объектов он не меняет.
+        t.click(on, PointerButton::Primary, 1);
+        assert!(t.ed().world.picked.is_empty());
+        t.h.get_by_label_contains("сетка от:").click();
+        t.steps(2);
+        assert_eq!(t.ed().world.snap_to, None);
+        // Esc отменяет ожидание, а не режим.
+        t.h.get_by_label("сетка мира").click();
+        t.steps(2);
+        let c = t.canvas().center();
+        t.h.event(egui::Event::PointerMoved(c));
+        t.key(Modifiers::NONE, K::Escape);
+        assert!(t.h.query_by_label("сетка мира").is_some() && t.ed().world.tool == tool, "Esc: {tool:?}");
+    }
+    // То же для поля записи: «Включается вместе с» указывается прямо из режима навмеша.
+    t.ed().world.tool = Tool::Nav;
+    t.ed().open(v[0]);
+    t.ed().show_pane(fk_app::Pane::Record);
+    t.steps(3);
+    t.ed().s.edit(v[0], &[EOp::Add("EnableParent".into())]).unwrap();
+    t.steps(3);
+    t.h.query_all_by_label("— не задано —").next().unwrap().click();
+    t.steps(3);
+    t.h.get_by_label("Указать в окне мира").click();
+    t.steps(3);
+    t.sync();
+    let on = t.on([60.0, 0.0, 32.0]);
+    t.click(on, PointerButton::Primary, 1);
+    assert_eq!(t.ed().s.placed(v[0]).unwrap().enable, Some((v[1], 0)));
+    assert_eq!(t.ed().world.tool, Tool::Nav);
+}
+
+/// Сетка, привязанная к объекту, действует и на точки навмеша.
+#[test]
+fn navmesh_points_follow_the_grid_of_an_object() {
+    use fk_core::nav::{Draft, Home};
+    let mut t = T::opened();
+    let (room, v) = (t.room, t.crates());
+    let mut d = Draft::new(Home::Cell(None));
+    let n: Vec<u16> = [[-200.0, -150.0, 0.0], [200.0, -150.0, 0.0], [0.0, 150.0, 0.0]].iter().map(|p| d.add_vertex(*p).unwrap()).collect();
+    d.add_face([n[0], n[1], n[2]]).unwrap();
+    let k = t.ed().s.create_nav(Site::Cell(room), &d).unwrap();
+    t.sync();
+    t.ed().world.tool = fk_app::Tool::Nav;
+    t.wait("навмеш виден", |t| t.ed().world.nav.nets.len() == 1);
+    t.ed().world.nav.set_part(fk_app::nav::Part::Vertex);
+    (t.ed().world.snap_to, t.ed().world.grid_on, t.ed().world.grid) = (Some(v[1]), true, 64.0);
+    t.steps(2);
+    let from = t.on([200.0, -150.0, 0.0]);
+    t.click(from, PointerButton::Primary, 1);
+    let to = t.on([230.0, -120.0, 0.0]);
+    t.drag(from, to, PointerButton::Primary, None);
+    let p = t.ed().s.draft(k).unwrap().verts[1];
+    // Ящик стоит в 60, 0: сетка идёт от него, а не от нуля мира.
+    assert!(((p[0] - 60.0) / 64.0).fract().abs() < 1e-3 && (p[1] / 64.0).fract().abs() < 1e-3 && p != [200.0, -150.0, 0.0], "{p:?}");
+}
+
+/// Размеры построения навмеша открываются и из окна «Большой мир», где режим «Навмеш» не включён.
+#[test]
+fn navmesh_sizes_open_from_the_large_world_window() {
+    use fk_app::Tool;
+    let mut t = T::new();
+    let w = t.ed().s.create_world("MyIsland").unwrap();
+    t.ed().open_wide(fk_app::wide::Page::Navs);
+    t.ed().wide_world(w);
+    t.steps(3);
+    t.h.get_by_label("Размеры…").click();
+    t.steps(3);
+    assert!(t.h.query_all_by_label("Отступ от стен").count() > 0, "окно с размерами открылось");
+    let build = |t: &T| t.h.query_by_role_and_label(egui::Role::Button, "Построить").is_some();
+    assert!(!build(&t), "строить отсюда нечего: ячейка в окне мира не открыта");
+    // В режиме навмеша это то же окно, и второго не появляется.
+    t.ed().world.tool = Tool::Nav;
+    t.steps(3);
+    assert_eq!(t.h.query_all_by_label("Как было").count(), 1);
+}
+
+/// Кнопка «Запись» у региона показывает его запись, даже если панель закрыта.
+#[test]
+fn the_record_of_a_region_is_shown_from_the_bar() {
+    let mut t = T::new();
+    let w = t.ed().s.create_world("MyIsland").unwrap();
+    t.ed().s.create_land(w, (0, 0)).unwrap();
+    let r = t.ed().s.create_region(w, "MyRegion", vec![[0.0, 0.0], [900.0, 0.0], [900.0, 900.0]]).unwrap();
+    t.ed().s.seal();
+    t.ed().world.open(fk_core::stage::Area::Outside(w, (0, 0)), None);
+    t.wait("земля", |t| t.ed().world.stage.as_ref().is_some_and(|s| !s.land.is_empty()) && t.ed().world.image.is_some());
+    t.h.get_by_label("Вид").click();
+    t.steps(2);
+    t.h.get_by_role_and_label(egui::Role::CheckBox, "Запись").click();
+    t.steps(3);
+    t.h.get_by_label("Регионы").click();
+    t.steps(2);
+    t.ed().world.region.current = Some(r);
+    t.steps(2);
+    let id = t.ed().s.form_id(r);
+    assert!(t.h.query_all_by_label_contains(&id).next().is_none(), "панель закрыта");
+    t.h.query_all_by_label("Запись").last().unwrap().click();
+    t.steps(3);
+    assert_eq!(t.ed().current, Some(r));
+    assert!(t.h.query_all_by_label_contains(&id).next().is_some(), "запись видна");
+}
+
+/// Подсказки и сообщения называют ту клавишу, что назначена, а без клавиши молчат о ней.
+#[test]
+fn hints_name_the_key_that_is_set() {
+    use fk_app::drive::Style;
+    use fk_app::keys::{Chord, Cmd};
+    let mut t = T::opened();
+    let set = |t: &mut T, c: Cmd, k: Option<&str>| { t.ed().keymap.set(Style::Ck, c, k.map(|k| Chord::parse(k).unwrap())); };
+    for (c, k) in [(Cmd::Grid, "J"), (Cmd::Angle, "Ctrl+J"), (Cmd::Scale, "K"), (Cmd::Undo, "Ctrl+U"), (Cmd::Nav, "Ctrl+K"), (Cmd::Help, "F9")] { set(&mut t, c, Some(k)) }
+    let hint = |t: &mut T, on: &str, want: &str| {
+        t.h.get_by_label(on).hover();
+        t.steps(40);
+        assert!(t.h.query_all_by_label_contains(want).next().is_some(), "у «{on}» нет подсказки «{want}»");
+    };
+    hint(&mut t, "Сетка", "Двигать по сетке (J)");
+    hint(&mut t, "Угол", "Поворачивать по шагу (Ctrl+J)");
+    set(&mut t, Cmd::Grid, None);
+    let c = t.canvas().center();
+    t.h.event(egui::Event::PointerMoved(c));
+    t.steps(2);
+    hint(&mut t, "Сетка", "Двигать по сетке");
+    assert!(t.h.query_all_by_label_contains("по сетке (").next().is_none(), "пустых скобок нет");
+    assert!(t.h.query_all_by_label_contains("F9 — все клавиши").next().is_some());
+    // Объём: клавиша ручки «Размер» в сообщении.
+    t.h.get_by_label("Объёмы").click();
+    t.steps(3);
+    t.h.get_by_label("Триггер…").click();
+    t.steps(3);
+    let p = t.h.query_all_by_label("BareTrigger").last().unwrap().rect().center();
+    t.click(p, PointerButton::Primary, 2);
+    let said = t.ed().msg.clone().unwrap().0;
+    assert!(said.contains("«Размер» (K)"), "{said}");
+    let e = t.ed().nav_mold().unwrap_err().to_string();
+    assert!(!e.contains("Ctrl+E"), "{e}");
+    t.ed().world.picked.clear();
+    let e = t.ed().nav_cut().unwrap_err().to_string();
+    assert!(e.contains("(Ctrl+K)"), "{e}");
+    assert_eq!(t.ed().undo_key(), "Ctrl+U");
+    set(&mut t, Cmd::Undo, None);
+    assert_eq!(t.ed().undo_key(), "меню «Правка»");
 }

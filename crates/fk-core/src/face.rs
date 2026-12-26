@@ -52,6 +52,8 @@ pub struct Face {
     pub borrowed: bool,
     pub skin: Option<[f32; 3]>,
     pub hair: Option<[u8; 3]>,
+    /// Фонемы и выражения: имя морфа и сила. В записи их нет, это проба для просмотра.
+    pub mimic: Vec<(String, f32)>,
 }
 /// Имена ползунков `NAM9` в схеме, по порядку.
 pub const SLIDERS: [&str; 19] = ["NoseLong", "NoseUp", "JawUp", "JawWide", "JawForward", "CheeksUp", "CheeksForward", "EyesUp", "EyesIn", "BrowsUp", "BrowsIn", "BrowsForward", "LipsUp", "LipsIn", "ChinWide", "ChinUp", "ChinUnderbite", "EyesForward", "Vampire"];
@@ -85,6 +87,43 @@ pub fn needed(s: &Session) -> Vec<(Key, Face)> {
     v.sort_by_key(|x| x.0);
     v
 }
+/// Части головы: свои у NPC, а каких нет — от расы.
+fn bits(s: &Session, me: Option<&Got>, race: &Got, sex: &str) -> Vec<Bit> {
+    let mut out: Vec<Bit> = vec![];
+    let color = |k: Option<Key>| match Got::new(s, k?)?.val("CNAM") {
+        Some(Val::Bytes(b)) if b.len() >= 3 => Some([b[0], b[1], b[2]]),
+        _ => None,
+    };
+    let own = me.map_or(vec![], |m| m.forms(s, "HeadParts", ""));
+    let kind = |k: &Key| Got::new(s, *k).map_or(0, |g| g.int("Type"));
+    let have: Vec<i64> = own.iter().map(kind).collect();
+    let base = race.forms(s, &format!("HeadData.{sex}HeadData.HeadParts"), "Head");
+    let mut todo: Vec<(Key, bool)> = own.into_iter().chain(base.into_iter().filter(|k| !have.contains(&kind(k)))).map(|k| (k, false)).rev().collect();
+    while let Some((k, extra)) = todo.pop() {
+        let Some(g) = Got::new(s, k).filter(|_| out.len() < 64) else { continue };
+        todo.extend(g.forms(s, "ExtraParts", "").into_iter().rev().map(|k| (k, true)));
+        let mut b = Bit { name: g.text("EditorID"), kind: g.int("Type"), path: g.text("Model"), extra, color: color(g.form(s, "Color")), ..Default::default() };
+        for n in find(&g.d.nodes, "Parts").map_or(&[][..], |n| &n.children) {
+            let get = |key: &str| n.children.iter().find(|c| c.key == key).and_then(|c| c.val());
+            if let (Some(Val::Int(t @ 0..=2)), Some(Val::Str(f))) = (get("PartType"), get("Filename")) {
+                b.morphs[*t as usize] = f.trim_end_matches('\0').to_string();
+            }
+        }
+        b.textures = if b.kind == 1 { me.and_then(|m| m.form(s, "HeadTexture")) } else { None }.or_else(|| g.form(s, "TextureSet")).and_then(|k| textures(s, k));
+        out.push(b);
+    }
+    // CK складывает части в обратном порядке: сначала рот и лицо, потом волосы, брови, глаза.
+    out.reverse();
+    out
+}
+/// Обычное лицо расы: общие части без черт отдельного человека. `None` — голова у расы не из FaceGen.
+pub fn race_face(s: &Session, race: Key, female: bool) -> Option<Face> {
+    let g = Got::new(s, race).filter(|g| s.sig_of(race) == Some(*b"RACE") && g.int("DATA.Flags") & 2 != 0)?;
+    let sex = if female { "Female" } else { "Male" };
+    let name = g.text("EditorID");
+    let kin = g.form(s, "MorphRace").and_then(|k| Got::new(s, k)).map_or_else(|| name.clone(), |g| g.text("EditorID"));
+    Some(Face { plugin: s.plugin(key_plugin(race)).name.clone(), id: key_id(race), female, weight: 50.0, race: name, kin, bits: bits(s, None, &g, sex), sliders: vec![0.0; 19], shapes: [-1; 4], ..Default::default() })
+}
 fn sheet(s: &Session, npc: Key, me: Got) -> Option<Face> {
     let race = Got::new(s, me.form(s, "Race")?)?;
     if race.int("DATA.Flags") & 2 == 0 {
@@ -106,26 +145,7 @@ fn sheet(s: &Session, npc: Key, me: Got) -> Option<Face> {
     out.sliders = SLIDERS.iter().map(|n| me.f(&format!("FaceMorph.{n}")).unwrap_or(0.0)).collect();
     out.shapes = ["Nose", "Unknown", "Eyes", "Mouth"].map(|n| if me.val(&format!("FaceParts.{n}")).is_some() { me.int(&format!("FaceParts.{n}")) as i32 as i64 } else { -1 });
 
-    let own = me.forms(s, "HeadParts", "");
-    let kind = |k: &Key| Got::new(s, *k).map_or(0, |g| g.int("Type"));
-    let have: Vec<i64> = own.iter().map(kind).collect();
-    let base = race.forms(s, &format!("HeadData.{sex}HeadData.HeadParts"), "Head");
-    let mut todo: Vec<(Key, bool)> = own.into_iter().chain(base.into_iter().filter(|k| !have.contains(&kind(k)))).map(|k| (k, false)).rev().collect();
-    while let Some((k, extra)) = todo.pop() {
-        let Some(g) = Got::new(s, k).filter(|_| out.bits.len() < 64) else { continue };
-        todo.extend(g.forms(s, "ExtraParts", "").into_iter().rev().map(|k| (k, true)));
-        let mut b = Bit { name: g.text("EditorID"), kind: g.int("Type"), path: g.text("Model"), extra, color: color(g.form(s, "Color")), ..Default::default() };
-        for n in find(&g.d.nodes, "Parts").map_or(&[][..], |n| &n.children) {
-            let get = |key: &str| n.children.iter().find(|c| c.key == key).and_then(|c| c.val());
-            if let (Some(Val::Int(t @ 0..=2)), Some(Val::Str(f))) = (get("PartType"), get("Filename")) {
-                b.morphs[*t as usize] = f.trim_end_matches('\0').to_string();
-            }
-        }
-        b.textures = if b.kind == 1 { me.form(s, "HeadTexture") } else { None }.or_else(|| g.form(s, "TextureSet")).and_then(|k| textures(s, k));
-        out.bits.push(b);
-    }
-    // CK складывает части в обратном порядке: сначала рот и лицо, потом волосы, брови, глаза.
-    out.bits.reverse();
+    out.bits = bits(s, Some(&me), &race, sex);
     // Маски расы, на которые ссылаются слои NPC.
     let masks: Vec<(i64, i64, String)> = find(&race.d.nodes, &format!("HeadData.{sex}HeadData.TintMasks")).map_or(&[][..], |n| &n.children).iter().map(|n| {
         let get = |key: &str| n.children.iter().find(|c| c.key == key).and_then(|c| c.val());

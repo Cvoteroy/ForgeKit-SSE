@@ -109,6 +109,15 @@ fn default_items(items: &'static [Item], out: &mut Vec<Sub>, group: bool, cx: &C
     Ok(())
 }
 
+/// Цвета новой погоды: рассвет, день, закат, ночь. Подобраны на глаз, а не взяты из игры.
+const FAIR: [[[u8; 3]; 4]; 17] = [
+    [[70, 88, 128], [58, 104, 168], [72, 74, 118], [10, 14, 26]], [[150, 132, 128], [160, 182, 204], [164, 128, 112], [22, 28, 40]], [[0; 3]; 4],
+    [[92, 88, 98], [122, 134, 150], [96, 84, 92], [34, 40, 56]], [[214, 156, 112], [255, 244, 222], [222, 144, 94], [58, 72, 102]], [[255, 206, 152], [255, 250, 236], [255, 186, 126], [0, 0, 0]], [[60, 60, 60], [0, 0, 0], [60, 60, 60], [255, 255, 255]],
+    [[142, 126, 140], [124, 164, 208], [152, 116, 116], [16, 22, 36]], [[216, 168, 138], [186, 210, 230], [224, 154, 112], [26, 34, 50]], [[150, 136, 130], [200, 206, 212], [152, 126, 114], [52, 60, 78]],
+    [[190, 160, 150], [235, 240, 245], [200, 150, 130], [50, 58, 74]], [[96, 90, 104], [140, 152, 170], [100, 86, 96], [28, 34, 48]], [[168, 146, 140], [178, 198, 216], [178, 138, 118], [24, 30, 44]],
+    [[190, 170, 160], [255, 255, 255], [196, 160, 144], [70, 80, 104]], [[200, 180, 170], [255, 255, 255], [204, 168, 150], [80, 90, 114]], [[255, 214, 170], [255, 255, 255], [255, 198, 146], [0, 0, 0]], [[60, 66, 80], [0, 0, 0], [60, 66, 80], [180, 196, 226]],
+];
+
 pub fn new_record(def: &'static RecordDef, edid: &str, cx: &Cx) -> Result<Vec<Sub>> {
     let mut v = vec![];
     // Тип значения GMST зависит от первой буквы EditorID, поэтому имя нужно до остальных полей.
@@ -137,6 +146,31 @@ pub fn new_record(def: &'static RecordDef, edid: &str, cx: &Cx) -> Result<Vec<Su
         b"PACK" => {
             for m in [b"POBA", b"POEA", b"POCA"] {
                 v.extend([Sub::new(m, vec![]), Sub::new(b"INAM", vec![0; 4]), Sub::new(b"PDTO", vec![0; 8])]);
+            }
+        }
+        b"IMAD" => crate::screen::blank(&mut v),
+        // Нули в скоростях значили бы «слой несётся назад во весь опор»; слои без текстуры выключены.
+        b"WTHR" => {
+            for s in v.iter_mut() {
+                match &s.sig {
+                    b"QNAM" | b"RNAM" => s.data.fill(127),
+                    b"PNAM" if s.data.is_empty() => s.data = [255, 255, 255, 0].repeat(128),
+                    b"NAM1" => s.data.fill(0xFF),
+                    // Чёрное небо — плохое начало: берём спокойный ясный день.
+                    b"NAM0" => { let d: Vec<u8> = FAIR.iter().flatten().flat_map(|c| [c[0], c[1], c[2], 0]).collect(); let n = s.data.len().min(d.len()); s.data[..n].copy_from_slice(&d[..n]) }
+                    b"FNAM" if s.data.len() >= 16 => for (i, x) in [0f32, 120_000.0, 0.0, 80_000.0].iter().enumerate() { s.data[i * 4..i * 4 + 4].copy_from_slice(&x.to_le_bytes()) },
+                    _ => {}
+                }
+            }
+            if !v.iter().any(|s| s.sig == *b"RNAM") {
+                let i = v.iter().position(|s| s.sig == *b"QNAM").unwrap_or(v.len());
+                v.insert(i, Sub::new(b"RNAM", vec![127; 32]));
+            }
+            // Свет с шести сторон: по подзаписи на рассвет, день, закат и ночь; в конце каждой — степень Френеля.
+            if !v.iter().any(|s| s.sig == *b"DALC") {
+                let i = v.iter().rposition(|s| matches!(&s.sig, b"IMSP" | b"HNAM")).map_or(v.len(), |i| i + 1);
+                let one = [vec![0; 28], 1f32.to_le_bytes().to_vec()].concat();
+                v.splice(i..i, (0..4).map(|_| Sub::new(b"DALC", one.clone())));
             }
         }
         b"QUST" => v.iter_mut().filter(|s| s.sig == *b"DNAM").for_each(|s| s.data[3] = 0xFF),

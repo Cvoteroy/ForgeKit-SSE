@@ -136,13 +136,13 @@ impl Editor {
     /// «Auto Generate WorldSpace»: построить навмеши выбранных ячеек.
     pub fn wide_grow(&mut self) {
         let (cells, rooms, over, covers) = (self.wide_cells(), self.wide_rooms(), self.wide.over, self.wide.covers);
-        let (world, recipe) = (self.wide.world, self.world.nav.calc.recipe());
+        let (world, recipe, z) = (self.wide.world, self.world.nav.calc.recipe(), self.undo_key());
         self.wide_run(t!("Навмеш мира"), move |s, a, c| {
             let (n, bad, j) = grow_all(s, a, c, world, cells, rooms, &recipe, over, covers)?;
             bad.iter().for_each(|b| fk_core::log::warn(b.clone()));
             Ok((n, bad.len(), j))
-        }, |(n, bad, j)| {
-            let mut t = tf!("Навмеш построен в ячейках: {n}. Переходов {}, дверей {}. Отмена — Ctrl+Z", j.links, j.doors);
+        }, move |(n, bad, j)| {
+            let mut t = tf!("Навмеш построен в ячейках: {n}. Переходов {}, дверей {}. Отмена — {z}", j.links, j.doors);
             if *bad > 0 { t += &tf!(". Без навмеша осталось: {bad}, причины в журнале") }
             t
         });
@@ -170,16 +170,17 @@ impl Editor {
         let w = &self.wide;
         let Some(world) = w.world else { return };
         let sh = Shift { world, from: self.wide_block(), by: (w.by[0], w.by[1]), z: w.z, what: w.parts, seam: w.keep_seam };
-        self.wide_run(t!("Перенос ячеек"), move |s, _, _| s.shift_cells(&sh), |m| {
-            let mut t = tf!("Перенесено ячеек: {}. Объектов {}, навмешей {}, земли {}. Отмена — Ctrl+Z", m.cells, m.refs, m.navs, m.lands);
+        let z = self.undo_key();
+        self.wide_run(t!("Перенос ячеек"), move |s, _, _| s.shift_cells(&sh), move |m| {
+            let mut t = tf!("Перенесено ячеек: {}. Объектов {}, навмешей {}, земли {}. Отмена — {z}", m.cells, m.refs, m.navs, m.lands);
             if m.flat > 0 { t += &tf!(". Чужая земля выровнена: {}", m.flat) }
             t + t!(". Свяжите навмеш и обновите наибольшие высоты")
         });
     }
     pub fn wide_clear(&mut self) {
         let Some(world) = self.wide.world else { return };
-        let (b, what) = (self.wide_block(), self.wide.parts);
-        self.wide_run(t!("Удаление ячеек"), move |s, _, _| s.clear_cells(world, &b, what), |(m, e)| tf!("Очищено ячеек: {}. Объектов удалено {}, отключено чужих {}, навмешей {}, земли {}. Отмена — Ctrl+Z", m.cells, e.gone, e.off, m.navs, m.lands));
+        let (b, what, z) = (self.wide_block(), self.wide.parts, self.undo_key());
+        self.wide_run(t!("Удаление ячеек"), move |s, _, _| s.clear_cells(world, &b, what), move |(m, e)| tf!("Очищено ячеек: {}. Объектов удалено {}, отключено чужих {}, навмешей {}, земли {}. Отмена — {z}", m.cells, e.gone, e.off, m.navs, m.lands));
     }
     /// Наибольшие высоты: с предметами, их крыши и скалы тоже считаются.
     pub fn wide_tops(&mut self, everywhere: bool) {

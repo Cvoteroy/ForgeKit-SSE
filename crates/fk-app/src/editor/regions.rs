@@ -104,7 +104,7 @@ impl Editor {
             if r.region().is_none() { r.current = None }
             if r.dot.is_some_and(|(a, i)| r.region().and_then(|r| r.areas.get(a)).is_none_or(|a| i >= a.1.len())) { r.dot = None }
         }
-        let (mut open, mut finish, mut cut) = (None, false, false);
+        let (mut open, mut card, mut finish, mut cut) = (None, None, false, false);
         let r = &mut self.world.region;
         ui.horizontal_wrapped(|ui| {
             let name = r.region().map_or(t!("выберите регион").to_string(), |r| r.name.clone());
@@ -118,7 +118,7 @@ impl Editor {
             });
             named(c.response, t!("Регион"));
             if ui.add_enabled(r.current.is_some(), egui::Button::new(t!("Запись"))).on_hover_text(t!("Погода, звуки, предметы и трава региона — в полях записи")).clicked() {
-                self.current = r.current;
+                card = r.current;
             }
             if ui.add_enabled(r.current.is_some(), egui::Button::new(t!("Объекты…"))).on_hover_text(t!("Что растёт в регионе: деревья, камни, кусты — и их расстановка")).clicked() { (r.crops.open, r.crops.show) = (true, true) }
             ui.separator();
@@ -136,6 +136,10 @@ impl Editor {
                 ui.weak(t!("тяните точки; правая кнопка — новая точка на ближней стороне; Del — удалить"));
             }
         });
+        if let Some(k) = card {
+            self.open(k);
+            self.show_pane(super::dock::Pane::Record);
+        }
         if let Some(k) = open {
             (self.world.region.current, self.world.region.dot) = (Some(k), None);
             let mid = self.world.region.region().and_then(|r| r.areas.first()).map(|a| a.1.iter().fold([0.0; 2], |s, p| [s[0] + p[0] / a.1.len() as f32, s[1] + p[1] / a.1.len() as f32]));
@@ -204,7 +208,7 @@ impl Editor {
             let p = [was[0], was[1], w.soil_height(was[0], was[1])];
             let by = tools::drag(&c, aspect, from, m, p, Axis::Plane(2), &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
             let mut to = [was[0] + by[0], was[1] + by[1]];
-            if w.grid_on { to = to.map(|x| (x / w.grid).round() * w.grid) }
+            if let Some(q) = w.tied(p, by, Axis::Plane(2)) { to = [q[0], q[1]] } else if w.grid_on { to = to.map(|x| (x / w.grid).round() * w.grid) }
             w.region.moved = Some(to);
             if !r.dragged() {
                 w.region.drag = None;

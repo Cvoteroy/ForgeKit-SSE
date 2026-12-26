@@ -59,6 +59,8 @@ pub struct Sight {
     pub sky: bool,
     pub fog: bool,
     pub grass: bool,
+    /// Листва деревьев.
+    pub leaves: bool,
     pub far: bool,
     pub decals: bool,
     /// Цветокоррекция ячейки или погоды.
@@ -68,7 +70,7 @@ pub struct Sight {
 }
 impl Default for Sight {
     fn default() -> Sight {
-        Sight { sky: true, fog: true, grass: true, far: true, decals: true, film: false, weather: None, hour: 13.0 }
+        Sight { sky: true, fog: true, grass: true, leaves: true, far: true, decals: true, film: false, weather: None, hour: 13.0 }
     }
 }
 /// Ячейки земли, которых коснулась кисть.
@@ -736,6 +738,7 @@ mod direct {
             self.r.smooth = if self.spent.as_millis() > 24 { Smooth::Edges } else { Smooth::Full };
             self.r.wire = v.wire;
             self.r.backs = v.backs;
+            self.r.bare = !v.sight.leaves;
             self.r.sheet = v.sheet.clone();
             let px = self.r.world(&items, &flora, &lamps, &v.strokes, &v.cam, &light, v.size.0, v.size.1, back).map_err(|e| tf!("Кадр не нарисован: {e:#}"));
             let now = start.elapsed();

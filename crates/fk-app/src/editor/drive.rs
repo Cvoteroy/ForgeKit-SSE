@@ -248,12 +248,13 @@ impl World {
         Some(tf!("скорость ×{} · колесо меняет · Shift быстрее · Ctrl медленнее", if fk_lang::lang() == fk_lang::Lang::Russian { k.replace('.', ",") } else { k }))
     }
     /// Подсказка внизу окна.
-    pub(super) fn keys_note(&self) -> &'static str {
-        match (self.handling.style, self.tool) {
-            (Style::Ck, _) => t!("щелчок — выбрать · Shift+мышь — облёт · пробел+мышь — сдвиг камеры · колесо — ближе · F1 — все клавиши"),
-            (_, Tool::Land) => t!("правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · Shift+левая — текстура · F1 — все клавиши"),
-            _ => t!("щелчок — выбрать · правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · колесо — ближе · F1 — все клавиши"),
-        }
+    pub(super) fn keys_note(&self, help: &str) -> String {
+        let t = match (self.handling.style, self.tool) {
+            (Style::Ck, _) => t!("щелчок — выбрать · Shift+мышь — облёт · пробел+мышь — сдвиг камеры · колесо — ближе"),
+            (_, Tool::Land) => t!("правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · Shift+левая — текстура"),
+            _ => t!("щелчок — выбрать · правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · колесо — ближе"),
+        };
+        if help.is_empty() { t.into() } else { tf!("{t} · {help} — все клавиши") }
     }
 }
 

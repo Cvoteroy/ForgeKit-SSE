@@ -133,15 +133,16 @@ impl Editor {
     pub fn retone(&mut self) {
         let mut keys: Vec<Key> = self.selected().into_iter().filter(|k| self.s.sig_of(*k) == Some(*b"NPC_")).collect();
         if keys.is_empty() { keys = self.s.active.records.keys().copied().filter(|k| self.s.sig_of(*k) == Some(*b"NPC_")).collect() }
-        self.run(t!("Тон кожи"), keys.len(), move |s| s.fix_tones(&keys), |e, r| {
-            e.done(r, |n| Some(if *n == 0 { t!("Тон тела и лица уже совпадает или окраски лица нет").into() } else { tf!("Тон кожи обновлён у NPC: {n}. Отмена — Ctrl+Z") }));
+        let z = self.undo_key();
+        self.run(t!("Тон кожи"), keys.len(), move |s| s.fix_tones(&keys), move |e, r| {
+            e.done(r, |n| Some(if *n == 0 { t!("Тон тела и лица уже совпадает или окраски лица нет").into() } else { tf!("Тон кожи обновлён у NPC: {n}. Отмена — {z}") }));
         });
     }
     pub fn recount(&mut self) {
         let keys: Vec<Key> = self.selected();
-        let n = keys.len();
-        self.run(t!("Пересчёт"), n, move |s| s.write_auto(&keys), |e, r| {
-            let text = r.as_ref().ok().map(|n| if *n == 0 { t!("Пересчитывать нечего: числа верны или авторасчёт выключен").to_string() } else { tf!("Пересчитано записей: {n}. Отмена — Ctrl+Z") });
+        let (n, z) = (keys.len(), self.undo_key());
+        self.run(t!("Пересчёт"), n, move |s| s.write_auto(&keys), move |e, r| {
+            let text = r.as_ref().ok().map(|n| if *n == 0 { t!("Пересчитывать нечего: числа верны или авторасчёт выключен").to_string() } else { tf!("Пересчитано записей: {n}. Отмена — {z}") });
             e.done(r, |_| text);
         });
     }

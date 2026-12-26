@@ -198,6 +198,29 @@ fn wear(s: &Session, armor: Key, clothes: bool, w: &Who, notes: &mut Vec<String>
     }).collect()
 }
 
+/// Раздать слоты тем, кто на них надет: модели для показа и слоты, закрытые одеждой.
+fn settle(worn: Vec<Worn>) -> (Vec<Part>, u32) {
+    // У каждого слота один хозяин; модель, которой не досталось ни одного, не видна вовсе.
+    let owner = |slot: u32| (0..worn.len()).filter(|i| worn[*i].slots >> slot & 1 != 0).max_by_key(|i| (worn[*i].rank, std::cmp::Reverse(*i)));
+    let own: Vec<Option<usize>> = (0..32).map(owner).collect();
+    let mask = |f: &dyn Fn(usize) -> bool| own.iter().enumerate().filter(|(_, o)| o.is_some_and(f)).fold(0u32, |m, (i, _)| m | 1 << i);
+    let covered = mask(&|i| worn[i].rank.0);
+    let hidden: Vec<u32> = (0..worn.len()).map(|i| mask(&|o| o != i)).collect();
+    let parts = worn.into_iter().zip(hidden).filter(|(w, h)| w.slots == 0 || w.slots & !h != 0).map(|(w, hidden)| Part { hidden, ..w.part }).collect();
+    (parts, covered)
+}
+/// Обычный представитель расы: тело из записи расы и общая голова.
+pub fn race_look(s: &Session, race: Key, female: bool) -> Option<Actor> {
+    let g = Got::new(s, race).filter(|_| s.sig_of(race) == Some(*b"RACE"))?;
+    let mut out = Actor { female, weight: 0.5, mine: true, ..Default::default() };
+    let sex = if female { "Female" } else { "Male" };
+    out.skeleton = Some(g.text(&format!("{sex}SkeletalModel"))).filter(|t| !t.is_empty()).unwrap_or_else(|| g.text("MaleSkeletalModel"));
+    let who = Who { race: &g, kin: g.form(s, "ArmorRace"), female };
+    let worn = g.form(s, "Skin").map_or(vec![], |k| wear(s, k, false, &who, &mut out.notes));
+    (out.parts, out.covered) = settle(worn);
+    out.sheet = crate::face::race_face(s, race, female);
+    Some(out)
+}
 /// Собрать внешность NPC. `None` — это не NPC или запись не читается.
 pub fn look(s: &Session, npc: Key) -> Option<Actor> {
     if s.sig_of(npc) != Some(*b"NPC_") {
@@ -238,13 +261,7 @@ pub fn look(s: &Session, npc: Key) -> Option<Actor> {
             worn.extend(wear(s, k, true, &who, n));
         }
     }
-    // У каждого слота один хозяин; модель, которой не досталось ни одного, не видна вовсе.
-    let owner = |slot: u32| (0..worn.len()).filter(|i| worn[*i].slots >> slot & 1 != 0).max_by_key(|i| (worn[*i].rank, std::cmp::Reverse(*i)));
-    let own: Vec<Option<usize>> = (0..32).map(owner).collect();
-    let mask = |f: &dyn Fn(usize) -> bool| own.iter().enumerate().filter(|(_, o)| o.is_some_and(f)).fold(0u32, |m, (i, _)| m | 1 << i);
-    out.covered = mask(&|i| worn[i].rank.0);
-    let hidden: Vec<u32> = (0..worn.len()).map(|i| mask(&|o| o != i)).collect();
-    out.parts = worn.into_iter().zip(hidden).filter(|(w, h)| w.slots == 0 || w.slots & !h != 0).map(|(w, hidden)| Part { hidden, ..w.part }).collect();
+    (out.parts, out.covered) = settle(worn);
 
     let rgb = |k: Option<Key>| {
         let g = Got::new(s, k?)?;

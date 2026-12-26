@@ -1,15 +1,15 @@
 # Known issues
 
-State of 0.10.0-alpha.2. The detailed list, with measurements, is kept in Russian in `docs/KNOWN-ISSUES.md`; the comparison with the Creation Kit, command by command, is in `docs/CK-100.md`.
+State of 0.11.0-alpha.2. The detailed list, with measurements, is kept in Russian in `docs/KNOWN-ISSUES.md`; the comparison with the Creation Kit, command by command, is in `docs/CK-100.md`.
 
 ## The most important one
 No version has been systematically tested **in the game**. What has been checked is the files: ForgeKit reads and writes them the way the game's own files are written. Please test your mod on a copy and report what does not work.
 
 ## Not implemented
 - Rain, snow, moons and bloom in the world window; named animations of placed objects (banners and mechanisms stand in the pose from the file).
-- Graphical editors for perk trees, idle animations and camera paths. The fields can be edited.
+- The view from the camera of a camera shot (only its path is shown) and building ragdolls for body parts.
 - Spell check and the region tester settings from the preferences of the Creation Kit.
-- Of the 152 menu commands of the Creation Kit that a modder needs, 141 are there completely, 10 partly and 1 not at all (*Generate LOS*: what Skyrim needs it for is not known).
+- Of the 152 menu commands of the Creation Kit that a modder needs, 146 are there completely, 5 partly and 1 not at all (*Generate LOS*: what Skyrim needs it for is not known).
 - Uploading to Creations, Bethesda.net login, version control.
 
 ## Known limits
@@ -28,6 +28,7 @@ No version has been systematically tested **in the game**. What has been checked
 - **What drops** follows the description of the Creation Kit and has not been compared with the game.
 - **Large world tools (0.10)** have been compared with the game's own files, not with the running game. Max heights are the same as those of the Creation Kit in 96–99.9 % of the squares (Apocrypha is one step lower everywhere, the reason is not known). Large references are the same objects in four of the seven worlds compared; in Tamriel about 1 % differ, and for about 8 % the Creation Kit lists fewer cells. The reason is not known. Precomputed visibility misses about 1 % of the tiles the Creation Kit shows and keeps more tiles than needed, which only costs a little speed.
 - **Behaviour tests** *Hide*, *Dodge* and *Straight line* and the *Water seams* and *Rooms and portals* reports do what the names of the Creation Kit commands say; no description of those commands was found. *Closest point* always answers 0, because the point can only be placed on the navmesh.
+- **Visual editors (0.11)** have been compared with the game's own files, not with the running game. Lens flares, precipitation, effect shaders and screen effects are drawn from the meaning of their fields, so sizes, density and blending are approximate. In which direction the columns of a perk tree grow on the game's screen is not known; the window has a *Mirrored* switch.
 - **Navmesh samples** for objects are stored on your computer, not in the plugin. The navmesh placed from them is in the plugin.
 - **A tile mesh** imported from `.obj` lasts until that tile is built again.
 - **Water flow** is shown as arrows; the water in the world window does not move along them. Pictures are saved to `Data\Textures\Water` together with the plugin.

@@ -106,6 +106,8 @@ pub struct World {
     held: Option<Held>,
     sent: Option<View>,
     pub image: Option<((u32, u32), egui::TextureHandle)>,
+    /// Последний кадр точками: на нём показывают эффекты экрана. Номер, размер, RGBA.
+    pub last: Option<(u64, (usize, usize), Vec<u8>)>,
     err: Option<String>,
     pub left: usize,
     /// Сколько кадров уже пришло.
@@ -170,6 +172,7 @@ pub struct Prefs {
     pub sky: bool,
     pub fog: bool,
     pub grass: bool,
+    pub leaves: bool,
     pub far: bool,
     pub decals: bool,
     pub film: bool,
@@ -184,7 +187,7 @@ pub struct Prefs {
 impl Default for Prefs {
     /// Шаг 64 и угол 45, как в настройках CK. Комнаты и порталы закрывают собой всё, поэтому сначала спрятаны.
     fn default() -> Prefs {
-        Prefs { grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, local: false, classes: !(1 << Class::Room as u32 | 1 << Class::Portal as u32), passed: 0, lit: false, water: true, land: true, borders: false, radii: false, sky: true, fog: true, grass: true, far: true, decals: true, film: false, hour: 13.0, wire: false, backs: false, collisions: false, animate: false, alone: false }
+        Prefs { grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, local: false, classes: !(1 << Class::Room as u32 | 1 << Class::Portal as u32), passed: 0, lit: false, water: true, land: true, borders: false, radii: false, sky: true, fog: true, grass: true, leaves: true, far: true, decals: true, film: false, hour: 13.0, wire: false, backs: false, collisions: false, animate: false, alone: false }
     }
 }
 impl World {
@@ -193,13 +196,13 @@ impl World {
         &self.notes
     }
     pub fn prefs(&self) -> Prefs {
-        Prefs { grid_on: self.grid_on, grid: self.grid, angle_on: self.angle_on, angle: self.angle, local: self.local, classes: self.classes, passed: self.passed, lit: self.lit, water: self.water, land: self.land, borders: self.borders, radii: self.radii, sky: self.sight.sky, fog: self.sight.fog, grass: self.sight.grass, far: self.sight.far, decals: self.sight.decals, film: self.sight.film, hour: self.sight.hour, wire: self.wire, backs: self.backs, collisions: self.collisions, animate: self.animate, alone: self.alone }
+        Prefs { grid_on: self.grid_on, grid: self.grid, angle_on: self.angle_on, angle: self.angle, local: self.local, classes: self.classes, passed: self.passed, lit: self.lit, water: self.water, land: self.land, borders: self.borders, radii: self.radii, sky: self.sight.sky, fog: self.sight.fog, grass: self.sight.grass, leaves: self.sight.leaves, far: self.sight.far, decals: self.sight.decals, film: self.sight.film, hour: self.sight.hour, wire: self.wire, backs: self.backs, collisions: self.collisions, animate: self.animate, alone: self.alone }
     }
     pub fn set_prefs(&mut self, p: &Prefs) {
         (self.grid_on, self.angle_on, self.local, self.classes, self.passed, self.lit) = (p.grid_on, p.angle_on, p.local, p.classes, p.passed, p.lit);
         (self.water, self.land, self.borders, self.radii) = (p.water, p.land, p.borders, p.radii);
         (self.wire, self.backs, self.collisions, self.animate, self.alone) = (p.wire, p.backs, p.collisions, p.animate, p.alone);
-        self.sight = Sight { sky: p.sky, fog: p.fog, grass: p.grass, far: p.far, decals: p.decals, film: p.film, hour: if p.hour.is_finite() { p.hour.clamp(0.0, 24.0) } else { 13.0 }, weather: self.sight.weather.take() };
+        self.sight = Sight { sky: p.sky, fog: p.fog, grass: p.grass, leaves: p.leaves, far: p.far, decals: p.decals, film: p.film, hour: if p.hour.is_finite() { p.hour.clamp(0.0, 24.0) } else { 13.0 }, weather: self.sight.weather.take() };
         // Испорченный файл не должен сделать сетку нулевой.
         (self.grid, self.angle) = (if p.grid.is_finite() { p.grid.clamp(1.0, 4096.0) } else { 64.0 }, if p.angle.is_finite() { p.angle.clamp(1.0, 180.0) } else { 45.0 });
         self.kept = Some(self.prefs());
@@ -228,7 +231,7 @@ impl Default for World {
             // Комнаты и порталы закрывают собой всё: CK их тоже сначала прячет.
             classes: !(1 << Class::Room as u32 | 1 << Class::Portal as u32), passed: 0, layers: Default::default(), layers_of: None, layers_open: false, veil: None, lit: false, wire: false, backs: false, collisions: false, water: true, land: true, borders: false, radii: false, animate: false, time: 0.0,
             // Как в настройках CK.
-            grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, snap_to: None, choose: false, gizmo: Gizmo::None, local: false, hold: None, moved: vec![], moved_at: 0, held: None, sent: None, image: None, err: None, left: 0, frames: 0, notes: vec![], want_ref: None, hit_layers: None, grown: None, typed: None, ground: vec![], far_doors: vec![], far_for: None, c_used: false, falling: None, heavy: false, last_mouse: None, aspect: 1.0, find: None, tool: Tool::default(), nav: Default::default(), soil: Default::default(), flow: Default::default(), sight: Default::default(), region: Default::default(), weather: None, air_for: None, weathers: None, find_weather: String::new(), handling: Default::default(), drive: Default::default(), kept: None,
+            grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, snap_to: None, choose: false, gizmo: Gizmo::None, local: false, hold: None, moved: vec![], moved_at: 0, held: None, sent: None, image: None, last: None, err: None, left: 0, frames: 0, notes: vec![], want_ref: None, hit_layers: None, grown: None, typed: None, ground: vec![], far_doors: vec![], far_for: None, c_used: false, falling: None, heavy: false, last_mouse: None, aspect: 1.0, find: None, tool: Tool::default(), nav: Default::default(), soil: Default::default(), flow: Default::default(), sight: Default::default(), region: Default::default(), weather: None, air_for: None, weathers: None, find_weather: String::new(), handling: Default::default(), drive: Default::default(), kept: None,
         }
     }
 }
@@ -509,6 +512,7 @@ impl World {
                         }
                         None => self.image = Some((size, ctx.load_texture("world", img, Default::default()))),
                     }
+                    self.last = Some((self.frames as u64, (size.0 as usize, size.1 as usize), px));
                 }
                 Msg::Frame(_, Err(e)) => self.err = Some(e),
                 Msg::Fell(v, done) if self.falling.is_some() => {
@@ -557,6 +561,17 @@ impl World {
             });
         }).response;
         r.on_hover_text(t!("Время суток, погода, небо и туман"));
+    }
+    /// Ждём щелчка по объекту: для сетки или для поля записи.
+    pub(super) fn waits(&self) -> bool {
+        self.choose || self.want_ref.is_some()
+    }
+    /// Место точки, которую тащат в режимах навмеша и регионов, на сетке, привязанной к объекту. `None` — сетка обычная.
+    pub fn tied(&self, p: V3, by: V3, axis: Axis) -> Option<V3> {
+        let snap = self.snap();
+        snap.to.filter(|_| snap.grid > 0.0)?;
+        let world = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        tools::shift(&[(0, Spot { pos: p, ..Default::default() })], 0, by, axis, &world, &snap).first().map(|x| x.1.pos)
     }
     fn snap(&self) -> Snap {
         let to = self.snap_to.and_then(|k| self.stage.as_ref()?.thing(k).map(|t| self.spot(t)));
@@ -801,9 +816,9 @@ impl Editor {
         let keys = self.bound();
         let w = &mut self.world;
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut w.grid_on, t!("Сетка")).on_hover_text(t!("Двигать по сетке (Q)"));
+            ui.checkbox(&mut w.grid_on, t!("Сетка")).on_hover_text(keys.tip(t!("Двигать по сетке"), Cmd::Grid));
             named(ui.add(egui::DragValue::new(&mut w.grid).range(1.0..=4096.0).speed(1.0)), t!("Шаг сетки"));
-            ui.checkbox(&mut w.angle_on, t!("Угол")).on_hover_text(t!("Поворачивать по шагу (Ctrl+Q)"));
+            ui.checkbox(&mut w.angle_on, t!("Угол")).on_hover_text(keys.tip(t!("Поворачивать по шагу"), Cmd::Angle));
             named(ui.add(egui::DragValue::new(&mut w.angle).range(1.0..=180.0).speed(1.0).suffix("°")), t!("Шаг угла"));
             let t = match w.snap_to.and_then(|k| w.stage.as_ref()?.thing(k)) {
                 Some(t) => tf!("сетка от: {}", t.look.label()),
@@ -817,17 +832,16 @@ impl Editor {
             }
             ui.separator();
             for (g, t, k) in [(Gizmo::Move, t!("Сдвиг"), Cmd::Move), (Gizmo::Turn, t!("Поворот"), Cmd::Turn), (Gizmo::Scale, t!("Размер"), Cmd::Scale)] {
-                let k = keys.text(k);
-                if ui.selectable_label(w.gizmo == g, t).on_hover_text(tf!("Ручка ({k})")).clicked() {
+                if ui.selectable_label(w.gizmo == g, t).on_hover_text(keys.tip(t!("Ручка"), k)).clicked() {
                     w.gizmo = if w.gizmo == g { Gizmo::None } else { g };
                 }
             }
-            ui.checkbox(&mut w.local, t!("свои оси")).on_hover_text(tf!("Оси самого объекта вместо осей мира ({})", keys.text(Cmd::LocalAxes)));
+            ui.checkbox(&mut w.local, t!("свои оси")).on_hover_text(keys.tip(t!("Оси самого объекта вместо осей мира"), Cmd::LocalAxes));
             ui.separator();
-            if ui.selectable_label(w.tool == Tool::Nav, t!("Навмеш")).on_hover_text(tf!("Правка навмеша ({})", keys.text(Cmd::Nav))).clicked() {
+            if ui.selectable_label(w.tool == Tool::Nav, t!("Навмеш")).on_hover_text(keys.tip(t!("Правка навмеша"), Cmd::Nav)).clicked() {
                 w.tool = if w.tool == Tool::Nav { Tool::Objects } else { Tool::Nav };
             }
-            if ui.selectable_label(w.tool == Tool::Land, t!("Земля")).on_hover_text(tf!("Высоты, текстуры и цвет земли ({})", keys.text(Cmd::Land))).clicked() {
+            if ui.selectable_label(w.tool == Tool::Land, t!("Земля")).on_hover_text(keys.tip(t!("Высоты, текстуры и цвет земли"), Cmd::Land)).clicked() {
                 w.tool = if w.tool == Tool::Land { Tool::Objects } else { Tool::Land };
             }
             if ui.selectable_label(w.tool == Tool::Region, t!("Регионы")).on_hover_text(t!("Границы регионов этого мира")).clicked() {
@@ -867,6 +881,7 @@ impl Editor {
                 ui.checkbox(&mut w.water, t!("Вода")).on_hover_text(keys.text(Cmd::Water));
                 ui.checkbox(&mut w.land, t!("Земля"));
                 ui.checkbox(&mut w.sight.grass, t!("Трава")).on_hover_text(keys.text(Cmd::Grass));
+                ui.checkbox(&mut w.sight.leaves, t!("Листва")).on_hover_text(keys.text(Cmd::Leaves));
                 if matches!(w.area, Some(Area::Outside(..))) { ui.checkbox(&mut w.alone, t!("Только эта ячейка")).on_hover_text(t!("Без соседних ячеек и дальней земли")); }
                 ui.add_enabled(!w.alone, egui::Checkbox::new(&mut w.sight.far, t!("Дальняя земля")));
                 ui.checkbox(&mut w.sight.decals, t!("Декали на поверхностях"));
@@ -907,11 +922,12 @@ impl Editor {
     /// Нижняя строка: что выбрано и его место числами.
     fn place_bar(&mut self, ui: &mut Ui) -> Option<Do> {
         let mut act = None;
+        let help = self.bound().text(Cmd::Help);
         let w = &mut self.world;
         ui.horizontal(|ui| {
             let Some(t) = w.picked.last().and_then(|k| w.stage.as_ref()?.thing(*k)).cloned() else {
                 let n = w.stage.as_ref().map_or(0, |s| s.things.len());
-                ui.weak(if w.handling.hint { tf!("объектов: {n} · {}", w.keys_note()) } else { tf!("объектов: {n}") });
+                ui.weak(if w.handling.hint { tf!("объектов: {n} · {}", w.keys_note(&help)) } else { tf!("объектов: {n}") });
                 return;
             };
             let k = t.at.key;
@@ -946,10 +962,10 @@ impl Editor {
             let vol = w.volume(&t);
             // У объёма и лампы вместо масштаба — размеры и радиус.
             if vol.is_none() && t.look.bulb.is_none() {
-                field(ui, egui::DragValue::new(&mut s.scale).speed(0.01).range(0.01..=10.0).prefix("× ").max_decimals(2), t!("Масштаб"));
+                field(ui, egui::DragValue::new(&mut s.scale).speed(0.01).range(0.01..=10.0).clamp_existing_to_range(false).prefix("× ").max_decimals(2), t!("Масштаб"));
             }
             let size = |ui: &mut Ui, v: &mut f32, lo: f32, t: &str, n: &str| -> (bool, bool) {
-                let r = named(ui.add(egui::DragValue::new(v).speed(1.0).range(lo..=200_000.0).prefix(t).max_decimals(1).update_while_editing(false)), n);
+                let r = named(ui.add(egui::DragValue::new(v).speed(1.0).range(lo..=200_000.0).clamp_existing_to_range(false).prefix(t).max_decimals(1).update_while_editing(false)), n);
                 (r.changed() || r.dragged(), r.drag_stopped() || (r.changed() && !r.dragged()))
             };
             if let Some(v) = vol {
@@ -1022,6 +1038,7 @@ impl Editor {
                 hot = tools::hot(self.world.gizmo, c, aspect, m, s.pos, &tools::axes(s, self.world.local), size(c, s.pos), 9.0 / rect.height());
             }
             match self.world.tool {
+                t if t != Tool::Objects && self.world.waits() => self.wait_click(ui, &r, mouse, aspect, mine),
                 Tool::Objects => {
                     act = self.mouse(ui, &r, mouse, aspect, hot);
                     self.follow();
@@ -1098,7 +1115,7 @@ impl Editor {
             let q = egui::Rect::from_two_pos(p(*from), p(m)).intersect(rect);
             ui.painter().rect(q, 0.0, ACCENT.linear_multiply(0.12), (1.0, ACCENT), egui::StrokeKind::Inside);
         }
-        if w.choose || w.want_ref.is_some() {
+        if w.waits() {
             let t = if w.choose { t!("Щёлкните объект, к которому привязать сетку. Esc — отмена") } else { t!("Щёлкните объект, на который нужна ссылка. Esc — отмена") };
             ui.painter().text(rect.center_top() + egui::vec2(0.0, 14.0), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(14.0), ACCENT);
         }
@@ -1309,20 +1326,11 @@ impl Editor {
                 return act;
             }
             let hit = w.under(m, aspect, &[], false).map(|u| u.0);
-            if w.choose {
-                (w.snap_to, w.choose) = (hit, false);
-                w.grid_on |= hit.is_some();
-            } else if let (Some((target, only)), false) = (w.want_ref.clone(), right) {
-                let fits = |k: Key| only.is_none_or(|o| w.stage.as_ref().and_then(|s| s.thing(k)).is_some_and(|t| t.look.sig == o));
-                match hit {
-                    Some(k) if fits(k) => {
-                        w.want_ref = None;
-                        self.picked(target, k);
-                    }
-                    Some(_) => self.say(t!("Здесь нужен объект другого рода"), true),
-                    None => {}
-                }
-            } else if r.double_clicked() {
+            if self.point_out(hit, right) {
+                return act;
+            }
+            let w = &mut self.world;
+            if r.double_clicked() {
                 return hit.map(Do::Open);
             } else if right {
                 // Меню относится к тому, по чему щёлкнули.
@@ -1342,6 +1350,38 @@ impl Editor {
             }
         }
         act
+    }
+
+    /// Щелчок, которого ждут «сетка от объекта» и «Указать в окне мира». `true` — он достался им.
+    fn point_out(&mut self, hit: Option<Key>, right: bool) -> bool {
+        let w = &mut self.world;
+        if w.choose {
+            (w.snap_to, w.choose) = (hit, false);
+            w.grid_on |= hit.is_some();
+            return true;
+        }
+        let Some((target, only)) = w.want_ref.clone().filter(|_| !right) else { return false };
+        let fits = |k: Key| only.is_none_or(|o| w.stage.as_ref().and_then(|s| s.thing(k)).is_some_and(|t| t.look.sig == o));
+        match hit {
+            Some(k) if fits(k) => {
+                w.want_ref = None;
+                self.picked(target, k);
+            }
+            Some(_) => self.say(t!("Здесь нужен объект другого рода"), true),
+            None => {}
+        }
+        true
+    }
+    /// То же в режимах навмеша, земли и регионов: пока щелчка ждут, мышь им не принадлежит, а сам режим не меняется.
+    fn wait_click(&mut self, ui: &mut Ui, r: &egui::Response, mouse: Option<Pt>, aspect: f32, mine: bool) {
+        let steer = self.world.steer(ui, r, None);
+        if let Some(m) = mouse.filter(|_| r.clicked() && !steer) {
+            let hit = self.world.under(m, aspect, &[], false).map(|u| u.0);
+            self.point_out(hit, false);
+        }
+        if mine && !self.world.flying() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, K::Escape)) {
+            (self.world.choose, self.world.want_ref) = (false, None);
+        }
     }
 
     /// Снаружи сцена едет за камерой: соседние ячейки подгружаются сами.
@@ -1409,6 +1449,7 @@ impl Editor {
         if on(Cmd::Animate) { w.animate ^= true }
         if on(Cmd::Wire) { w.wire ^= true }
         if on(Cmd::Grass) { w.sight.grass ^= true }
+        if on(Cmd::Leaves) { w.sight.leaves ^= true }
         if on(Cmd::Sky) { w.sight.sky ^= true }
         if on(Cmd::Solids) { w.collisions ^= true }
         if on(Cmd::Alone) { w.alone ^= true }
@@ -1660,8 +1701,9 @@ impl Editor {
         self.world.last_mouse = None;
         let mut p = self.world.aim();
         p[2] += if solid == Solid::Room { 0.0 } else { solid.volume().half[2] };
+        let size = self.bound().aside(Cmd::Scale);
         let r = self.s.place_solid(solid, base, to, Spot { pos: p, ..Default::default() });
-        if let Some(k) = self.done(r, |_| Some(t!("Объём поставлен. Стрелки ручки «Размер» (2) меняют его стороны").into())) {
+        if let Some(k) = self.done(r, |_| Some(tf!("Объём поставлен. Стрелки ручки «Размер»{size} меняют его стороны"))) {
             // Комнаты и порталы обычно спрятаны: новый объём должно быть видно.
             let class = self.s.look(base).class;
             self.world.classes |= 1 << class as u32;

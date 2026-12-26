@@ -514,6 +514,7 @@ impl Editor {
             });
         }
         if self.code.env.is_none() { self.env(); }
+        let keys = self.bound();
         let mut help = std::mem::take(&mut self.code.assist);
         let (docs, env) = (&mut self.code.docs, self.code.env.as_ref());
         let d = &mut docs[i];
@@ -524,7 +525,7 @@ impl Editor {
                 let (gutter, _) = ui.allocate_exact_size(egui::vec2(gw, 10.0), egui::Sense::hover());
                 let id = egui::Id::unique(("codetext", &d.name));
                 let before = d.text.len();
-                let put = matches!(help.before(ui, id, &mut d.text), super::assist::Before::Put);
+                let put = matches!(help.before(ui, id, &mut d.text, &keys), super::assist::Before::Put);
                 let o = code_field(ui, id, &mut d.text, &mut d.job, 30);
                 let typed = o.response.response.changed();
                 if typed || d.text.len() != before {
@@ -627,9 +628,10 @@ impl Editor {
             let mut buf = ui.data(|d| d.get_temp::<String>(id)).filter(|b| b.trim_end() == code.trim_end()).unwrap_or(code);
             let mut job = ui.data(|d| d.get_temp::<(String, LayoutJob)>(id)).unwrap_or_default();
             if self.code.env.is_none() { self.env(); }
+            let keys = self.bound();
             let mut help = std::mem::take(&mut self.code.assist);
             let field = id.with("t");
-            let mut put = matches!(help.before(ui, field, &mut buf), super::assist::Before::Put);
+            let mut put = matches!(help.before(ui, field, &mut buf, &keys), super::assist::Before::Put);
             let o = code_field(ui, field, &mut buf, &mut job, 4);
             let typed = o.response.response.changed();
             if let Some(at) = help.wants(ui.ctx(), field, &buf, typed || put) {

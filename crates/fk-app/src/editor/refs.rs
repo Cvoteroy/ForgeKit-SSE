@@ -215,6 +215,9 @@ impl Editor {
                 let r = self.s.link(&v, Some(f));
                 self.done(r, |_| Some(t!("Объекты связаны").into()));
             }
+            Target::Mimic => { self.open(f); self.show_pane(Pane::Preview); }
+            Target::Basic(c) => { let r = self.s.set_basic(c, Some(f)); self.done(r, |_| None); }
+            Target::Star(k, at) => self.add_star(k, f, at),
             Target::Solid(s) => self.place_volume(s, f),
         }
     }

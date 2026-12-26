@@ -1779,12 +1779,12 @@ record VOLI "Volumetric Lighting" "Эффекты и вид" {
 }
 record LENS "Блики" "Эффекты и вид" {
   EDID EditorID "EditorID" zstr
-  CNAM ColorInfluence "Color Influence" f32
-  DNAM FadeDistanceRadiusScale "Fade Distance Radius Scale" f32
+  CNAM! ColorInfluence "Color Influence" f32
+  DNAM! FadeDistanceRadiusScale "Fade Distance Radius Scale" f32=1
   repeat LensFlareSprites "Lens Flare Sprites" count LFSP:u32 {
     DNAM! LensFlareSpriteID "Lens Flare Sprite ID" zstr
-    FNAM Texture "Texture" zstr
-    LFSD LensFlareData "Lens Flare Data" struct { Tint "Tint" struct { Red "Красный" f32=0 Green "Зелёный" f32=0 Blue "Синий" f32=0 } Width "Ширина" f32 Height "Высота" f32 Position "Положение" f32 AngularFade "Angular Fade" f32 Opacity "Opacity" f32 Flags "Флаги" flags(u32,X143) }
+    FNAM! Texture "Texture" zstr
+    LFSD! LensFlareData "Lens Flare Data" struct { Tint "Tint" struct { Red "Красный" f32=1 Green "Зелёный" f32=1 Blue "Синий" f32=1 } Width "Ширина" f32=0.1 Height "Высота" f32=0.1 Position "Положение" f32 AngularFade "Angular Fade" f32 Opacity "Opacity" f32=1 Flags "Флаги" flags(u32,X143) }
   }
 }
 record RGDL "Ragdoll" "Эффекты и вид" {

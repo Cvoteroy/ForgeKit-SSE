@@ -117,6 +117,46 @@ pub fn slab() -> Vec<u8> {
     for i in 0..9 { text(&mut set, if i < 2 { ["textures\\lod\\wall.dds", "textures\\lod\\wall_n.dds"][i] } else { "" }) }
     file(&[("NiNode", node), ("BSTriShape", shape), ("BSLightingShaderProperty", shader), ("BSShaderTextureSet", set)], &["Scene", "Slab"])
 }
+/// Модель кадра камеры: узел едет от одного места к другому за `long` секунд.
+#[allow(dead_code)]
+pub fn dolly(from: [f32; 3], to: [f32; 3], long: f32) -> Vec<u8> {
+    let node = |name: u32, ctl: u32, t: [f32; 3], kids: &[u32]| {
+        let mut o = vec![];
+        for v in [name, 0, ctl, 14] { u(&mut o, v) }
+        f(&mut o, &t);
+        f(&mut o, &EYE);
+        f(&mut o, &[1.0]);
+        u(&mut o, u32::MAX);
+        u(&mut o, kids.len() as u32);
+        kids.iter().for_each(|k| u(&mut o, *k));
+        u(&mut o, 0);
+        o
+    };
+    let mut ctl = vec![];
+    u(&mut ctl, u32::MAX);
+    ctl.extend(0x000Cu16.to_le_bytes());
+    f(&mut ctl, &[1.0, 0.0, 0.0, long]);
+    for v in [1, 3] { u(&mut ctl, v) }
+    let mut interp = vec![];
+    f(&mut interp, &[from[0], from[1], from[2], 1.0, 0.0, 0.0, 0.0, 1.0]);
+    u(&mut interp, 4);
+    let mut keys = vec![];
+    for v in [0, 2, 1] { u(&mut keys, v) }
+    f(&mut keys, &[0.0, from[0], from[1], from[2], long, to[0], to[1], to[2]]);
+    u(&mut keys, 0);
+    file(&[("NiNode", node(0, u32::MAX, [0.0; 3], &[1])), ("NiNode", node(1, 2, from, &[])), ("NiTransformController", ctl), ("NiTransformInterpolator", interp), ("NiTransformData", keys)], &["Scene Root", "Camera01"])
+}
+/// Неподвижная камера: в файле один узел и больше ничего.
+#[allow(dead_code)]
+pub fn tripod(name: &str, at: [f32; 3]) -> Vec<u8> {
+    let mut o = vec![];
+    for v in [0, 0, u32::MAX, 14] { u(&mut o, v) }
+    f(&mut o, &at);
+    f(&mut o, &EYE);
+    f(&mut o, &[1.0]);
+    for v in [u32::MAX, 0, 0] { u(&mut o, v) }
+    file(&[("NiNode", o)], &[name])
+}
 fn file(blocks: &[(&str, Vec<u8>)], names: &[&str]) -> Vec<u8> {
     let mut o = b"Gamebryo File Format, Version 20.2.0.7\n".to_vec();
     u(&mut o, 0x1402_0007);

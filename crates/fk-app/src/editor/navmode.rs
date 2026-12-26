@@ -431,8 +431,7 @@ impl Editor {
     pub(super) fn nav_bar(&mut self, ui: &mut Ui) {
         let act = std::cell::Cell::new(None);
         let keys = self.bound();
-        // Подсказка с клавишей, если она у команды есть.
-        let tip = |t: &str, c: Cmd| match (keys.text(c), t) { (k, "") => k, (k, t) if k.is_empty() => t.to_string(), (k, t) => format!("{t} ({k})") };
+        let tip = |t: &str, c: Cmd| keys.tip(t, c);
         let n = &mut self.world.nav;
         ui.horizontal_wrapped(|ui| {
             for (p, t, k) in [(Part::Vertex, t!("Точки"), Cmd::NavPoints), (Part::Edge, t!("Стороны"), Cmd::NavEdges), (Part::Face, t!("Треугольники"), Cmd::NavFaces)] {
@@ -540,7 +539,7 @@ impl Editor {
             let world = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
             let by = tools::drag(&c, aspect, d.from, m, d.start.last().map_or([0.0; 3], |s| s.1), d.axis, &world);
             let snap = w.grid_on.then_some(w.grid);
-            let new: Vec<(Dot, V3)> = d.start.iter().map(|(k, p)| (*k, std::array::from_fn(|i| { let x = p[i] + by[i]; match snap { Some(g) if by[i] != 0.0 => (x / g).round() * g, _ => x } }))).collect();
+            let new: Vec<(Dot, V3)> = d.start.iter().map(|(k, p)| (*k, w.tied(*p, by, d.axis).unwrap_or_else(|| std::array::from_fn(|i| { let x = p[i] + by[i]; match snap { Some(g) if by[i] != 0.0 => (x / g).round() * g, _ => x } })))).collect();
             if r.dragged() {
                 (w.nav.moved, w.nav.drag) = (new, Some(d));
             } else if ui.input(|i| i.key_pressed(K::Escape)) || new == d.start {
@@ -927,7 +926,7 @@ fn around(p: &[V3]) -> Vec<usize> {
 impl World {
     /// Прячет ли режим навмеша предметы.
     pub(super) fn bare(&self) -> bool {
-        self.tool == Tool::Nav && self.nav.look == 2
+        self.tool == Tool::Nav && self.nav.look == 2 && !self.waits()
     }
     /// Место для новых точек, если указателя над окном нет.
     pub fn nav_spot(&self) -> Option<Spot> {

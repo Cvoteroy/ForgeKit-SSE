@@ -159,6 +159,8 @@ struct Part {
     /// Метка редактора.
     sign: bool,
     hidden: bool,
+    /// Листва: качается на ветру и вырезана по прозрачности.
+    leaf: bool,
     /// Вершины уже стоят на местах, сдвигать форму нельзя.
     fixed: bool,
     /// Рисовать только рёбра, поверх всего.
@@ -309,6 +311,8 @@ pub struct Renderer {
     pub wire: bool,
     /// Показывать и изнанку: стены и потолки помещений односторонние, снаружи их не видно.
     pub backs: bool,
+    /// Не рисовать листву деревьев.
+    pub bare: bool,
     /// Время ветра и облаков в секундах.
     pub time: f32,
     own: Own,
@@ -456,7 +460,7 @@ impl Renderer {
                 blends: Default::default(),
                 depths: [depth(true, true)?, depth(true, false)?, depth(false, false)?],
                 white: one([255; 4], 1)?, black: one([0, 0, 0, 255], 1)?, black_cube: one([0, 0, 0, 255], 6)?, flat: one([128, 128, 255, 255], 1)?,
-                target: None, smooth: Smooth::default(), wire: false, backs: false, time: 0.0, own, sky: None, beams: vec![], film: None, adapter, dev, ctx, pack, programs: Default::default(), buffers: Default::default(),
+                target: None, smooth: Smooth::default(), wire: false, backs: false, bare: false, time: 0.0, own, sky: None, beams: vec![], film: None, adapter, dev, ctx, pack, programs: Default::default(), buffers: Default::default(),
             })
         }
     }
@@ -626,6 +630,7 @@ impl Renderer {
                     mesh: number,
                     sign: m.at.sign,
                     hidden: false,
+                    leaf: alpha_test && cut > 0 && matches!(&m.material, Material::Lighting { p, .. } if p.flags[1] >> 29 & 1 != 0),
                     fixed: rigid || skinned,
                     wire: m.at.wire,
                     rest: m.world,
@@ -706,7 +711,7 @@ impl Renderer {
                 stride: size_of::<Soil>() as u32,
                 vb: buf(verts.as_ptr().cast(), size_of_val(&verts[..]), D3D11_BIND_VERTEX_BUFFER)?, ib: buf(index.as_ptr().cast(), size_of_val(&index[..]), D3D11_BIND_INDEX_BUFFER)?, count: index.len() as u32,
                 base: g[0].clone().unwrap(), normal: None, shift: game.is_none().then_some(world), game, clamp: 3, cut: 0.0, blend: None, two_sided: false, depth: 0,
-                center: [corner[0] + x0 as f32 * 128.0 + 1024.0, corner[1] + y0 as f32 * 128.0 + 1024.0, (lo + hi) / 2.0], hang: None, mesh: q, sign: false, hidden: false, fixed: true, wire: false, rest: Transform::default(), fade: 1.0, haze: None, cloud: None,
+                center: [corner[0] + x0 as f32 * 128.0 + 1024.0, corner[1] + y0 as f32 * 128.0 + 1024.0, (lo + hi) / 2.0], hang: None, mesh: q, sign: false, hidden: false, leaf: false, fixed: true, wire: false, rest: Transform::default(), fade: 1.0, haze: None, cloud: None,
             });
         }
         let half = [2048.0, 2048.0, (hi - lo) / 2.0];
@@ -1068,7 +1073,7 @@ impl Renderer {
                         if i.fade < 1.0 || (0..3).map(|k| (p[k] - b.pos[k]).powi(2)).sum::<f32>().sqrt() > r + b.radius {
                             continue;
                         }
-                        for p in i.model.parts.iter().filter(|p| !p.hidden && !p.wire && !p.sign && p.blend.is_none() && p.haze.is_none()) {
+                        for p in i.model.parts.iter().filter(|p| !p.hidden && !(self.bare && p.leaf) && !p.wire && !p.sign && p.blend.is_none() && p.haze.is_none()) {
                             // Фигуры с костями вершины ставит шейдер игры: здесь их мест нет.
                             let own = match &p.game { Some(g) if !g.bones.is_empty() || g.group != LIGHTING => continue, Some(g) => g.world, None => p.shift.unwrap_or_default() };
                             let w = i.at.then(&own);
@@ -1259,7 +1264,7 @@ impl Renderer {
             };
             // Полупрозрачное — после непрозрачного, от дальнего к ближнему.
             let far = |i: usize, p: &Part| { let q = seen[i].at.point(p.center); (0..3).map(|i| (q[i] - eye[i]).powi(2)).sum::<f32>() };
-            let all = || seen.iter().enumerate().flat_map(|(i, x)| x.model.parts.iter().filter(|p| !p.hidden && (x.signs || !p.sign)).map(move |p| (i, p)));
+            let all = || seen.iter().enumerate().flat_map(|(i, x)| x.model.parts.iter().filter(|p| !p.hidden && !(self.bare && p.leaf) && (x.signs || !p.sign)).map(move |p| (i, p)));
             let clears = |i: usize, p: &Part| p.blend.is_some() || seen[i].fade < 1.0;
             let mut clear: Vec<(usize, &Part)> = all().filter(|(i, p)| clears(*i, p)).collect();
             clear.sort_by(|a, b| far(b.0, b.1).total_cmp(&far(a.0, a.1)));

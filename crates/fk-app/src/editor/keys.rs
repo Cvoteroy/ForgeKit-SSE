@@ -94,6 +94,7 @@ commands! {
     Radii WORLD, t!("Радиусы света"), "L"
     Water WORLD, t!("Вода"), "Shift+W"
     Grass WORLD, t!("Трава"), "8"
+    Leaves WORLD, t!("Листва деревьев"), "V"
     Sky WORLD, t!("Небо"), "Y"
     Solids WORLD, t!("Столкновения"), "F4"
     Animate WORLD, t!("Движение огня и воды"), "P"
@@ -177,6 +178,14 @@ impl Bound {
     /// Клавиша для меню и подсказок; пусто — её нет.
     pub fn text(&self, c: Cmd) -> String {
         self.of(c).first().map_or(String::new(), |c| c.text())
+    }
+    /// Клавиша в скобках после слов: « (Ctrl+E)»; нет клавиши — нет и скобок.
+    pub fn aside(&self, c: Cmd) -> String {
+        self.of(c).first().map_or(String::new(), |c| format!(" ({})", c.text()))
+    }
+    /// Подсказка кнопки вместе с её клавишей.
+    pub fn tip(&self, t: &str, c: Cmd) -> String {
+        if t.is_empty() { self.text(c) } else { format!("{t}{}", self.aside(c)) }
     }
     /// Нажата ли команда; нажатие забирается, чтобы на него не ответил кто-то ещё.
     pub fn hit(&self, ctx: &egui::Context, c: Cmd) -> bool {
@@ -275,6 +284,11 @@ impl Keys {
 impl Editor {
     pub(super) fn bound(&mut self) -> Arc<Bound> {
         self.keymap.bound(self.world.handling.keys)
+    }
+    /// Чем отменить правку: клавиша, а если её убрали — место в меню. Для сообщений «Отмена — …».
+    pub fn undo_key(&mut self) -> String {
+        let k = self.bound().text(Cmd::Undo);
+        if k.is_empty() { t!("меню «Правка»").into() } else { k }
     }
     /// Пока окно ждёт сочетание, нажатия принадлежат ему. Зовётся раньше всех, кто читает клавиши.
     pub(super) fn listen_keys(&mut self, ctx: &egui::Context) {

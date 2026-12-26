@@ -506,10 +506,16 @@ struct Fake(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 impl fk_app::preview::Painter for Fake {
     fn load(&mut self, w: &fk_app::preview::Want) -> Result<fk_app::preview::Info, String> {
         self.0.lock().unwrap().push(format!("{} {:?}{}", w.path, w.swaps.iter().map(|s| format!("{}={}", s.shape, s.textures[0])).collect::<Vec<_>>(), w.actor.as_ref().map_or("", |a| if a.female { " NPC ж" } else { " NPC м" }).to_string() + if w.wires { " каркас" } else { "" } + if w.fall { " падение" } else { "" }));
+        if !w.flat.is_empty() {
+            let home = fk_render::camera::Camera { target: [0.0; 3], distance: 10.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 3.0 };
+            // Файл с буквой x в имени «потерян».
+            let v: Vec<_> = w.flat.iter().map(|p| (!p.is_empty() && !p.contains('x')).then(|| (2, 2, vec![200; 16]))).collect();
+            return Ok(fk_app::preview::Info { flat: v.into(), ..fk_app::preview::blank(home) });
+        }
         match w.path.as_str() {
             "плохая.nif" => Err("Модель повреждена".into()),
             "упала.nif" => panic!("проверка: сбой при разборе модели"),
-            _ => Ok(fk_app::preview::Info { home: fk_render::camera::Camera { target: [0.0; 3], distance: 10.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 3.0 }, source: "Skyrim - Meshes0.bsa".into(), shapes: 3, triangles: 120, notes: vec!["Текстура a.dds: файла нет".into()], motions: if w.actor.is_some() { vec!["mt_idle.hkx".into(), "mt_run.hkx".into(), "sit.hkx".into()] } else { vec![] }.into(), playing: w.actor.as_ref().map(|_| (w.motion.clone().unwrap_or("mt_idle.hkx".into()), 2.0)).filter(|p| !p.0.is_empty()), live: w.fall || w.path == "огонь.nif", solid: if w.path == "щит.nif" { "тел 1, масса 9".into() } else { String::new() }, falls: w.path == "щит.nif" }),
+            _ => Ok(fk_app::preview::Info { home: fk_render::camera::Camera { target: [0.0; 3], distance: 10.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 3.0 }, source: "Skyrim - Meshes0.bsa".into(), shapes: 3, triangles: 120, notes: vec!["Текстура a.dds: файла нет".into()], motions: if w.actor.is_some() { vec!["mt_idle.hkx".into(), "mt_run.hkx".into(), "sit.hkx".into()] } else { vec![] }.into(), playing: w.actor.as_ref().map(|_| (w.motion.clone().unwrap_or("mt_idle.hkx".into()), 2.0)).filter(|p| !p.0.is_empty()), live: w.fall || w.path == "огонь.nif", solid: if w.path == "щит.nif" { "тел 1, масса 9".into() } else { String::new() }, falls: w.path == "щит.nif", mimics: if w.actor.is_some() { vec!["Aah".into(), "DialogueHappy".into(), "BlinkLeft".into()] } else { vec![] }.into(), face: None, nodes: vec!["NPC Head [Head]".into(), "NPC Pelvis [Pelv]".into()].into(), flat: Default::default() }),
         }
     }
     fn frame(&mut self, l: &fk_app::preview::Look) -> Result<Vec<u8>, String> {
@@ -698,6 +704,28 @@ fn preview_shows_the_whole_npc() {
     let at = ed(&mut h).preview.time;
     steps(&mut h, 3);
     assert_eq!((ed(&mut h).preview.time, ed(&mut h).preview.play), (at, false));
+    // Мимика: ползунки по видам; сброс возвращает обычное лицо, а движение при этом остаётся.
+    h.get_by_label("Мимика: 3").click();
+    steps(&mut h, 3);
+    assert_eq!(h.query_all_by_label("DialogueHappy").count(), 2, "подпись и ползунок");
+    ed(&mut h).preview.mimic.insert("Aah".into(), 1.0);
+    steps(&mut h, 3);
+    click(&mut h, "Сбросить мимику");
+    assert!(ed(&mut h).preview.mimic.is_empty() && ed(&mut h).preview.motion.as_deref() == Some("mt_run.hkx"));
+    // Раса показывается двумя обычными представителями.
+    ed(&mut h).open(race);
+    info(&mut h, &|_| calls.lock().unwrap().last().is_some_and(|c| c.ends_with("NPC м")));
+    // Части тела: чужая кость видна сразу, своя отмечается на скелете.
+    let parts = ed(&mut h).s.create(*b"BPTD", "UiParts").unwrap();
+    let text = |t: &str| EVal::Val(Val::Str(t.into()));
+    ed(&mut h).s.edit(parts, &[EOp::Set("Model".into(), text("скелет.nif")), EOp::Add("BodyParts".into())]).unwrap();
+    ed(&mut h).s.edit(parts, &[EOp::Set("BodyParts[0].PartNode".into(), text("NPC Head [Head]")), EOp::Set("BodyParts[0].VATSTarget".into(), text("Потерянная"))]).unwrap();
+    ed(&mut h).open(parts);
+    info(&mut h, &|e| matches!(&e.preview.info, Some(Ok(i)) if !i.nodes.is_empty()));
+    steps(&mut h, 3);
+    click(&mut h, "Кость NPC Head [Head]");
+    assert_eq!(ed(&mut h).preview.marks, ["NPC Head [Head]"]);
+    assert!(h.query_by_label("Кость Потерянная").is_some());
     let c = calls.lock().unwrap();
     assert!(c[0].starts_with("скелет.nif") && c[0].ends_with("NPC м") && c[1].starts_with("скелет_ж.nif") && c[1].ends_with("NPC ж"), "{c:?}");
 }
@@ -1493,4 +1521,439 @@ fn stale_prices_are_shown_and_recalculated() {
     click(&mut h, "Посчитать");
     let t = std::time::Instant::now();
     while h.query_by_label("К этой зоне не отнесена ни одна ячейка.").is_none() { assert!(t.elapsed().as_secs() < 20); std::thread::sleep(std::time::Duration::from_millis(5)); steps(&mut h, 1); }
+}
+
+/// Выбрать пункт меню. В его подписи есть и место для клавиши, поэтому ищем по вхождению.
+fn menu(h: &mut Harness<'static, fk_app::App>, top: &str, item: &str) {
+    click(h, top);
+    h.get_by_label_contains(item).click();
+    steps(h, 3);
+}
+/// Протянуть мышью из одного места в другое.
+fn drag(h: &mut Harness<'static, fk_app::App>, a: eframe::egui::Pos2, b: eframe::egui::Pos2) {
+    use eframe::egui::{Event, Modifiers, PointerButton};
+    h.event(Event::PointerMoved(a));
+    h.run_steps(1);
+    h.event(Event::PointerButton { pos: a, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    for i in 1..=5 { h.event(Event::PointerMoved(a + (b - a) * (i as f32 / 5.0))); h.run_steps(1); }
+    h.event(Event::PointerButton { pos: b, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    steps(h, 3);
+}
+fn at(h: &Harness<'static, fk_app::App>, n: &str) -> eframe::egui::Pos2 {
+    h.get_by_label(n).rect().center()
+}
+
+#[test]
+fn a_perk_tree_is_drawn_and_edited_with_the_mouse() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let skill = e.s.create(*b"AVIF", "UiSkill").unwrap();
+    let p: Vec<Key> = ["PerkOne", "PerkTwo", "PerkThree"].iter().map(|n| e.s.create(*b"PERK", n).unwrap()).collect();
+    let mut v = vec![];
+    for (i, k) in p.iter().enumerate() { fk_core::stars::add(&mut v, *k, [i as f32, i as f32], skill).unwrap(); }
+    e.s.set_stars(skill, "дерево", &v).unwrap();
+    menu(&mut h, "Игра", "Навыки и перки…");
+    h.run_steps(5);
+    assert_eq!(ed(&mut h).stars.skill, Some(skill), "навык с деревом открыт сразу");
+    let tree = |h: &mut Harness<'static, fk_app::App>| ed(h).s.stars(skill).unwrap();
+    // Сдвиг: перк встал на шаг сетки, остальные на месте.
+    let (a, b) = (at(&h, "Перк: PerkTwo"), at(&h, "Перк: PerkThree"));
+    drag(&mut h, a, eframe::egui::pos2(a.x, b.y));
+    let t = tree(&mut h);
+    assert_eq!((t[2].at(), t[1].at(), ed(&mut h).stars.cur), ([1.0, 2.0], [0.0, 0.0], Some(2)));
+    // Линия от первого ко второму; обратная не проводится: было бы кольцо.
+    let (a, b) = (at(&h, "Линия от: PerkOne"), at(&h, "Перк: PerkTwo"));
+    drag(&mut h, a, b);
+    assert_eq!(tree(&mut h)[1].links, [2]);
+    let (a, b) = (at(&h, "Линия от: PerkTwo"), at(&h, "Перк: PerkOne"));
+    drag(&mut h, a, b);
+    assert!(tree(&mut h)[2].links.is_empty() && failed(&mut h));
+    // Линия сама ничего не требует: предложенное условие ложится в перк.
+    click(&mut h, "Перк: PerkTwo");
+    click(&mut h, "Потребовать «PerkOne»");
+    assert_eq!(ed(&mut h).s.perk_needs(p[1]), [fk_core::stars::Need::Perk(p[0])]);
+    // Новый перк встаёт над выбранным и соединяется с ним.
+    click(&mut h, "+ Новый перк…");
+    h.get_by_label("EditorID").type_text("PerkFour");
+    h.run_steps(2);
+    click(&mut h, "Создать");
+    let t = tree(&mut h);
+    let four = ed(&mut h).s.resolve("PerkFour").unwrap();
+    assert_eq!((t[4].perk, t[4].at(), t[2].links.clone()), (Some(four), [1.0, 3.0], vec![4]));
+    click(&mut h, "Перк: PerkTwo");
+    click(&mut h, "Убрать из дерева");
+    let t = tree(&mut h);
+    assert!(t.len() == 4 && t[1].links.is_empty());
+    for _ in 0..8 { ed(&mut h).s.undo(); }
+    h.run_steps(3);
+}
+
+#[test]
+fn idles_are_ordered_by_dragging() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let act = e.s.create(*b"AACT", "UiAction").unwrap();
+    let mut last = None;
+    let v: Vec<Key> = ["IdleA", "IdleB", "IdleC"].iter().map(|n| { let k = e.s.sprout(*b"IDLE", n, Some(act), last).unwrap(); last = Some(k); k }).collect();
+    menu(&mut h, "Игра", "Анимации…");
+    h.run_steps(5);
+    let line = |h: &mut Harness<'static, fk_app::App>, up: Key| ed(h).s.grove(*b"IDLE").of(Some(up)).to_vec();
+    // Второй щелчок по выбранной ветви раскрывает её.
+    click(&mut h, "Ветвь: UiAction");
+    click(&mut h, "Ветвь: UiAction");
+    let c = h.get_by_label("Ветвь: IdleC").rect();
+    let a = h.get_by_label("Ветвь: IdleA").rect();
+    drag(&mut h, c.center(), a.center_top() + eframe::egui::vec2(0.0, 2.0));
+    assert_eq!(line(&mut h, act), [v[2], v[0], v[1]]);
+    // На середину строки — внутрь неё.
+    let (b, a) = (at(&h, "Ветвь: IdleB"), at(&h, "Ветвь: IdleA"));
+    drag(&mut h, b, a);
+    assert_eq!((line(&mut h, act), line(&mut h, v[0])), (vec![v[2], v[0]], vec![v[1]]));
+    click(&mut h, "Ветвь: IdleA");
+    click(&mut h, "▲");
+    assert_eq!(line(&mut h, act), [v[0], v[2]]);
+    click(&mut h, "По порядку (Sequence)");
+    click(&mut h, "Повторять бесконечно");
+    assert_eq!((ed(&mut h).s.int_at(v[0], "DataUnused.Flags"), ed(&mut h).s.int_at(v[0], "DataUnused.LoopingSecondsBoth255Forever.Max")), (Some(2), Some(255)));
+    click(&mut h, "+ Рядом…");
+    h.get_by_label("EditorID").type_text("IdleNew");
+    h.run_steps(2);
+    click(&mut h, "Создать");
+    let n = ed(&mut h).s.resolve("IdleNew").unwrap();
+    assert_eq!((line(&mut h, act), ed(&mut h).boughs.cur), (vec![v[0], n, v[2]], Some(n)));
+    // Пути камеры — то же окно, но со списком кадров.
+    let cam = ed(&mut h).s.create(*b"CAMS", "UiShot").unwrap();
+    let path = ed(&mut h).s.sprout(*b"CPTH", "UiPath", None, None).unwrap();
+    ed(&mut h).s.edit(path, &[EOp::Add("CameraShots".into()), EOp::Set("CameraShots[0]".into(), EVal::Form(Some(cam)))]).unwrap();
+    ed(&mut h).open_boughs(*b"CPTH", Some(path));
+    h.run_steps(5);
+    click(&mut h, "Нужны кадры камеры");
+    click(&mut h, "По списку кадров");
+    assert_eq!(ed(&mut h).s.int_at(path, "CameraZoom"), Some(130));
+    click(&mut h, "Убрать кадр: UiShot");
+    assert_eq!(ed(&mut h).s.form_of(path, "CameraShots[0]"), None);
+}
+
+#[test]
+fn a_default_object_is_chosen_from_the_table() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    e.s.create(*b"DOBJ", "UiDefaults").unwrap();
+    let coin = e.s.create(*b"MISC", "UiCoin").unwrap();
+    menu(&mut h, "Игра", "Объекты по умолчанию…");
+    ed(&mut h).basics.find = "gold".into();
+    h.run_steps(5);
+    click(&mut h, "Выбрать: Gold");
+    ed(&mut h).picker.as_mut().unwrap().q = "UiCoin".into();
+    h.run_steps(3);
+    h.key_press(eframe::egui::Key::Enter);
+    h.run_steps(5);
+    let gold = |h: &mut Harness<'static, fk_app::App>| ed(h).s.basics().into_iter().find(|b| b.title == "Gold").unwrap().key;
+    assert_eq!(gold(&mut h), Some(coin));
+    click(&mut h, "Убрать: Gold");
+    assert_eq!(gold(&mut h), None);
+}
+
+#[test]
+fn a_screen_effect_is_edited_on_the_timeline() {
+    let (_t, mut h) = harness();
+    let k = ed(&mut h).s.create(*b"IMAD", "UiFlash").unwrap();
+    menu(&mut h, "Игра", "Эффекты экрана…");
+    h.run_steps(5);
+    assert_eq!(ed(&mut h).screens.cur, Some(k));
+    let lane = |h: &mut Harness<'static, fk_app::App>, i: usize| ed(h).s.show(k).unwrap().lanes[i].clone();
+    // Двойной щелчок по дорожке ставит ключ, и он сразу выбран.
+    let r = h.get_by_label("Дорожка: Размытие").rect();
+    let p = r.left_center() + eframe::egui::vec2(r.width() * 0.25, 0.0);
+    double(&mut h, p);
+    let l = lane(&mut h, fk_core::screen::BLUR);
+    assert!(l.len() == 3 && (l[1].0 - 0.25).abs() < 0.01, "{l:?}");
+    assert_eq!(ed(&mut h).screens.pick, Some((fk_core::screen::BLUR, 1)));
+    // Ключ тянется, но соседа не перескакивает.
+    let a = at(&h, "Ключ 2: Размытие");
+    drag(&mut h, a, eframe::egui::pos2(r.left() + r.width() * 0.5, a.y));
+    assert!((lane(&mut h, fk_core::screen::BLUR)[1].0 - 0.5).abs() < 0.01);
+    let a = at(&h, "Ключ 2: Размытие");
+    drag(&mut h, a, eframe::egui::pos2(r.right() + 40.0, a.y));
+    let l = lane(&mut h, fk_core::screen::BLUR);
+    assert!(l[1].0 < 1.0 && l[2].0 == 1.0, "{l:?}");
+    click(&mut h, "Убрать ключ");
+    assert_eq!(lane(&mut h, fk_core::screen::BLUR).len(), 2);
+    click(&mut h, "Меняется со временем");
+    assert!(!ed(&mut h).s.show(k).unwrap().moves);
+    click(&mut h, "Меняется со временем");
+    click(&mut h, "Показать эффект");
+    h.run_steps(4);
+    assert!(ed(&mut h).screens.time > 0.0 && ed(&mut h).screens.play);
+}
+/// Двойной щелчок в точке: два нажатия без пауз между ними.
+fn double(h: &mut Harness<'static, fk_app::App>, p: eframe::egui::Pos2) {
+    use eframe::egui::{Event, Modifiers, PointerButton};
+    // Кадр пробы длится четверть секунды, а каждое нажатие идёт в своём кадре: обычного срока двойному щелчку не хватает.
+    h.ctx.options_mut(|o| o.input_options.max_double_click_delay = 2.0);
+    h.event(Event::PointerMoved(p));
+    // Пауза после прошлого щелчка: иначе egui сочтёт их тройным.
+    h.run_steps(18);
+    for pressed in [true, false, true, false] { h.event(Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }); }
+    steps(h, 3);
+}
+
+#[test]
+fn weather_colours_are_copied_and_clouds_switched() {
+    let (_t, mut h) = harness();
+    let k = ed(&mut h).s.create(*b"WTHR", "UiWeather").unwrap();
+    menu(&mut h, "Игра", "Погода…");
+    h.run_steps(5);
+    let color = |h: &mut Harness<'static, fk_app::App>, p: &str| { let (_, d) = ed(h).s.decode_winner(k).unwrap(); match fk_core::tree::find(&d.nodes, p).unwrap_or_else(|| panic!("нет {p}")).val() { Some(Val::Bytes(b)) => b.clone(), x => panic!("{x:?}") } };
+    ed(&mut h).s.edit(k, &[EOp::Set("WeatherColors.SkyUpper.Day".into(), EVal::Val(Val::Bytes(vec![10, 20, 30, 0])))]).unwrap();
+    h.run_steps(3);
+    let right = |h: &mut Harness<'static, fk_app::App>, n: &str| { h.get_by_label(n).click_secondary(); steps(h, 3); };
+    right(&mut h, "Небо: верх: День");
+    click(&mut h, "Повторить на всю строку");
+    assert_eq!((color(&mut h, "WeatherColors.SkyUpper.Sunrise"), color(&mut h, "WeatherColors.SkyUpper.Night")), (vec![10, 20, 30, 0], vec![10, 20, 30, 0]));
+    right(&mut h, "Небо: верх: Ночь");
+    click(&mut h, "Скопировать строку");
+    right(&mut h, "Горизонт: День");
+    click(&mut h, "Вставить строку");
+    assert_eq!(color(&mut h, "WeatherColors.Horizon.Sunset"), vec![10, 20, 30, 0]);
+    // Новая погода: облака выключены и стоят на месте.
+    ed(&mut h).skies.page = fk_app::skies::Page::Clouds;
+    h.run_steps(3);
+    let int = |h: &mut Harness<'static, fk_app::App>, p: &str| ed(h).s.int_at(k, p);
+    assert_eq!((int(&mut h, "DisabledCloudLayers"), int(&mut h, "XSpeeds[0]"), int(&mut h, "YSpeeds[31]")), (Some(0xFFFF_FFFF), Some(127), Some(127)));
+    click(&mut h, "Слой облаков 0");
+    assert_eq!(int(&mut h, "DisabledCloudLayers"), Some(0xFFFF_FFFE));
+    h.get_by_label("Текстура слоя 0").click();
+    h.run_steps(2);
+    h.get_by_label("Текстура слоя 0").type_text("sky\\clouds.dds");
+    h.run_steps(2);
+    h.key_press(eframe::egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(ed(&mut h).s.weather(k).unwrap().layers(), [(0, "sky\\clouds.dds".to_string())]);
+    ed(&mut h).skies.page = fk_app::skies::Page::Sides;
+    h.run_steps(3);
+    ed(&mut h).s.edit(k, &[EOp::Set("WeatherColors.Ambient.Day".into(), EVal::Val(Val::Bytes(vec![90, 80, 70, 0])))]).unwrap();
+    h.run_steps(3);
+    click(&mut h, "Взять из рассеянного света");
+    assert_eq!(color(&mut h, "DirectionalAmbientLightingColors.Day.Directional.Z2"), vec![90, 80, 70, 0]);
+    for p in [fk_app::skies::Page::Air, fk_app::skies::Page::Colors] { ed(&mut h).skies.page = p; steps(&mut h, 3); }
+}
+
+#[test]
+fn records_without_a_model_are_shown_too() {
+    use fk_app::flat::Flat;
+    let (_t, mut h) = harness();
+    let calls: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let c = calls.clone();
+    ed(&mut h).preview.start = Some(Box::new(move || Ok(Box::new(Fake(c)))));
+    let text = |t: &str| EVal::Val(Val::Str(t.into()));
+    let f = |x: f32| EVal::Val(Val::F32(x));
+    let wait = |h: &mut Harness<'static, fk_app::App>, n: &str| {
+        let t = std::time::Instant::now();
+        while h.query_by_label(n).is_none() {
+            steps(h, 1);
+            assert!(t.elapsed().as_secs() < 20, "нет «{n}»");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    // Блик: источник света двигается мышью, потерянная текстура названа.
+    let e = ed(&mut h);
+    let lens = e.s.create(*b"LENS", "UiLens").unwrap();
+    e.s.edit(lens, &[EOp::Add("LensFlareSprites".into()), EOp::Add("LensFlareSprites".into())]).unwrap();
+    e.s.edit(lens, &[EOp::Set("LensFlareSprites[0].Texture".into(), text("ring.dds")), EOp::Set("LensFlareSprites[1].Texture".into(), text("lost_x.dds"))]).unwrap();
+    for i in 0..2 { e.s.edit(lens, &[EOp::Set(format!("LensFlareSprites[{i}].LensFlareData.Width"), f(0.2)), EOp::Set(format!("LensFlareSprites[{i}].LensFlareData.Height"), f(0.2)), EOp::Set(format!("LensFlareSprites[{i}].LensFlareData.Opacity"), f(1.0))]).unwrap(); }
+    e.open(lens);
+    wait(&mut h, "нет файлов: 1");
+    assert!(matches!(&ed(&mut h).preview.flat, Some(Flat::Lens(v)) if v.len() == 2 && v[0].size == [0.2; 2]));
+    let r = h.get_by_label("Просмотр записи").rect();
+    let (a, b) = (r.center(), r.left_top() + r.size() * 0.75);
+    drag(&mut h, a, b);
+    let s = ed(&mut h).preview.sun;
+    assert!((s[0] - 0.75).abs() < 0.02 && (s[1] - 0.75).abs() < 0.02, "{s:?}");
+    // Осадки идут сами по кнопке.
+    let rain = ed(&mut h).s.create(*b"SPGD", "UiRain").unwrap();
+    ed(&mut h).open(rain);
+    wait(&mut h, "Сначала");
+    // Размера области у новой записи нет, как и у старых записей игры: частицы не должны закрыть всё окно.
+    assert!(matches!(&ed(&mut h).preview.flat, Some(Flat::Storm(s)) if s.tiles == [1, 1] && s.area == 740.0));
+    ed(&mut h).preview.play = true;
+    h.run_steps(3);
+    assert!(ed(&mut h).preview.time > 0.0);
+    click(&mut h, "Стоп");
+    // Набор текстур, шейдер эффекта, вода, Image Space.
+    let set = ed(&mut h).s.create(*b"TXST", "UiSet").unwrap();
+    ed(&mut h).s.edit(set, &[EOp::Set("Diffuse".into(), text("a.dds")), EOp::Set("NormalGloss".into(), text("a_n.dds"))]).unwrap();
+    ed(&mut h).open(set);
+    wait(&mut h, "текстуры набора");
+    assert!(matches!(&ed(&mut h).preview.flat, Some(Flat::Sheet(v)) if v.len() == 2));
+    let shader = ed(&mut h).s.create(*b"EFSH", "UiShader").unwrap();
+    ed(&mut h).open(shader);
+    wait(&mut h, "заливка и край по времени на пробной фигуре · частицы и прорехи не показаны");
+    let water = ed(&mut h).s.create(*b"WATR", "UiWater").unwrap();
+    ed(&mut h).open(water);
+    let t = std::time::Instant::now();
+    while !calls.lock().unwrap().iter().any(|c| c.starts_with("water ")) { steps(&mut h, 1); assert!(t.elapsed().as_secs() < 20); }
+    assert!(ed(&mut h).preview.flat.is_none());
+    let look = ed(&mut h).s.create(*b"IMGS", "UiLook").unwrap();
+    ed(&mut h).open(look);
+    wait(&mut h, "Как меняет картинку");
+}
+
+/// Поле с числом не правит запись одним своим показом. В игре есть перки со сдвигом 3,16, а egui подрезает число до пределов поля.
+#[test]
+fn looking_at_a_record_does_not_change_it() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let skill = e.s.create(*b"AVIF", "UiFar").unwrap();
+    let perk = e.s.create(*b"PERK", "FarPerk").unwrap();
+    let mut v = vec![];
+    fk_core::stars::add(&mut v, perk, [0.0, 0.0], skill).unwrap();
+    (v[1].grid, v[1].shift) = ([1, 4], [-3.16, 2.2]);
+    v[0].need = 0x4C55_4600;
+    e.s.set_stars(skill, "дерево", &v).unwrap();
+    let f = |x: f32| EVal::Val(Val::F32(x));
+    let sky = e.s.create(*b"WTHR", "UiThick").unwrap();
+    e.s.edit(sky, &[EOp::Set("CloudAlphas[0].Day".into(), f(1.5))]).unwrap();
+    let flash = e.s.create(*b"IMAD", "UiStrong").unwrap();
+    e.s.set_lane(flash, fk_core::screen::FADE, &[(0.0, [1.0, 1.0, 1.0, 2.0]), (1.0, [0.0; 4])]).unwrap();
+    let was = e.s.revision;
+    let same = |h: &mut Harness<'static, fk_app::App>, what: &str| { let e = ed(h); assert!(e.s.revision == was && e.msg.as_ref().is_none_or(|m| !m.1), "{what}: запись изменилась от показа, {:?}", e.msg) };
+
+    menu(&mut h, "Игра", "Навыки и перки…");
+    h.run_steps(4);
+    click(&mut h, "Перк: FarPerk");
+    h.run_steps(4);
+    assert_eq!(ed(&mut h).stars.cur, Some(1));
+    same(&mut h, "дерево перков");
+    assert!(h.query_by_label("Нужен предыдущий перк").is_some());
+    // У корня предыдущего нет, и мусор в его поле не трогается.
+    ed(&mut h).stars.cur = Some(0);
+    h.run_steps(3);
+    assert!(h.query_by_label("Нужен предыдущий перк").is_none());
+    same(&mut h, "корень");
+    ed(&mut h).stars.open = false;
+
+    menu(&mut h, "Игра", "Погода…");
+    ed(&mut h).skies.page = fk_app::skies::Page::Clouds;
+    h.run_steps(4);
+    assert!(h.query_by_label("Непрозрачность 0: День").is_some());
+    same(&mut h, "погода");
+    ed(&mut h).skies.open = false;
+
+    menu(&mut h, "Игра", "Эффекты экрана…");
+    ed(&mut h).screens.cur = Some(flash);
+    ed(&mut h).screens.pick = Some((fk_core::screen::FADE, 0));
+    h.run_steps(4);
+    assert!(h.query_by_label("Сила цвета").is_some());
+    same(&mut h, "эффект экрана");
+}
+
+/// Квадратиков вместо букв и значков нет: ни в наших текстах, ни в окошке выбора цвета самого egui.
+#[test]
+fn every_letter_and_icon_has_a_glyph() {
+    use eframe::egui::{FontFamily, FontId};
+    let (_t, mut h) = harness();
+    h.run_steps(2);
+    let mut all: Vec<char> = include_str!("../../fk-lang/en.txt").chars().chain("📋◀▶↺↶✕●■⚠→←↑↓".chars()).filter(|c| !c.is_control()).collect();
+    all.sort_unstable();
+    all.dedup();
+    for f in [FontFamily::Proportional, FontFamily::Monospace] {
+        let lost: String = h.ctx.fonts_mut(|x| all.iter().filter(|c| !x.has_glyph(&FontId::new(14.0, f.clone()), **c)).collect());
+        assert!(lost.is_empty(), "{f:?}: {lost}");
+    }
+    // Окошко выбора цвета открывается: в тестах потерянный значок роняет программу.
+    let k = ed(&mut h).s.create(*b"WTHR", "UiSky").unwrap();
+    menu(&mut h, "Игра", "Погода…");
+    ed(&mut h).skies.cur = Some(k);
+    h.run_steps(4);
+    click(&mut h, "Небо: верх: День");
+    h.run_steps(3);
+    h.get_by_label("📋");
+}
+
+/// Своя клавиша для подсказок в скрипте действует, прежняя — нет; подсказки у стрелок истории называют назначенные клавиши.
+#[test]
+fn changed_keys_reach_the_script_and_the_record() {
+    use eframe::egui::{Key as K, Modifiers};
+    use fk_app::drive::Style;
+    use fk_app::keys::{Chord, Cmd};
+    isolate();
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("Source").join("Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Mine.psc"), "ScriptName Mine\n\nFunction Go()\n\t\nEndFunction\nFunction Gone()\nEndFunction\n").unwrap();
+    let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "Code.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let v: Vec<Key> = ["One", "Two", "Three"].iter().map(|n| s.create(*b"KYWD", n).unwrap()).collect();
+    let mut app = fk_app::App::new(Some(t.path().display().to_string()), None, None);
+    app.screen = Screen::Edit(Box::new(editor(s)));
+    let mut h = Harness::builder().with_size([1500.0, 900.0]).with_accessibility_check(false).build_ui_state(|ui, a: &mut fk_app::App| a.draw(ui), app);
+    let style = ed(&mut h).world.handling.keys;
+    assert!(matches!(style, Style::Modern | Style::Ck));
+    ed(&mut h).keymap = Default::default();
+    ed(&mut h).open_script("Mine", Some(4));
+    steps(&mut h, 4);
+    h.get_by_label("Код Papyrus").type_text("Go");
+    steps(&mut h, 3);
+    let ask = |h: &mut Harness<'static, fk_app::App>, k: K| {
+        // Esc закрывает список, а курсор остаётся в поле: можно сразу печатать дальше или просить подсказку снова.
+        if ed(h).code.assist.open { h.key_press(K::Escape); steps(h, 2) }
+        assert!(!ed(h).code.assist.open);
+        h.key_press_modifiers(Modifiers::COMMAND, k); steps(h, 3);
+        ed(h).code.assist.open
+    };
+    assert!(ask(&mut h, K::Space), "обычная клавиша открывает список");
+    for (c, k) in [(Cmd::Suggest, "Ctrl+J"), (Cmd::Back, "Alt+B"), (Cmd::Forward, "Alt+N")] { ed(&mut h).keymap.set(style, c, Chord::parse(k)); }
+    assert!(!ask(&mut h, K::Space), "прежняя клавиша не действует");
+    assert!(ask(&mut h, K::J), "новая открывает список");
+    h.key_press(K::Escape);
+    steps(&mut h, 2);
+    // Посередине истории действуют обе стрелки.
+    for k in v { ed(&mut h).open(k); steps(&mut h, 2); }
+    ed(&mut h).show_pane(fk_app::Pane::Record);
+    steps(&mut h, 2);
+    click(&mut h, "◀");
+    for (b, want) in [("◀", "Назад по истории (Alt+B)"), ("▶", "Вперёд по истории (Alt+N)")] {
+        h.get_by_label(b).hover();
+        h.run_steps(8);
+        assert!(h.query_all_by_label_contains(want).next().is_some(), "у «{b}» нет подсказки «{want}»");
+    }
+}
+
+/// У 13 из 20 деревьев игры в месте корня лежит мусор вроде 1 291 848 012: дерево всё равно должно быть видно целиком.
+#[test]
+fn a_tree_is_seen_even_if_its_root_is_far_away() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let skill = e.s.create(*b"AVIF", "UiAlchemy").unwrap();
+    let mut v = vec![];
+    // Дерево размером с те, что бывают в модах: 39 узлов.
+    for i in 0..38u32 {
+        let k = e.s.create(*b"PERK", &format!("Leaf{i:02}")).unwrap();
+        fk_core::stars::add(&mut v, k, [(i % 6) as f32, (i / 6) as f32], skill).unwrap();
+        if i > 0 { fk_core::stars::link(&mut v, i, i + 1, true).unwrap() }
+    }
+    v[0].grid = [1_291_848_012, 1_936_421_473];
+    e.s.set_stars(skill, "дерево", &v).unwrap();
+    menu(&mut h, "Игра", "Навыки и перки…");
+    h.run_steps(5);
+    let all: Vec<eframe::egui::Rect> = (0..38).map(|i| h.get_by_label(&format!("Перк: Leaf{i:02}")).rect()).collect();
+    assert!(all.iter().all(|r| r.width() > 5.0 && r.center().y > 60.0 && r.center().x > 180.0 && r.center().x < 1500.0 && r.center().y < 900.0), "{all:?}");
+    assert!((all[1].center() - all[0].center()).length() > 20.0 && (all[6].center() - all[0].center()).length() > 20.0, "перки не слиплись");
+    // Корень нарисован под первым перком, и сдвинуть его нельзя: в игре его не видно.
+    let root = h.get_by_label("Перк: корень").rect().center();
+    assert!((root.x - all[0].center().x).abs() < 2.0 && root.y > all[0].center().y);
+    drag(&mut h, root, root + eframe::egui::vec2(60.0, -40.0));
+    assert_eq!(ed(&mut h).s.stars(skill).unwrap(), v, "мусор корня остался как был");
+    // Новый перк от корня встаёт у дерева, а не за миллиард клеток от него.
+    ed(&mut h).stars.cur = Some(0);
+    h.run_steps(3);
+    assert!(h.query_by_label("Столбец").is_none(), "места у корня нет");
+    click(&mut h, "+ Новый перк…");
+    h.get_by_label("EditorID").type_text("LeafNew");
+    h.run_steps(2);
+    click(&mut h, "Создать");
+    let t = ed(&mut h).s.stars(skill).unwrap();
+    let at = t.last().unwrap().at();
+    assert!(t.len() == 40 && at.iter().all(|x| (-1.0..12.0).contains(x)), "{at:?}");
 }

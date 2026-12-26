@@ -64,6 +64,8 @@ pub struct At {
     pub wire: bool,
     /// Метка редактора: в игре её не видно.
     pub sign: bool,
+    /// Начерчено программой: в файле такой формы нет, место у неё своё, и за узлами она не следует.
+    pub own: bool,
 }
 
 /// Узел, который поворачивается к камере вместе со всем, что на нём висит.
@@ -116,6 +118,7 @@ impl Scene {
     /// Добавить каркас или пол: вершины заданы в пространстве `world`, цвет один на всю форму.
     pub fn sketch(&mut self, name: &str, world: Transform, pos: Vec<[f32; 3]>, tris: Vec<[u16; 3]>, color: [f32; 4], at: At) {
         let n = pos.len();
+        let at = At { own: !at.wire, ..at };
         let verts = Verts { pos, normal: vec![[0.0, 0.0, 1.0]; n], uv: vec![[0.0; 2]; n], color: vec![color; n], ..Default::default() };
         self.meshes.push(Mesh { name: name.into(), world, verts, tris, material: Material::None(String::new()), alpha: None, bones: vec![], parts: vec![], billboard: None, hang: None, at });
     }
@@ -160,7 +163,7 @@ impl Scene {
                 Block::Particles(p) => {
                     if let Some(material) = material(nif, p.shader) {
                         // Прямоугольники частиц строятся сразу на своих местах.
-                        s.meshes.push(Mesh { name: p.av.o.name.clone(), world: Transform::default(), verts: Verts::default(), tris: vec![], material, alpha: alpha(nif, p.alpha), bones: vec![], parts: vec![], billboard: None, hang: None, at: At { block: k, shader: p.shader, alpha: p.alpha, cloud: true, wire: false, sign: signs.contains(&k) } });
+                        s.meshes.push(Mesh { name: p.av.o.name.clone(), world: Transform::default(), verts: Verts::default(), tris: vec![], material, alpha: alpha(nif, p.alpha), bones: vec![], parts: vec![], billboard: None, hang: None, at: At { block: k, shader: p.shader, alpha: p.alpha, cloud: true, wire: false, own: false, sign: signs.contains(&k) } });
                     }
                     continue;
                 }
@@ -237,7 +240,7 @@ impl Scene {
             if let Material::None(k) = &material {
                 s.notes.push(tf!("«{}»: материал {k} пока не показывается", x.av.o.name));
             }
-            s.meshes.push(Mesh { name: x.av.o.name.clone(), world, verts, tris, material, alpha: alpha(nif, x.alpha), bones, parts: body_parts(nif, x.skin).iter().copied().zip(split).collect(), billboard, hang: None, at: At { block: k, shader: x.shader, alpha: x.alpha, cloud: false, wire: false, sign: signs.contains(&k) } });
+            s.meshes.push(Mesh { name: x.av.o.name.clone(), world, verts, tris, material, alpha: alpha(nif, x.alpha), bones, parts: body_parts(nif, x.skin).iter().copied().zip(split).collect(), billboard, hang: None, at: At { block: k, shader: x.shader, alpha: x.alpha, cloud: false, wire: false, own: false, sign: signs.contains(&k) } });
         }
         s
     }

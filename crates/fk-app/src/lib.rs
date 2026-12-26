@@ -25,6 +25,8 @@ pub use editor::landmode as soil;
 pub use editor::lod;
 pub use editor::manager;
 pub use editor::relief;
+pub use editor::skies;
+pub use editor::flat;
 pub use editor::texts;
 pub use editor::voice;
 pub use editor::wide;
@@ -56,7 +58,9 @@ pub fn style(ctx: &egui::Context) {
     let mut f = egui::FontDefinitions::default();
     f.font_data.insert("dejavu".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/DejaVuSans.ttf"))));
     for list in f.families.values_mut() {
-        list.push("dejavu".into());
+        // Перед значками egui: стрелки и кружки, которые есть в самом шрифте, остаются прежними.
+        let at = list.iter().position(|n| n == "NotoEmoji-Regular").unwrap_or(list.len());
+        list.insert(at, "dejavu".into());
     }
     ctx.set_fonts(f);
     ctx.set_theme(egui::Theme::Dark);

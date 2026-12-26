@@ -268,9 +268,9 @@ impl Editor {
             match self.s.placed(k) { Some(p) => self.show_found(fk_core::hunt::Found { cell: p.cell, key: k, base: p.base }), None => self.open(k) }
         }
         if fix {
-            let (v, what) = (std::mem::take(&mut self.checks.fix), self.checks.what);
+            let (v, what, z) = (std::mem::take(&mut self.checks.fix), self.checks.what, self.undo_key());
             self.run(t!("Обновление записей"), v.len(), move |s| match &v { Fix::Stale(v) => census::refresh(s, v), Fix::Tones(v) => s.fix_tones(v), Fix::None => Ok(0) }, move |e, r| {
-                if e.done(r, |n| Some(tf!("Обновлено записей: {n}. Отмена — Ctrl+Z"))).is_some() { e.start_check(what) }
+                if e.done(r, |n| Some(tf!("Обновлено записей: {n}. Отмена — {z}"))).is_some() { e.start_check(what) }
             });
         }
         if let Some(w) = again { self.start_check(w) }

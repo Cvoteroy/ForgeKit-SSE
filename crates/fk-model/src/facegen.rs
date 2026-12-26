@@ -41,6 +41,8 @@ pub fn weights(f: &Face) -> Vec<(usize, String, f32)> {
         }
     }
     v.retain(|x| x.2 > 0.0);
+    // Мимика лежит в том же файле, что худоба.
+    v.extend(f.mimic.iter().filter(|x| x.1 != 0.0).map(|(n, k)| (1, n.clone(), *k)));
     v
 }
 /// Имя морфа в файле: у бровей перед ним стоит название головы.
@@ -418,6 +420,13 @@ impl<'a> Shop<'a> {
         let mut b = build(f, &pieces).map_err(|e| if lost.is_empty() { e } else { e.context(lost.join("; ")) })?;
         b.notes.splice(0..0, lost);
         Ok(b)
+    }
+    /// Фонемы и выражения, которые есть у этого лица, по порядку файла.
+    pub fn mimics(&self, f: &Face) -> Vec<String> {
+        f.bits.iter().filter(|b| b.kind == 1 && !b.morphs[1].is_empty()).find_map(|b| {
+            let t = Tri::read(&self.bytes(&Assets::normal(&b.morphs[1], "meshes"))?).ok()?;
+            Some(t.morphs.into_iter().map(|m| m.name).filter(|n| !n.eq_ignore_ascii_case("SkinnyMorph")).collect())
+        }).unwrap_or_default()
     }
     /// Окраска точками.
     pub fn skin(&self, f: &Face) -> (Vec<[u8; 4]>, Vec<String>) {

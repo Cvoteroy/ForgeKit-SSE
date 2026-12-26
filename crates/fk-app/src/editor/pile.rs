@@ -131,7 +131,8 @@ impl Editor {
             let keys: Vec<Key> = good.iter().map(|g| g.0).collect();
             s.pile(&keys, &name, &model, b, Spot { pos: home, ..Default::default() }).inspect_err(|_| drop(std::fs::remove_file(&file))).map(|k| (k, model))
         }, |e, r| {
-            if let Some((k, _)) = e.done(r, |(_, m)| Some(tf!("Собрано в одну модель: {m}. Ctrl+Z вернёт объекты"))) { e.pick_new(vec![k]) }
+            let z = e.undo_key();
+            if let Some((k, _)) = e.done(r, |(_, m)| Some(tf!("Собрано в одну модель: {m}. Отмена — {z}"))) { e.pick_new(vec![k]) }
         });
     }
     /// Там, где модели выбранных статик сходятся, сделать нормали и касательные общими: шов в освещении пропадает.
@@ -175,7 +176,8 @@ impl Editor {
             })();
             r.inspect_err(|_| made.iter().for_each(|f| drop(std::fs::remove_file(f)))).map(|v| (v.len(), w.points, bad))
         }, |e, r| {
-            e.done(r, |(n, p, bad)| Some(tf!("Стык сглажен: общих точек {p}, новых моделей {n}. Ctrl+Z вернёт прежние{}", if bad.is_empty() { String::new() } else { tf!(". Пропущено: {}", bad.join("; ")) })));
+            let z = e.undo_key();
+            e.done(r, |(n, p, bad)| Some(tf!("Стык сглажен: общих точек {p}, новых моделей {n}. Отмена — {z}{}", if bad.is_empty() { String::new() } else { tf!(". Пропущено: {}", bad.join("; ")) })));
         });
     }
     /// Разобрать сборную статику: части встают туда, где стояли.

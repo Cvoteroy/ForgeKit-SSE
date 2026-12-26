@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.11.0-alpha.2 — visual editors
+
+**Changed after comparing with the game files**
+- *Default objects*: the lists of all plugins are added up, line by line, as the game's own files require. Only the line you change is written to your plugin; before, the whole list of the last plugin was copied along with its masters.
+- Looking at a record no longer changes it. Number fields used to cut values that the game itself uses: perks more than one cell off the grid, clouds denser than 1, animations with 255 loops.
+- Screen effects that do not animate can be edited even if they have keys after the end.
+- Camera shots: the camera is found in all 76 camera files of the game, including the ones that stand still.
+- Rain and snow without a box size are no longer drawn as giant particles, and small flakes are large enough to be seen.
+- The path of a camera shot and the mark on a bone are visible: they were hidden on every animated model. Body part data shows the skeleton itself.
+- *Skills and perks*: 13 of the game's 20 trees, and the same trees in perk overhauls, opened empty because of garbage in the position of the root. All of them are shown now.
+- *Head* in the preview of a race or an NPC looks at the face, not at its side.
+
+**Fixed**
+- Hints and messages name the key you have set, not the default one. A changed key for *Show suggestions* works in the script editor.
+- *Grid from an object* and *Point at it in the world window* also work in the navmesh, land and region modes, and the grid of an object applies to navmesh and region points.
+- *Sizes…* in the large world window opens the sizes without the navmesh mode.
+- *Record* of a region shows the record even if its pane was closed.
+- Esc closes the list of suggestions and leaves the cursor in the code.
+- The copy icon in the color picker is an icon, not a box.
+
+## 0.11.0-alpha.1 — visual editors (test build, published as 0.11.0-alpha.2)
+
+**New** (menu *Gameplay* unless said otherwise)
+- *Skills and perks*: the perk tree of a skill on a grid. Drag perks and lines; perks whose conditions do not match the lines are pointed out.
+- *Animations* and *Camera paths*: trees with the order of siblings, conditions, moving and adding records.
+- *Default objects* (Default Object Manager): the table of forms the engine uses for gold, lockpicks, actions and so on, with filters by type and by what plugins changed.
+- *Weather*: colors and clouds by time of day, fog, wind, side light and a strip of the sky for the whole day.
+- *Image space modifiers*: screen effects. The keys of an image space adapter on a timeline, with the result shown on a picture or on the last frame of the world window.
+- *Face and expressions*, race records: body and head preview for both sexes, expression sliders, tint sets, the table of phonemes.
+- Body part data: the list of bones, the chosen one is marked on the model. Camera shots: the path of the camera.
+- *Preview* also shows records without a model: water, lens flares, rain and snow, effect shaders, texture sets. Image spaces have a before and after card.
+- World window: leaves can be hidden separately from the trees (`V`).
+
+**Fixed**
+- A new lens flare: the first sprite was read as the fade distance.
+- A new weather is a clear day instead of a black sky.
+
 ## 0.10.0-alpha.2
 
 **Changed after comparing with the game files**

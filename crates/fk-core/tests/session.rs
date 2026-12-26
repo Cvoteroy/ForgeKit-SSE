@@ -1551,3 +1551,17 @@ fn a_perk_gets_activation_choices_with_their_own_code() {
     let r = reopen(&d);
     assert_eq!((r.choices(k), r.fragments(k).unwrap()), (s.choices(k), s.fragments(k).unwrap()));
 }
+
+/// У блика линзы поле «Fade Distance» и имя спрайта — подзаписи `DNAM`: без первого поля первый спрайт читался бы как оно.
+#[test]
+fn sprites_of_a_lens_flare_are_not_taken_for_its_field() {
+    let t = tempfile::tempdir().unwrap();
+    let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "Lens.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+    let k = s.create(*b"LENS", "MyLens").unwrap();
+    for i in 0..3 {
+        s.edit(k, &[EOp::Add("LensFlareSprites".into()), EOp::Set(format!("LensFlareSprites[{i}].Texture"), EVal::Val(Val::Str(format!("{i}.dds"))))]).unwrap();
+    }
+    assert_eq!((0..3).map(|i| s.text_at(k, &format!("LensFlareSprites[{i}].Texture"))).collect::<Vec<_>>(), ["0.dds", "1.dds", "2.dds"]);
+    let subs = s.rec(k, s.active.idx).unwrap().subs().unwrap();
+    assert_eq!(subs.iter().find(|x| x.sig == *b"LFSP").unwrap().data, 3u32.to_le_bytes());
+}

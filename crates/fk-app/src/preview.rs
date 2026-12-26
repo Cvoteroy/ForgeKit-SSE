@@ -40,6 +40,14 @@ pub struct Want {
     pub water: Option<Arc<Water>>,
     /// Модель из записи травы.
     pub grass: bool,
+    /// Модели нет, нужны только эти картинки.
+    pub flat: Vec<String>,
+    /// Бассейн с этой водой вместо модели.
+    pub pool: bool,
+    /// Отметить на модели эти узлы.
+    pub marks: Vec<String>,
+    /// Модель — путь камеры: показать его линией.
+    pub camera: bool,
     /// Растёт, когда файл просят перечитать.
     pub again: u32,
 }
@@ -61,6 +69,13 @@ pub struct Info {
     pub solid: String,
     /// Есть ли чему падать.
     pub falls: bool,
+    /// Фонемы и выражения этого лица и ракурс, с которого видно голову.
+    pub mimics: Arc<Vec<String>>,
+    pub face: Option<Camera>,
+    /// Картинки, которые просили: ширина, высота, точки.
+    pub flat: Arc<Vec<Option<(usize, usize, Vec<u8>)>>>,
+    /// Узлы модели: по ним проверяют записи, которые ссылаются на кости.
+    pub nodes: Arc<Vec<String>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
@@ -248,24 +263,45 @@ impl Painter for Direct {
         self.player = None;
         self.fall = None;
         self.bones = None;
+        if !w.flat.is_empty() {
+            let home = Camera::around(&Scene::default());
+            return Ok(Info { flat: pictures(&self.assets, &w.flat).into(), ..blank(home) });
+        }
         let path = Assets::normal(&w.path, "meshes");
         let source = match self.assets.find(&path) {
+            _ if w.pool => t!("запись").to_string(),
             Some(Source::Loose(_)) => t!("отдельный файл").to_string(),
             Some(Source::Archive(a)) => a,
             None => return Err(tf!("Модели нет ни в папке Data, ни в подключённых архивах: {path}")),
         };
         let mut notes: Vec<String> = self.note.iter().cloned().collect();
         let mut made = HashMap::new();
+        let (mut face, mut mimics, mut nodes) = (None, vec![], vec![]);
         let mut s = match &w.actor {
             Some(a) => {
-                let (s, n, m) = figure(&self.assets, a)?;
+                let ((s, n, m), body) = figure_with(&self.assets, a)?;
+                if let Some(f) = a.sheet.as_ref().filter(|_| body < s.meshes.len()) {
+                    face = Some(portrait(&Scene { meshes: s.meshes[body..].to_vec(), ..Default::default() }));
+                    mimics = Shop::new(&self.assets).mimics(f);
+                }
                 notes.extend(n);
                 made = m;
                 s
             }
+            None if w.pool => pool(w.water.as_deref().cloned().unwrap_or_default()),
             None => {
                 let n = open(&self.assets, &path)?;
                 let mut s = Scene::new(&n);
+                nodes = n.blocks.iter().filter_map(|b| if let fk_model::nif::Block::Node { av, .. } = b { Some(av.o.name.to_string()) } else { None }).collect();
+                // У скелета своих форм нет: без костей метка висела бы в пустоте.
+                if s.meshes.is_empty() { bones(&mut s, &n) }
+                notes.extend(mark(&mut s, &n, &w.marks));
+                if w.camera {
+                    match fk_model::way::Way::of(open(&self.assets, &path)?) {
+                        Some(x) => { notes.push(tf!("Узел камеры «{}», {:.1} с", x.name, x.long)); trail(&mut s, &x) }
+                        None => notes.push(t!("Узла камеры в модели не нашлось").into()),
+                    }
+                }
                 if let Some(w) = &w.water {
                     s.pour(w);
                 }
@@ -304,7 +340,7 @@ impl Painter for Direct {
             (_, Some(p)) => p.sequences().iter().map(|x| x.1.to_string()).collect(),
             _ => vec![],
         };
-        let i = Info { motions: motions.into(), playing: None, live: self.fall.is_some() || self.player.as_ref().is_some_and(|p| p.free()), solid, falls, home, source, shapes: s.meshes.len(), triangles: s.meshes.iter().map(|m| m.tris.len()).sum(), notes };
+        let i = Info { motions: motions.into(), playing: None, live: self.fall.is_some() || self.player.as_ref().is_some_and(|p| p.free()), solid, falls, flat: Default::default(), face, mimics: mimics.into(), nodes: nodes.into(), home, source, shapes: s.meshes.len(), triangles: s.meshes.iter().map(|m| m.tris.len()).sum(), notes };
         self.light = fk_render::lighting::Light::behind(&i.home);
         self.model = Some(m);
         self.last = Some((w.clone(), i.clone()));
@@ -341,6 +377,106 @@ pub fn describe(s: &Solids) -> String {
         t += &tf!(", сочленений {}", s.joints.len());
     }
     t + &if s.free() { tf!(", масса {:.1}", s.mass()).replace('.', ",") } else { t!(", неподвижно").into() }
+}
+
+/// Прочитать картинки; каких нет — `None`.
+pub fn pictures(assets: &Assets, paths: &[String]) -> Vec<Option<(usize, usize, Vec<u8>)>> {
+    paths.iter().map(|p| {
+        if p.is_empty() { return None }
+        let t = fk_model::dds::Texture::read(&assets.read(&Assets::normal(p, "textures")).ok()??).ok()?;
+        Some((t.width, t.height, t.pixels().ok()?.concat()))
+    }).collect()
+}
+/// Сведения о том, что моделью не является.
+pub fn blank(home: Camera) -> Info {
+    Info { home, source: String::new(), shapes: 0, triangles: 0, notes: vec![], motions: Default::default(), playing: None, live: false, solid: String::new(), falls: false, mimics: Default::default(), face: None, flat: Default::default(), nodes: Default::default() }
+}
+/// Бассейн: светлое дно уступами и столбы, чтобы было видно глубину, прозрачность и рябь.
+pub fn pool(w: Water) -> Scene {
+    let mut s = Scene::default();
+    let quad = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| (vec![a, b, c, d], vec![[0u16, 1, 2], [0, 2, 3]]);
+    for i in 0..8 {
+        for j in 0..8 {
+            // Дно опускается к дальнему краю.
+            let (x, y, z) = (i as f32 * 128.0 - 512.0, j as f32 * 128.0 - 512.0, -24.0 - j as f32 * 36.0);
+            let c = if (i + j) % 2 == 0 { [0.62, 0.56, 0.44, 1.0] } else { [0.36, 0.33, 0.28, 1.0] };
+            let (v, t) = quad([x, y, z], [x + 128.0, y, z], [x + 128.0, y + 128.0, z], [x, y + 128.0, z]);
+            s.sketch(t!("Дно"), Transform::default(), v, t, c, Default::default());
+        }
+    }
+    for k in 0..4 {
+        let (x, y) = (k as f32 * 240.0 - 360.0, 60.0 + k as f32 * 60.0);
+        let b: Vec<[f32; 3]> = (0..8).map(|i| [x + if i & 1 == 0 { -16.0 } else { 16.0 }, y + if i & 2 == 0 { -16.0 } else { 16.0 }, if i & 4 == 0 { -320.0 } else { 90.0 }]).collect();
+        s.sketch(t!("Столб"), Transform::default(), b, vec![[0, 1, 5], [0, 5, 4], [2, 7, 3], [2, 6, 7], [0, 6, 2], [0, 4, 6], [1, 3, 7], [1, 7, 5], [4, 5, 7], [4, 7, 6]], [0.55, 0.30, 0.20, 1.0], Default::default());
+    }
+    let verts = fk_model::nif::Verts { pos: vec![[-512.0, -512.0, 0.0], [512.0, -512.0, 0.0], [512.0, 512.0, 0.0], [-512.0, 512.0, 0.0]], ..Default::default() };
+    s.meshes.push(fk_model::scene::Mesh { name: t!("Вода").into(), world: Transform::default(), verts, tris: vec![[0, 1, 2], [0, 2, 3]], material: fk_model::scene::Material::Water { look: Box::new(w), uv: false }, alpha: None, bones: vec![], parts: vec![], billboard: None, hang: None, at: Default::default() });
+    s
+}
+/// Небольшой восьмигранник: метка места.
+fn gem(s: &mut Scene, name: &str, at: Transform, r: f32, color: [f32; 4]) {
+    let v = vec![[r, 0.0, 0.0], [-r, 0.0, 0.0], [0.0, r, 0.0], [0.0, -r, 0.0], [0.0, 0.0, r], [0.0, 0.0, -r]];
+    let t = vec![[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]];
+    s.sketch(name, at, v, t, color, Default::default());
+}
+/// Камера к лицу: чуть сбоку от прямого взгляда. Люди и звери в моделях игры смотрят вдоль +Y, значит камера — навстречу.
+fn portrait(head: &Scene) -> Camera {
+    Camera { yaw: std::f32::consts::PI + 0.3, pitch: 0.05, ..Camera::around(head) }
+}
+/// Кости скелета: тонкая полоса от каждого узла к его потомкам.
+pub fn bones(s: &mut Scene, nif: &Nif) {
+    use fk_model::nif::Block;
+    let (at, _) = fk_model::scene::walk(nif, &Default::default(), &Default::default(), &Default::default());
+    let node = |r: usize| at.get(r).copied().flatten().filter(|_| matches!(nif.blocks[r], Block::Node { .. })).map(|t| t.t);
+    let mut v: Vec<([f32; 3], [f32; 3])> = vec![];
+    for (i, b) in nif.blocks.iter().enumerate() {
+        let Block::Node { children, .. } = b else { continue };
+        // Корень стоит у ног: полосы от него к каждой крупной кости только мешали бы.
+        if nif.roots.contains(&(i as i32)) { continue }
+        let Some(a) = node(i) else { continue };
+        v.extend(children.iter().filter_map(|c| node(usize::try_from(*c).ok()?)).filter(|b| *b != a).map(|b| (a, b)));
+    }
+    let size = v.iter().flat_map(|x| [x.0, x.1]).flatten().fold(0.0f32, |m, x| m.max(x.abs()));
+    let k = size * 0.004;
+    for part in v.chunks(8000) {
+        let pos = part.iter().flat_map(|(a, b)| [[k, 0.0, 0.0], [0.0, k, 0.0], [0.0, 0.0, k]].into_iter().flat_map(move |d| [*a, *b].into_iter().flat_map(move |p| [-1.0, 1.0].map(|q| std::array::from_fn(|i| p[i] + d[i] * q))))).collect();
+        let tris = (0..part.len() as u16 * 3).flat_map(|i| { let a = i * 4; [[a, a + 1, a + 2], [a + 1, a + 3, a + 2], [a + 2, a + 1, a], [a + 2, a + 3, a + 1]] }).collect();
+        s.sketch(t!("Скелет"), Transform::default(), pos, tris, [0.5, 0.5, 0.55, 1.0], Default::default());
+    }
+}
+/// Отметить узлы модели; возвращает замечания о тех, которых в ней нет.
+pub fn mark(s: &mut Scene, nif: &Nif, names: &[String]) -> Vec<String> {
+    if names.is_empty() { return vec![] }
+    let (at, _) = fk_model::scene::walk(nif, &Default::default(), &Default::default(), &Default::default());
+    let find = |n: &str| nif.blocks.iter().zip(&at).find_map(|(b, t)| if let fk_model::nif::Block::Node { av, .. } = b { t.filter(|_| av.o.name.eq_ignore_ascii_case(n)) } else { None });
+    let all: Vec<[f32; 3]> = at.iter().flatten().map(|t| t.t).collect();
+    let size = (0..3).map(|i| { let v = all.iter().map(|p| p[i]); v.clone().fold(f32::MIN, f32::max) - v.fold(f32::MAX, f32::min) }).fold(1.0, f32::max);
+    let mut lost = vec![];
+    for n in names {
+        match find(n) {
+            Some(t) => gem(s, n, Transform { s: 1.0, ..t }, size * 0.02, [3.0, 2.0, 0.3, 1.0]),
+            None => lost.push(tf!("В модели нет узла «{n}»")),
+        }
+    }
+    lost
+}
+/// Путь камеры: лента по ходу движения, начало зелёное, конец красный.
+pub fn trail(s: &mut Scene, w: &fk_model::way::Way) {
+    let p: Vec<[f32; 3]> = w.keys.iter().map(|k| k.t).collect();
+    // Вместе с человеком в начале координат: у неподвижной камеры путь — одна точка, и метка вышла бы невидимой.
+    let size = (0..3).map(|i| { let v = p.iter().map(|p| p[i]).chain([0.0]); v.clone().fold(f32::MIN, f32::max) - v.fold(f32::MAX, f32::min) }).fold(20.0, f32::max) * 0.01;
+    // Человек ростом 128 в начале координат: иначе непонятно, далеко ли камера.
+    let b: Vec<[f32; 3]> = (0..8).map(|i| [if i & 1 == 0 { -18.0 } else { 18.0 }, if i & 2 == 0 { -12.0 } else { 12.0 }, if i & 4 == 0 { 0.0 } else { 128.0 }]).collect();
+    s.sketch(t!("Рост человека"), Transform::default(), b, vec![[0, 1, 5], [0, 5, 4], [2, 7, 3], [2, 6, 7], [0, 6, 2], [0, 4, 6], [1, 3, 7], [1, 7, 5], [4, 5, 7], [4, 7, 6]], [0.5, 0.5, 0.55, 1.0], Default::default());
+    if p.len() > 1 {
+        let v = p.iter().flat_map(|q| [[q[0], q[1], q[2] - size], [q[0], q[1], q[2] + size]]).collect();
+        let t = (0..p.len() as u16 - 1).flat_map(|i| { let a = i * 2; [[a, a + 1, a + 2], [a + 1, a + 3, a + 2], [a + 2, a + 1, a], [a + 2, a + 3, a + 1]] }).collect();
+        s.sketch(&w.name, Transform::default(), v, t, [0.8, 2.2, 2.8, 1.0], Default::default());
+    }
+    if let (Some(a), Some(b)) = (w.keys.first(), w.keys.last()) {
+        gem(s, t!("Начало"), Transform { s: 1.0, ..*a }, size * 4.0, [0.4, 2.8, 0.5, 1.0]);
+        if p.len() > 1 { gem(s, t!("Конец"), Transform { s: 1.0, ..*b }, size * 4.0, [3.0, 0.5, 0.4, 1.0]) }
+    }
 }
 
 /// Каркасы всех тел: жёлтые могут падать, синие закреплены. `named` — тела следуют за костями скелета.
@@ -494,10 +630,14 @@ pub fn motion(assets: &Assets, a: &Actor, name: &str) -> Result<Motion, String> 
 /// Фигура, замечания и сделанные по ходу картинки: путь → содержимое.
 pub type Figure = (Scene, Vec<String>, HashMap<String, Vec<u8>>);
 pub fn figure(assets: &Assets, a: &Actor) -> Result<Figure, String> {
+    figure_with(assets, a).map(|x| x.0)
+}
+/// То же и место в сцене, с которого начинается голова.
+pub fn figure_with(assets: &Assets, a: &Actor) -> Result<(Figure, usize), String> {
     let bones = Skeleton::new(&open(assets, &Assets::normal(&a.skeleton, "meshes"))?);
     let mut notes = a.notes.clone();
-    let mut all = Scene::default();
-    let mut add = |part: &Part, ready: Option<Nif>, hidden: u32, notes: &mut Vec<String>| {
+    let all = std::cell::RefCell::new(Scene::default());
+    let add = |part: &Part, ready: Option<Nif>, hidden: u32, notes: &mut Vec<String>| {
         let mut s = match ready.map_or_else(|| open(assets, &Assets::normal(&part.path, "meshes")), Ok) {
             Ok(n) => Scene::new(&n),
             Err(e) => {
@@ -523,17 +663,18 @@ pub fn figure(assets: &Assets, a: &Actor) -> Result<Figure, String> {
         }
         s.meshes.iter_mut().for_each(|m| body::hide(m, hidden));
         s.meshes.retain(|m| !m.tris.is_empty());
-        all.meshes.append(&mut s.meshes);
+        all.borrow_mut().meshes.append(&mut s.meshes);
         notes.append(&mut s.notes);
     };
     a.parts.iter().for_each(|p| add(p, None, p.hidden, &mut notes));
+    let body = all.borrow().meshes.len();
     let face = Part { path: a.face.clone(), ..Default::default() };
     let file = if a.face.is_empty() { None } else { assets.read(&Assets::normal(&a.face, "meshes")).ok().flatten() };
     let mut made = HashMap::new();
     // Готовый файл чужого NPC верен; у своего запись могла измениться после его создания.
     let shop = Shop::new(assets);
-    let fresh = a.sheet.as_ref().filter(|_| file.is_none() || a.mine).and_then(|f| match shop.head(f) {
-        Ok(b) => file.as_ref().is_none_or(|x| facegen::apart(x, &b.nif).is_none_or(|d| d > 0.1)).then_some((f, b)),
+    let fresh = a.sheet.as_ref().filter(|f| file.is_none() || a.mine || !f.mimic.is_empty()).and_then(|f| match shop.head(f) {
+        Ok(b) => (!f.mimic.is_empty() || file.as_ref().is_none_or(|x| facegen::apart(x, &b.nif).is_none_or(|d| d > 0.1))).then_some((f, b)),
         Err(e) => {
             notes.push(tf!("Голова по записи не собралась: {e:#}"));
             None
@@ -541,7 +682,10 @@ pub fn figure(assets: &Assets, a: &Actor) -> Result<Figure, String> {
     });
     match (fresh, file) {
         (Some((f, b)), file) => {
-            notes.push(if file.is_some() { t!("Файл FaceGen не совпадает с записью: показано лицо по записи. Обновить файл: «Запись → Лица NPC»") } else { t!("Нет файла FaceGen: лицо собрано по записи. Создать файл: «Запись → Лица NPC»") }.into());
+            // Проба мимики и лицо расы — не повод обновлять файл.
+            if f.mimic.is_empty() && !a.face.is_empty() {
+                notes.push(if file.is_some() { t!("Файл FaceGen не совпадает с записью: показано лицо по записи. Обновить файл: «Запись → Лица NPC»") } else { t!("Нет файла FaceGen: лицо собрано по записи. Создать файл: «Запись → Лица NPC»") }.into());
+            }
             notes.extend(b.notes);
             let (dots, n) = shop.skin(f);
             notes.extend(n);
@@ -558,11 +702,12 @@ pub fn figure(assets: &Assets, a: &Actor) -> Result<Figure, String> {
         }
         _ => {}
     }
+    let mut all = all.into_inner();
     if all.meshes.is_empty() {
         return Err(tf!("У NPC нет ни одной модели\n{}", notes.join("\n")));
     }
     all.notes = vec![];
-    Ok((all, notes, made))
+    Ok(((all, notes, made), body))
 }
 
 /// Подставить текстуры из записи. Возвращает формы, которых в модели нет.
@@ -591,6 +736,28 @@ mod tests {
     use super::*;
     use fk_model::nif::{Lighting, Transform, Verts};
     use fk_model::scene::{Material, Mesh, Scene};
+    #[test]
+    fn the_portrait_is_taken_from_the_front() {
+        let mut head = Scene { meshes: vec![], notes: vec![], hangs_on: None, grass: false };
+        head.sketch("голова", Transform { t: [0.0, 5.0, 120.0], ..Default::default() }, vec![[-8.0, -10.0, -10.0], [8.0, 10.0, 10.0], [8.0, -10.0, 10.0]], vec![[0, 1, 2]], [1.0; 4], Default::default());
+        let c = portrait(&head);
+        let e = c.eye();
+        let d = [e[0] - c.target[0], e[1] - c.target[1]];
+        assert!(d[1] > 0.0 && d[1] > d[0].abs() * 2.0, "камера не перед лицом: {d:?}");
+    }
+    #[test]
+    fn a_skeleton_is_drawn_by_its_bones() {
+        use fk_model::nif::{Av, Block, Object};
+        let node = |n: &str, z: f32, kids: Vec<i32>| Block::Node { av: Av { o: Object { name: n.into(), ..Default::default() }, tr: Transform { t: [0.0, 0.0, z], ..Default::default() }, ..Default::default() }, children: kids, billboard: None, only: None };
+        // Корень, таз, спина, голова: полосы идут от таза, а не от корня.
+        let nif = Nif { bs: 100, blocks: vec![node("Root", 0.0, vec![1]), node("Pelvis", 60.0, vec![2]), node("Spine", 30.0, vec![3]), node("Head", 20.0, vec![])], kinds: vec!["NiNode".into(); 4], roots: vec![0], names: vec![], unread: vec![], broken: vec![] };
+        let mut s = Scene { meshes: vec![], notes: vec![], hangs_on: None, grass: false };
+        bones(&mut s, &nif);
+        assert_eq!((s.meshes.len(), s.meshes[0].tris.len()), (1, 2 * 12));
+        let z: Vec<f32> = s.meshes[0].verts.pos.iter().map(|p| p[2]).collect();
+        assert!(z.iter().copied().fold(f32::MAX, f32::min) > 59.0 && z.iter().copied().fold(0.0, f32::max) > 109.0);
+        assert!(mark(&mut s, &nif, &["head".into()]).is_empty() && s.meshes.len() == 2 && s.meshes[1].world.t == [0.0, 0.0, 110.0]);
+    }
     #[test]
     fn a_calm_stand_is_chosen() {
         let v = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();

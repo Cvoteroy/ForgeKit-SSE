@@ -1779,6 +1779,9 @@ impl Session {
                 prev = Some(k);
             }
         }
+        // Анимации и пути камеры стоят цепочками: соседи пропавших смыкаются.
+        let own: FxHashSet<Key> = all.iter().copied().filter(|k| key_plugin(*k) == self.active.idx).collect();
+        let boughs = self.boughs_after(&own);
         self.txn(tf!("Удалить из плагина ({})", all.len()), None, |s| {
             for &k in &all {
                 s.put(k, None);
@@ -1788,6 +1791,7 @@ impl Session {
             for (k, prev) in relink {
                 s.apply_ops(k, &[EOp::Set("PreviousINFO".into(), EVal::Form(prev))])?;
             }
+            s.mend_boughs(boughs)?;
             for t in topics {
                 s.fix_info_count(t)?;
             }

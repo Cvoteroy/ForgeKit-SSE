@@ -1,4 +1,6 @@
 target/
+/.context
 /dist
 bin/
 obj/
+/.claude/settings.local.json

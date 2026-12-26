@@ -126,6 +126,8 @@ impl Editor {
             ui.weak(t!("Земля есть только у внешних ячеек. Откройте мир в панели «Ячейки»"));
             return;
         };
+        let keys = self.bound();
+        let (save, key) = (keys.aside(Cmd::Save), keys.aside(Cmd::BrushPick));
         let rev = self.s.revision;
         if self.world.soil.textures.as_ref().is_none_or(|t| t.0 != rev) {
             let mut v: Vec<(Key, String)> = self.s.rows.iter().filter(|r| r.alive && r.sig == *b"LTEX").map(|r| (r.key, r.edid.to_string())).collect();
@@ -167,7 +169,7 @@ impl Editor {
                     *v = p / 100.0;
                 }
                 if f.busy() { ui.spinner(); }
-                if f.unsaved() > 0 { ui.colored_label(ACCENT, tf!("не записано ячеек: {}", f.unsaved())).on_hover_text(t!("Картинки течения запишутся вместе с плагином (Ctrl+S) в Data\\Textures\\Water")); }
+                if f.unsaved() > 0 { ui.colored_label(ACCENT, tf!("не записано ячеек: {}", f.unsaved())).on_hover_text(tf!("Картинки течения запишутся вместе с плагином{save} в Data\\Textures\\Water")); }
                 if allowed == Some(false) { ui.colored_label(ERR, t!("Вид воды здесь не разрешает течение")).on_hover_text(t!("Включите у записи воды (WATR) флаг Enable Flowmap")); }
                 return;
             }
@@ -189,7 +191,7 @@ impl Editor {
                         }
                     }
                 });
-            }).response.on_hover_text(t!("Красит правая кнопка мыши, в современном управлении — Shift+левая. I — взять текстуру под указателем"));
+            }).response.on_hover_text(tf!("Красит правая кнопка мыши, в современном управлении — Shift+левая. Взять текстуру под указателем{key}"));
             l.texture = pick;
             ui.label(t!("до"));
             let mut m = l.most * 100.0;

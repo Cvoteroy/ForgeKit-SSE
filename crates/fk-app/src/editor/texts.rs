@@ -90,7 +90,8 @@ impl Editor {
         if list.is_empty() { return }
         let n = list.len();
         self.run(t!("Замена текстов"), n, move |s| s.retext(&list), |e, r| {
-            if let Some(n) = e.done(r, |n| Some(tf!("Заменено текстов: {n}. Отмена — Ctrl+Z"))) {
+            let z = e.undo_key();
+            if let Some(n) = e.done(r, |n| Some(tf!("Заменено текстов: {n}. Отмена — {z}"))) {
                 e.texts.said = Some((tf!("Заменено: {n}"), false));
                 e.find_texts();
             }
@@ -153,7 +154,8 @@ impl Editor {
         if n == 0 { return }
         self.run(t!("Загрузка текстов"), n, move |s| s.retext(&list), |e, r| {
             if let Err(x) = &r { e.texts.said = Some((tf!("Не загружено: {x:#}"), true)) }
-            e.done(r, |n| Some(tf!("Загружено текстов: {n}. Отмена — Ctrl+Z")));
+            let z = e.undo_key();
+            e.done(r, |n| Some(tf!("Загружено текстов: {n}. Отмена — {z}")));
         });
     }
 

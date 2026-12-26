@@ -109,9 +109,7 @@ FormID можно менять только у собственных запис
 Копировать EditorID	Copy EditorID
 Копировать FormID	Copy FormID
 Поставить в окне мира	Place in the world window
-Выберите запись в таблице\n\nCtrl+N — создать · Ctrl+F — поиск · F1 — справка	Select a record in the table\n\nCtrl+N — create · Ctrl+F — search · F1 — help
-Назад (Alt+←)	Back (Alt+←)
-Вперёд (Alt+→)	Forward (Alt+→)
+Выберите запись в таблице	Select a record in the table
 Изменить ObjectID	Change ObjectID
 тип доступен только для просмотра	this type is view only
 новая запись {}	new record {}
@@ -176,7 +174,7 @@ FormID можно менять только у собственных запис
 Наследует:	Extends:
 Наследует	Extends
 Создать	Create
-Изменено: {}, без изменений: {}. Отмена — Ctrl+Z	Changed: {}, unchanged: {}. Undo with Ctrl+Z
+Изменено: {}, без изменений: {}. Отмена — {z}	Changed: {}, unchanged: {}. Undo with {z}
 Массовая правка	Batch edit
 Новый номер (hex):	New ID (hex):
 Новый номер	New ID
@@ -197,7 +195,7 @@ FormID изменён, ссылки обновлены	FormID changed, reference
 Разрешить расе причёски, глаза и лица основы	Let the race use the base race's hair, eyes and faces
 Раса добавляется в списки игры, по которым подбираются части головы	The race is added to the game lists used to pick head parts
 Без скелета, движений и частей тела раса в игре не работает: их нужно задать самим.	Without a skeleton, animations and body parts a race does not work in game: you will have to set them yourself.
-Быстрее бывает продублировать похожую запись: Ctrl+D	It is often faster to duplicate a similar record: Ctrl+D
+Быстрее бывает продублировать похожую запись{copy}	It is often faster to duplicate a similar record{copy}
 Раса создана и добавлена в списки частей головы: {n}	Race created and added to head part lists: {n}
 Раса создана	Race created
 Запись создана	Record created
@@ -554,7 +552,7 @@ PapyrusCompiler.exe из установленного Creation Kit	PapyrusCompil
 ячейка не открыта	no cell is open
 окно мира не работает	the world window is not running
 в ячейке нет навмеша	the cell has no navmesh
-сначала выберите предметы в обычном режиме (Ctrl+E), потом вернитесь к навмешу	first select objects in the normal mode (Ctrl+E), then return to the navmesh
+сначала выберите предметы в обычном режиме{nav}, потом вернитесь к навмешу	first select objects in the normal mode{nav}, then return to the navmesh
 упростить	simplify
 Убрано треугольников: {gone} из {all}	Triangles removed: {gone} of {all}
 выберите один треугольник	select one triangle
@@ -597,7 +595,7 @@ PapyrusCompiler.exe из установленного Creation Kit	PapyrusCompil
 Крыши, столы, уступы. Обычно остаётся только то, где стоят NPC, мебель и двери	Roofs, tables, ledges. Normally only the areas with NPCs, furniture and doors are kept
 Зависимые объекты — как в начале игры	Dependent objects as at the start of the game
 Объекты с Enable Parent: брать те, что есть в мире с самого начала; доски и балки, которые потом исчезнут, проходу не мешают. Если выключить, учитывается только собственный флажок Initially Disabled, а комнаты-варианты на одном месте накрываются все	Objects with Enable Parent: use those that exist from the very start; planks and beams that disappear later do not block the way. If this is off, only the object's own Initially Disabled flag counts, and alternative rooms in one place are all covered
-Прежний навмеш ячейки будет заменён. Отмена — Ctrl+Z.	The previous navmesh of the cell will be replaced. Undo with Ctrl+Z.
+Прежний навмеш ячейки будет заменён. Отмена — {z}.	The previous navmesh of the cell will be replaced. Undo with {z}.
 Построить	Generate
 Как было	Reset
 Вернуть обычные размеры	Restore the default values
@@ -607,7 +605,7 @@ PapyrusCompiler.exe из установленного Creation Kit	PapyrusCompil
 Сюда:	To:
 Начало здесь	Start here
 Конец здесь	End here
-Выберите один треугольник (T)	Select one triangle (T)
+Выберите один треугольник{face}	Select one triangle{face}
 Крупное существо	Large creature
 Не заходит в воду	Does not enter water
 Не выходит через двери с переходом	Does not leave through load doors
@@ -625,7 +623,7 @@ PapyrusCompiler.exe из установленного Creation Kit	PapyrusCompil
 Измерить стены вдоль края навмеша и найти обрывы	Measure walls along the edge of the navmesh and find ledges
 Вырезать по предмету ({picked})	Cut around objects ({picked})
 Убрать навмеш под выбранными предметами, с отступом от стен	Remove the navmesh under the selected objects, keeping a distance from walls
-Выберите предметы в обычном режиме (Ctrl+E), потом вернитесь сюда	Select objects in the normal mode (Ctrl+E), then come back here
+Выберите предметы в обычном режиме{nav}, потом вернитесь сюда	Select objects in the normal mode{nav}, then come back here
 Упростить	Simplify
 Убрать лишние треугольники: у выбранных, а без выбора — во всей ячейке	Remove redundant triangles: from the selection, or from the whole cell if nothing is selected
 пол ±	floor ±
@@ -954,14 +952,14 @@ Persistent Reference: объект загружен всегда. ForgeKit вк�
 Не выгружено: {e:#}	Not exported: {e:#}
 Выгрузка прервалась, подробности в crash.log	The export was interrupted, details in crash.log
 Замена текстов	Replace text
-Заменено текстов: {n}. Отмена — Ctrl+Z	Texts replaced: {n}. Undo with Ctrl+Z
+Заменено текстов: {n}. Отмена — {z}	Texts replaced: {n}. Undo with {z}
 Заменено: {n}	Replaced: {n}
 Таблица с табуляцией	Tab-delimited table
 Не загружено: {e:#}	Not loaded: {e:#}
 тексты: {t}	texts: {t}
 Загрузка текстов	Load texts
 Не загружено: {x:#}	Not loaded: {x:#}
-Загружено текстов: {n}. Отмена — Ctrl+Z	Texts loaded: {n}. Undo with Ctrl+Z
+Загружено текстов: {n}. Отмена — {z}	Texts loaded: {n}. Undo with {z}
 Тексты и выгрузки	Text and exports
 Поиск и замена	Find and replace
 Выгрузки	Exports
@@ -1135,10 +1133,10 @@ Creation Kit не найден рядом с игрой: губ и .fuz не б�
 Дважды щёлкните ячейку в панели «Ячейки», чтобы открыть её здесь	Double-click a cell in the “Cells” panel to open it here
 Падать нечему: у выбранных объектов нет подвижных тел	Nothing can fall: the selected objects have no moving bodies
 Сетка	Grid
-Двигать по сетке (Q)	Move on a grid (Q)
+Двигать по сетке	Move on a grid
 Шаг сетки	Grid step
 Угол	Angle
-Поворачивать по шагу (Ctrl+Q)	Rotate in steps (Ctrl+Q)
+Поворачивать по шагу	Rotate in steps
 Шаг угла	Angle step
 сетка от: {}	grid from: {}
 щёлкните объект…	click an object…
@@ -1147,7 +1145,6 @@ Creation Kit не найден рядом с игрой: губ и .fuz не б�
 Сдвиг	Move
 Поворот	Rotate
 Размер	Scale
-Ручка ({k})	Gizmo ({k})
 свои оси	local axes
 Оси самого объекта вместо осей мира (G)	The object's own axes instead of the world axes (G)
 Навмеш	Navmesh
@@ -1231,7 +1228,7 @@ Creation Kit не найден рядом с игрой: губ и .fuz не б�
 Место появления изменено; вошедший смотрит туда же, куда камера	The arrival point has changed; whoever enters looks the same way as the camera
 Заменено: {}	Replaced: {}
 Сначала откройте ячейку в окне мира	Open a cell in the world window first
-Объём поставлен. Стрелки ручки «Размер» (2) меняют его стороны	Volume placed. The arrows of the “Scale” gizmo (2) change its sides
+Объём поставлен. Стрелки ручки «Размер»{size} меняют его стороны	Volume placed. The arrows of the “Scale” gizmo{size} change its sides
 Удалено: {}	Deleted: {}
 отключены и убраны под землю	disabled and moved underground
 помечены удалёнными	marked as deleted
@@ -3411,7 +3408,7 @@ CSMD (служебное)	CSMD (internal)
 Все исходники	All sources
 Всё, что лежит в папке исходников	Everything in the source folder
 Где используется алиас {}	Where alias {} is used
-Записей изменено: {n}, исходников: {m}. Сохраните (Ctrl+S) — новые файлы соберутся. Прежние {old}.psc и {old}.pex останутся на диске: удалите их сами	Records changed: {n}, sources: {m}. Save (Ctrl+S) to build the new files. The old {old}.psc and {old}.pex stay on disk: delete them yourself
+Записей изменено: {n}, исходников: {m}. Сохраните{save} — новые файлы соберутся. Прежние {old}.psc и {old}.pex останутся на диске: удалите их сами	Records changed: {n}, sources: {m}. Save{save} to build the new files. The old {old}.psc and {old}.pex stay on disk: delete them yourself
 Записей: {}, исходников: {}	Records: {}, sources: {}
 Записи, на которых висит скрипт, и исходники, где он назван	Records the script is attached to and sources that mention it
 Заполнение свойств	Filling properties
@@ -3440,7 +3437,7 @@ CSMD (служебное)	CSMD (internal)
 Сборка	Compile
 Сборка прервалась, подробности в crash.log	Compiling was interrupted, see crash.log
 Скрипт {new} уже есть	Script {new} already exists
-Скрипт переименован, записей: {n}. Отмена — Ctrl+Z	Script renamed, records: {n}. Undo with Ctrl+Z
+Скрипт переименован, записей: {n}. Отмена — {z}	Script renamed, records: {n}. Undo with {z}
 Скрипт:	Script:
 Скрипты мода	Mod scripts
 Скрипты мода…	Mod scripts…
@@ -3492,13 +3489,13 @@ CSMD (служебное)	CSMD (internal)
 объектов: {n} · {}	objects: {n} · {}
 объектов: {n}	objects: {n}
 левая кнопка — выбранное действие, правая (в современном управлении Shift+левая) — текстура · [ и ] радиус · I взять текстуру под указателем · Esc во время мазка — отменить его	left button — the chosen action, right button (Shift+left with modern controls) — texture · [ and ] radius · I pick the texture under the cursor · Esc during a stroke cancels it
-Красит правая кнопка мыши, в современном управлении — Shift+левая. I — взять текстуру под указателем	Paint with the right mouse button, or Shift+left with modern controls. I picks the texture under the cursor
+Красит правая кнопка мыши, в современном управлении — Shift+левая. Взять текстуру под указателем{key}	Paint with the right mouse button, or Shift+left with modern controls. Pick the texture under the cursor{key}
 щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, S+мышь — размер · W, E, R ручки сдвига, поворота, размера · Z, X, C держат ось Z, X, Y · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · End на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить	click to select, Ctrl+click to add, drag over empty space for a box · drag the selection to move, S+mouse to scale · W, E, R move, rotate and scale gizmos · Z, X, C lock to the Z, X, Y axis · G local axes · Q grid snap, Ctrl+Q angle snap, Shift+Q grid from an object · End drop to surface · arrows, PgUp, PgDn nudge · D deselect\nCtrl+C, X, V copy, cut, paste; Ctrl+Shift+V paste in place · Ctrl+M move here · Ctrl+D duplicate · Del delete
 правая кнопка + мышь — смотреть вокруг · правая + WASD — лететь, Q и E вниз и вверх, Shift быстрее, Ctrl медленнее, колесо — скорость · Alt+левая — облёт выбранного или точки под курсором · средняя кнопка или пробел — сдвиг · колесо — к точке под курсором · F или Shift+F к выбранному · T сверху · C следующий вид · 0 без перспективы\nУправление как в CK: «Правка → Настройки»	right button + mouse to look around · right + WASD to fly, Q and E down and up, Shift faster, Ctrl slower, wheel changes the speed · Alt+left to orbit the selection or the point under the cursor · middle button or Space to pan · wheel to zoom to the point under the cursor · F or Shift+F to the selection · T top view · C next view · 0 no perspective\nCreation Kit controls: Edit → Settings
 скорость ×{} · колесо меняет · Shift быстрее · Ctrl медленнее	speed ×{} · wheel changes it · Shift faster · Ctrl slower
-щелчок — выбрать · Shift+мышь — облёт · пробел+мышь — сдвиг камеры · колесо — ближе · F1 — все клавиши	click to select · Shift+mouse to orbit · Space+mouse to pan · wheel to zoom · F1 for all keys
-правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · Shift+левая — текстура · F1 — все клавиши	right button + WASD to fly · Alt+left to orbit · middle to pan · Shift+left for texture · F1 for all keys
-щелчок — выбрать · правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · колесо — ближе · F1 — все клавиши	click to select · right button + WASD to fly · Alt+left to orbit · middle to pan · wheel to zoom · F1 for all keys
+щелчок — выбрать · Shift+мышь — облёт · пробел+мышь — сдвиг камеры · колесо — ближе	click to select · Shift+mouse to orbit · Space+mouse to pan · wheel to zoom
+правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · Shift+левая — текстура	right button + WASD to fly · Alt+left to orbit · middle to pan · Shift+left for texture
+щелчок — выбрать · правая кнопка + WASD — лететь · Alt+левая — облёт · средняя — сдвиг · колесо — ближе	click to select · right button + WASD to fly · Alt+left to orbit · middle to pan · wheel to zoom
 Как управлять камерой?	How do you want to control the camera?
 Современно	Modern
 Современная	Modern
@@ -3537,7 +3534,7 @@ E сдвиг, W поворот, 2 размер · Shift+F к выбранном�
 Пересчитано	Recalculated
 Пересчёт	Recalculation
 Пересчитывать нечего: числа верны или авторасчёт выключен	Nothing to recalculate: the numbers are right or auto-calc is off
-Пересчитано записей: {n}. Отмена — Ctrl+Z	Records recalculated: {n}. Undo with Ctrl+Z
+Пересчитано записей: {n}. Отмена — {z}	Records recalculated: {n}. Undo with {z}
 Пересчитать цены и характеристики	Recalculate costs and stats
 Действие над объектами ({})	Batch action ({})
 Включать вместе с объектом	Enable together with an object
@@ -3586,8 +3583,8 @@ E сдвиг, W поворот, 2 размер · Shift+F к выбранном�
 Выполнить	Apply
 Убрать это у выбранных объектов	Remove this from the selected objects
 Действие над объектами	Batch action
-Изменено: {}, пропущено: {} — им это не подходит. Отмена — Ctrl+Z	Changed: {}, skipped: {} (does not apply to them). Undo with Ctrl+Z
-Изменено: {}. Отмена — Ctrl+Z	Changed: {}. Undo with Ctrl+Z
+Изменено: {}, пропущено: {} — им это не подходит. Отмена — {z}	Changed: {}, skipped: {} (does not apply to them). Undo with {z}
+Изменено: {}. Отмена — {z}	Changed: {}. Undo with {z}
 Выбрать	Choose
 {}: эта клавиша занята программой	{}: this key belongs to the program
 Без перспективы	No perspective
@@ -3604,7 +3601,6 @@ E сдвиг, W поворот, 2 размер · Shift+F к выбранном�
 Выбирать: {}	Pick: {}
 Выбрать остальное	Select the rest
 Выделить всё	Select all
-Высоты, текстуры и цвет земли ({})	Terrain heights, textures and color ({})
 Где искать	Where to search
 Дублировать запись	Duplicate the record
 Дублировать объект	Duplicate the object
@@ -3617,7 +3613,6 @@ E сдвиг, W поворот, 2 размер · Shift+F к выбранном�
 Назад по истории	Back in history
 Найти и заменить объекты	Find and replace objects
 Найти команду	Find a command
-Оси самого объекта вместо осей мира ({})	The axes of the object instead of the world axes ({})
 Осталось без клавиши: {}	Left without a key: {}
 Остальное мышь не замечает: удобно, когда мешают стены, растения или объёмы	The mouse ignores the rest: handy when walls, plants or volumes get in the way
 Открыть квест	Open the quest
@@ -3635,7 +3630,6 @@ E сдвиг, W поворот, 2 размер · Shift+F к выбранном�
 Показать подсказки	Show suggestions
 Правка земли	Terrain editing
 Правка навмеша	Navmesh editing
-Правка навмеша ({})	Navmesh editing ({})
 Предпочтительный или переход	Preferred, or a portal
 Предыдущий найденный	Previous match
 Привязать сетку к объекту: нажмите и щёлкните по нему. Ещё раз или {} — снова сетка мира	Attach the grid to an object: press and click it. Press again or use {} for the world grid
@@ -3711,7 +3705,7 @@ E сдвиг, W поворот, 2 размер · Shift+F к выбранном�
 EditorID новой статики	EditorID of the new static
 Модель запишется в Data\\meshes\\scol. Столкновения частей сохраняются. Отмена вернёт объекты, а файл останется	The model is written to Data\\meshes\\scol. The parts keep their collision. Undo brings the objects back, the file stays
 Сборка статики	Merging statics
-Собрано в одну модель: {m}. Ctrl+Z вернёт объекты	Merged into one model: {m}. Ctrl+Z brings the objects back
+Собрано в одну модель: {m}. Отмена — {z}	Merged into one model: {m}. Undo with {z}
 Разборка статики	Taking a static apart
 не разобрать: у частей ({lost}) основы нет среди загруженных плагинов	cannot take apart: the bases of some parts ({lost}) are not in the loaded plugins
 Разобрано на части: {}	Taken apart, parts: {}
@@ -3811,7 +3805,7 @@ NPC по зонам столкновений и их уровни для игр�
 Записать верные значения в активный плагин. Отмена — одним шагом	Write the right values to the active plugin. One undo step
 Плагин с тех пор изменился	The plugin has changed since
 Обновление записей	Updating records
-Обновлено записей: {n}. Отмена — Ctrl+Z	Records updated: {n}. Undo with Ctrl+Z
+Обновлено записей: {n}. Отмена — {z}	Records updated: {n}. Undo with {z}
 Активный плагин	Active plugin
 EditorID мира	EditorID of the world
 {n}: файлов {}, {} КБ	{n}: files {}, {} KB
@@ -3858,7 +3852,7 @@ ForgeKit без окна.\n\nПроверки, файлы не меняются:
 Сглаживание стыка	Smoothing the seam
 нужны хотя бы две статики с моделями. {}	at least two statics with models are needed. {}
 у выбранных моделей нет общих точек: они не сходятся вплотную	the selected models share no points: they do not meet edge to edge
-Стык сглажен: общих точек {p}, новых моделей {n}. Ctrl+Z вернёт прежние{}	Seam smoothed: {p} shared points, {n} new models. Ctrl+Z brings the old ones back{}
+Стык сглажен: общих точек {p}, новых моделей {n}. Отмена — {z}{}	Seam smoothed: {p} shared points, {n} new models. Undo with {z}{}
 . Пропущено: {}	. Skipped: {}
 Загрузить каждую ячейку	Load every cell
 Тон кожи лица и тела	Skin tone of face and body
@@ -3869,7 +3863,7 @@ NPC, у которых тело другого цвета, чем лицо	NPCs 
 только помещения	interiors only
 ячеек {} из {n}	cells: {} of {n}
 Тон тела и лица уже совпадает или окраски лица нет	Body and face already match, or there is no face tint
-Тон кожи обновлён у NPC: {n}. Отмена — Ctrl+Z	Skin tone updated for {n} NPCs. Undo with Ctrl+Z
+Тон кожи обновлён у NPC: {n}. Отмена — {z}	Skin tone updated for {n} NPCs. Undo with {z}
 Только эта ячейка	This cell only
 Без соседних ячеек и дальней земли	Without neighbouring cells and distant land
 Скорость приближения	Zoom speed
@@ -3939,7 +3933,7 @@ PNG, TIFF или RAW: 8, 16 или 32 бита	PNG, TIFF or RAW: 8, 16 or 32 bit
 Заменить	Replace
 Запад	West
 Записать в плагин	Write to plugin
-Земля записана: ячеек {}, из них новых {}. Отмена — Ctrl+Z	Land written: {} cells, {} of them new. Undo with Ctrl+Z
+Земля записана: ячеек {}, из них новых {}. Отмена — {z}	Land written: {} cells, {} of them new. Undo with {z}
 Земля становится шумом	The land becomes the noise
 Изгиб	Warp
 Иначе — только там, где карта изменилась	Otherwise only where the map has changed
@@ -4053,7 +4047,7 @@ PNG, TIFF или RAW: 8, 16 или 32 бита	PNG, TIFF or RAW: 8, 16 or 32 bit
 Пройдёт по прямой: {all:.0} единиц	Walks straight: {all:.0} units
 По прямой пройдёт {:.0} из {all:.0} единиц	Walks straight for {:.0} of {all:.0} units
 Враг:	Enemy:
-Выберите треугольник (T) и поставьте точки.	Select a triangle (T) and place the points.
+Выберите треугольник{face} и поставьте точки.	Select a triangle{face} and place the points.
 Куски, с которых никуда не уйти	Pieces that lead nowhere
 Навмеш считается сделанным вручную	The navmesh counts as made by hand
 Не дальше	Within
@@ -4088,7 +4082,7 @@ PNG, TIFF или RAW: 8, 16 или 32 бита	PNG, TIFF or RAW: 8, 16 or 32 bit
 Строить нечего: у всех этих ячеек уже есть навмеш	Nothing to generate: all these cells already have a navmesh
 Ни одного навмеша построить не вышло, причины в журнале	No navmesh could be generated, see the log for the reasons
 Связывание	Finalizing
-Навмеш построен в ячейках: {n}. Переходов {}, дверей {}. Отмена — Ctrl+Z	Navmesh generated in {n} cells. Links: {}, doors: {}. Undo with Ctrl+Z
+Навмеш построен в ячейках: {n}. Переходов {}, дверей {}. Отмена — {z}	Navmesh generated in {n} cells. Links: {}, doors: {}. Undo with {z}
 . Без навмеша осталось: {bad}, причины в журнале	. Left without a navmesh: {bad}, see the log
 Связывание навмеша	Finalizing navmesh
 Всё уже связано	Everything is already linked
@@ -4098,11 +4092,11 @@ PNG, TIFF или RAW: 8, 16 или 32 бита	PNG, TIFF or RAW: 8, 16 or 32 bit
 Убрано островов: {}, навмешей изменено {}	Islands removed: {}, navmeshes changed {}
 Укрытия убраны у навмешей: {}	Cover removed from {} navmeshes
 Перенос ячеек	Moving cells
-Перенесено ячеек: {}. Объектов {}, навмешей {}, земли {}. Отмена — Ctrl+Z	Cells moved: {}. Objects {}, navmeshes {}, land {}. Undo with Ctrl+Z
+Перенесено ячеек: {}. Объектов {}, навмешей {}, земли {}. Отмена — {z}	Cells moved: {}. Objects {}, navmeshes {}, land {}. Undo with {z}
 . Чужая земля выровнена: {}	. Land of other plugins flattened: {}
 . Свяжите навмеш и обновите наибольшие высоты	. Finalize the navmesh and update the max heights
 Удаление ячеек	Deleting cells
-Очищено ячеек: {}. Объектов удалено {}, отключено чужих {}, навмешей {}, земли {}. Отмена — Ctrl+Z	Cells cleared: {}. Objects deleted {}, objects of other plugins disabled {}, navmeshes {}, land {}. Undo with Ctrl+Z
+Очищено ячеек: {}. Объектов удалено {}, отключено чужих {}, навмешей {}, земли {}. Отмена — {z}	Cells cleared: {}. Objects deleted {}, objects of other plugins disabled {}, navmeshes {}, land {}. Undo with {z}
 Наибольшие высоты: просмотрено ячеек {all}, изменено {n}	Max heights: {all} cells checked, {n} changed
 Нормали земли	Land normals
 Нормали и так верны	The normals are already correct
@@ -4165,7 +4159,7 @@ PNG, TIFF или RAW: 8, 16 или 32 бита	PNG, TIFF or RAW: 8, 16 or 32 bit
 предмет лежит на боку: навмеш образца стал бы стеной	the object lies on its side: the navmesh of the sample would become a wall
 образец пуст	the sample is empty
 файл образцов навмеша повреждён: {e}	the navmesh samples file is damaged: {e}
-выберите один предмет в обычном режиме (Ctrl+E), потом вернитесь к навмешу и выберите треугольники вокруг него	select one object in normal mode (Ctrl+E), then return to the navmesh and select the triangles around it
+выберите один предмет в обычном режиме{nav}, потом вернитесь к навмешу и выберите треугольники вокруг него	select one object in normal mode{nav}, then return to the navmesh and select the triangles around it
 это не объект мира	this is not a placed object
 у объекта нет базовой записи	the object has no base record
 выберите треугольники одного навмеша	select triangles of one navmesh
@@ -4256,7 +4250,7 @@ PNG, TIFF или RAW: 8, 16 или 32 бита	PNG, TIFF or RAW: 8, 16 or 32 bit
 Размер ряби	Ripple size
 Больше — крупнее	More is larger
 не записано ячеек: {}	cells not saved: {}
-Картинки течения запишутся вместе с плагином (Ctrl+S) в Data\\Textures\\Water	Flow pictures are saved together with the plugin (Ctrl+S) to Data\\Textures\\Water
+Картинки течения запишутся вместе с плагином{save} в Data\\Textures\\Water	Flow pictures are saved together with the plugin{save} to Data\\Textures\\Water
 Вид воды здесь не разрешает течение	The water type here does not allow flow
 Включите у записи воды (WATR) флаг Enable Flowmap	Turn on the Enable Flowmap flag of the water record (WATR)
 картинок течения записано: {n}	flow pictures saved: {n}
@@ -4297,3 +4291,346 @@ PNG, TIFF или RAW: 8, 16 или 32 бита	PNG, TIFF or RAW: 8, 16 or 32 bit
 нет действия {x}; есть {}	there is no action {x}; available: {}
 {} — не мир	{} is not a world
 комната целиком внутри комнаты {}	the room is completely inside room {}
+этот перк уже есть в дереве	this perk is already in the tree
+такого узла нет	there is no such node
+корень убирается последним	the root is removed last
+к корню линии не ведут	lines do not lead to the root
+получится кольцо: от этого перка уже есть путь обратно	that would make a loop: this perk already leads back
+{f:08X}: такой записи в мастерах нет	{f:08X}: there is no such record in the masters
+{}: другая длина	{}: unexpected length
+у узла нет номера	the node has no index
+это не навык	this is not a skill
+номера узлов повторяются	node indices are repeated
+корень	root
+Первый узел — не корень: у корня перка нет	The first node is not a root: a root has no perk
+{n}: линия ведёт к узлу {l}, которого нет	{n}: a line leads to node {l}, which does not exist
+Узел {}: перк не указан	Node {}: no perk is set
+{n}: стоит в дереве дважды	{n}: is in the tree twice
+{n}: стоит на том же месте, что и другой	{n}: is in the same place as another one
+{n}: это следующий ранг перка {}, отдельно он не нужен	{n}: this is the next rank of {}, it does not need a node of its own
+{n}: до него нет пути от корня	{n}: there is no path to it from the root
+{n}: линия есть, а в условиях перка предыдущий не требуется	{n}: there is a line, but the conditions of the perk do not require the previous one
+{}: линии замыкаются в кольцо	{}: the lines form a loop
+предыдущая стоит в другой ветви	the previous one is in another branch
+та же предыдущая, что и у другой: порядок неоднозначен	the same previous one as another record has: the order is ambiguous
+соседи ссылаются друг на друга по кругу	neighbours refer to each other in a circle
+родителя нет среди загруженных записей	the parent is not among the loaded records
+у записей этого типа нет дерева	records of this type have no tree
+такая запись родителем быть не может	this record cannot be a parent
+ветвь нельзя перенести внутрь неё самой	a branch cannot be moved into itself
+этой записи нет среди соседей	this record is not among the neighbours
+{}: место в дереве	{}: place in the tree
+Затемнение	Fade
+Окраска	Tint
+Размытие	Blur
+Двоение	Double vision
+Радиальное размытие: сила	Radial blur: strength
+Радиальное размытие: нарастание	Radial blur: ramp up
+Радиальное размытие: начало	Radial blur: start
+Радиальное размытие: спад	Radial blur: ramp down
+Радиальное размытие: начало спада	Radial blur: down start
+Резкость: сила	Depth of field: strength
+Резкость: расстояние	Depth of field: distance
+Резкость: глубина	Depth of field: range
+Размытие в движении	Motion blur
+Насыщенность	Saturation
+Яркость	Brightness
+Контраст	Contrast
+Привыкание глаз: скорость	Eye adaptation speed
+Свечение: радиус	Bloom: blur radius
+Свечение: порог	Bloom: threshold
+Свечение: сила	Bloom: scale
+Наименьшая яркость	Target brightness, min
+Наибольшая яркость	Target brightness, max
+Свет солнца	Sunlight scale
+Свет неба	Sky scale
+такой дорожки нет	there is no such track
+это не эффект экрана	this is not an image space modifier
+у дорожки должен остаться хотя бы один ключ	a track needs at least one key
+время ключа — от начала до конца эффекта, значение — конечное число	the time of a key lies between the start and the end of the effect, the value is a finite number
+два ключа стоят в одно время	two keys have the same time
+запись короче обычной: счётчика этой дорожки в ней нет	the record is shorter than usual: it has no counter for this track
+этой дорожки в записи нет	the record has no such track
+в загруженных плагинах нет записи с объектами по умолчанию: она лежит в Skyrim.esm	the loaded plugins have no record with the default objects: it is in Skyrim.esm
+назначение не выбрано	no purpose is chosen
+Объект по умолчанию: {title}	Default object: {title}
+список объектов повреждён: его длина не делится на 8	the list of objects is damaged: its length is not a multiple of 8
+{}: условие	{}: condition
++ Внутрь…	+ Inside…
++ Кадр…	+ Shot…
++ Новый перк…	+ New perk…
++ Перк…	+ Perk…
++ Рядом…	+ Next to…
+{f:08X}: записи нет	{f:08X}: no such record
+{}\nперков в дереве: {}	{}\nperks in the tree: {}
+Анимации…	Animations…
+Блок (Blocking)	Blocking
+В загруженных плагинах навыков нет: они в Skyrim.esm	The loaded plugins have no skills: they are in Skyrim.esm
+В загруженных плагинах нет записи с объектами по умолчанию: она лежит в Skyrim.esm.	The loaded plugins have no record with the default objects: it is in Skyrim.esm.
+В загруженных плагинах таких записей нет	The loaded plugins have no such records
+Вернуть {}	Restore {}
+Вернуть прежнее: {}	Restore the previous one: {}
+Ветвь: {n}	Branch: {n}
+Выберите запись в дереве	Select a record in the tree
+Выберите навык слева	Select a skill on the left
+Выберите перк на сетке	Select a perk on the grid
+Выбрать: {}	Choose: {}
+Выбрать…	Choose…
+Выключить	Disable
+Двойной щелчок открывает запись	Double-click opens the record
+Действие движка: под ним стоят анимации, которые на него отвечают	An action of the engine: the animations below it answer to it
+Дерево не прочитано, правка закрыта: {e}	The tree could not be read, editing is off: {e}
+Добавить в условия перка «есть предыдущий перк»	Add “has the previous perk” to the conditions of the perk
+Задано в	Set in
+Запись навыка	Skill record
+Зеркально	Mirrored
+Игра	Gameplay
+Линии отсюда	Lines from here
+Линия от: {name}	Line from: {name}
+Навыки и перки	Skills and perks
+Навыки и перки…	Skills and perks…
+Название, описание, формула опыта и остальные поля	Name, description, experience formula and the other fields
+Назначение	Purpose
+Назначение или запись	Purpose or record
+Наибольшее время	Longest time
+Наименьшее время	Shortest time
+Найти в дереве	Find in the tree
+Найти навык	Find a skill
+Не атаковать (No attacking)	No attacking
+Новая анимация	New idle animation
+Новая запись внутри выбранной, последней	A new record inside the selected one, at the end
+Новая запись сразу после выбранной	A new record right after the selected one
+Новый перк	New perk
+Новый перк сюда…	New perk here…
+Новый путь камеры	New camera path
+Нужен предыдущий перк	Previous perk required
+Нужны кадры камеры	Must have camera shots
+Объекты по умолчанию…	Default objects…
+Обычное	Default
+Оставить назначение пустым	Leave this purpose empty
+Открыть запись	Open the record
+Пауза перед повтором	Replay delay
+Перк: {name}	Perk: {name}
+Перка здесь нет: отсюда начинаются линии	There is no perk here: this is where the lines start
+По порядку (Sequence)	Sequence
+По списку кадров	Shot list
+Повторять бесконечно	Loop forever
+Повторять, секунд	Loop for, seconds
+Позже: {t}	Later: {t}
+Показать в дереве анимаций	Show in the animation tree
+Показать в дереве путей камеры	Show in the camera path tree
+Показать дерево перков	Show the perk tree
+Показать таблицей	Show as a table
+Поменять лево и право на этой картинке. В какую сторону растёт номер столбца на экране игры, мы не знаем; в файле ничего не меняется.	Swap left and right in this picture. Which way the column number grows on the game's screen is not known; nothing changes in the file.
+Поставить готовый перк над выбранным и соединить с ним	Put an existing perk above the selected one and connect them
+Поставить перк сюда…	Put a perk here…
+Поставить позже	Move down
+Поставить раньше	Move up
+Потребовать «{}»	Require “{}”
+Потяните к другому перку, чтобы провести линию	Drag to another perk to draw a line
+Приближение камеры	Camera zoom
+Провести к…	Connect to…
+Провести линию	Draw a line
+Пути камеры…	Camera paths…
+Раньше: {t}	Earlier: {t}
+Ряд	Row
+Сама запись перка останется	The perk record itself stays
+Сдвиг вбок	Horizontal offset
+Сначала перенесите то, что внутри	Move what is inside first
+Создать запись перка и сразу поставить её в дерево	Create a perk record and put it into the tree
+Столбец	Column
+Те, что задал другой плагин, а не первый	Those set by another plugin, not by the first one
+Тип записи	Record type
+Только изменённые	Changed only
+У этого параметра дерева нет. «+ Перк» начнёт новое.	This value has no tree. “+ Perk” starts a new one.
+Убрать из дерева	Remove from the tree
+Убрать кадр: {t}	Remove the shot: {t}
+Убрать линию: {to}	Remove the line: {to}
+Убрать: {}	Remove: {}
+Удалить запись из активного плагина; соседи сомкнутся	Remove the record from the active plugin; its neighbours close up
+Удалить…	Delete…
+Условие добавлено	Condition added
+Условия и остальные поля	Conditions and the other fields
+Файл поведения	Behavior file
+анимаций: {}	idles: {}
+добавить перк	add a perk
+игра идёт сверху вниз и берёт первую запись, условия которой верны · строку можно перетащить	from top to bottom, the first record whose conditions are met · a line can be dragged
+линия	line
+место перка	place of the perk
+неясный порядок: {}	unclear order: {}
+нужен предыдущий	previous required
+показано {} из {}	{} of {} shown
+ранг {}: {}	rank {}: {}
+раньше: {}	before: {}
+сверху вниз, первая запись с верными условиями · строку можно перетащить	from top to bottom, the first record whose conditions are met · a line can be dragged
+сдвинуть перк	move a perk
+тяните перк, чтобы сдвинуть · кружок над перком — новая линия · щелчок по линии убирает её · Shift — без шага	drag a perk to move it · the dot above a perk starts a line · click a line to remove it · Shift: no steps
+убрать линию	remove a line
+убрать перк	remove a perk
+узел {l}, которого нет	node {l}, which does not exist
+уровень {x}	level {x}
+условий: {c}	conditions: {c}
+условий: {}	conditions: {}
+без условий	no conditions
++ Новая погода…	+ New weather…
++ Новый эффект…	+ New effect…
+0 — слой стоит на месте	0: the layer does not move
+Animatable. Без галочки эффект держится, пока его не снимут, и берётся первый ключ	Animatable. Without the check mark the effect stays until it is removed, and its first key is used
+Image Space и объёмный свет	Image space and volumetric lighting
+{:.2} с	{:.2} s
+Блеск луны	Moon glare
+Блеск солнца	Sun glare
+Блик солнца	Sun lens flare
+Вбок	X
+Вдоль	Y
+Ветер, солнце, осадки	Wind, sun, precipitation
+Взять из рассеянного света	Set from ambient
+Время ключа	Key time
+Время эффекта	Effect time
+Все дорожки	All tracks
+Все шесть сторон станут цветом «Рассеянный свет» этого времени, как «Set From Ambient» в CK	All six sides take the ambient color of that time of day, like “Set From Ambient” in the CK
+Вставить строку	Paste the row
+Вставить цвет	Paste the color
+Выберите погоду слева	Select a weather on the left
+Выберите эффект слева	Select an effect on the left
+Горизонт	Horizon
+Гроза: конец	Thunder: end fade out
+Гроза: начало	Thunder: begin fade in
+Гроза: частота	Thunder: frequency
+Дальние облака: свет	Cloud LOD: diffuse
+Дальние облака: тень	Cloud LOD: ambient
+Дорожка: {}	Track: {}
+Записей нет	No records
+Звёзды	Stars
+Значение ключа	Key value
+Кадр окна мира; если оно пусто — пробная картинка	A frame of the world window, or a sample picture if it is empty
+Как выглядит эффект	What the effect looks like
+Ключ {}: {}	Key {}: {}
+Меняется со временем	Animatable
+Множитель воды	Water multiplier
+Модели на небе	Sky statics
+Найти запись	Find a record
+Направление ветра	Wind direction
+Начало	Near
+Небо за сутки	The sky over a day
+Небо: верх	Sky: upper
+Небо: низ	Sky: lower
+Непрозрачность	Opacity
+Непрозрачность {i}: {}	Opacity {i}: {}
+Новая погода	New weather
+Новый эффект экрана	New image space modifier
+Облака	Clouds
+Облака {i}	Clouds {i}
+Объёмный свет	Volumetric lighting
+Осадки	Precipitation
+Осадки: конец	Precipitation: end fade out
+Осадки: начало	Precipitation: begin fade in
+Освещение эффектов	Effect lighting
+Повторить на всю строку	Repeat across the row
+Погода…	Weather…
+Показать и те, что ничего не меняют	Show also those that change nothing
+Показать на шкале времени	Show on a timeline
+Показать таблицей по времени суток	Show as a table by time of day
+Показать эффект	Show the effect
+Правки видно там сразу. Нужна открытая внешняя ячейка	Edits are visible there at once. An exterior cell has to be open
+Предел	Max
+Проиграть на картинке, как TEST в CK	Play it on the picture, like TEST in the CK
+Разброс направления	Wind direction range
+Размытие и двоение нарисованы похоже, а не точно как в игре. Привыкание глаз, свечение, резкость и размытие в движении на картинке не видны.	Blur and double vision are drawn approximately, not exactly as in the game. Eye adaptation, bloom, depth of field and motion blur are not visible in the picture.
+Рассеянный свет, который предмет получает с каждой стороны: X — восток и запад, Y — север и юг, Z — сверху и снизу	Ambient light an object receives from each side: X is east and west, Y is north and south, Z is above and below
+Свет с шести сторон	Light from six sides
+Свет солнца или луны	Sunlight or moonlight
+Сила ветра	Wind speed
+Сила цвета	Color strength
+Скопировать строку	Copy the row
+Скопировать цвет	Copy the color
+Скорость {i}: {t}	Speed {i}: {t}
+Слой облаков {i}	Cloud layer {i}
+Солнце	Sun
+Степень	Power
+Сутки слева направо: небо от верха до горизонта, под ним солнечный свет и туман. Часы рассвета и заката — обычные; у климата игры могут быть свои	A day from left to right: the sky from top to horizon, below it sunlight and fog. The hours of sunrise and sunset are the usual ones; a climate may have its own
+Текстура слоя {i}	Texture of layer {i}
+Туман, {t}: {n}	Fog, {t}: {n}
+Туман, ветер, осадки	Fog, wind, precipitation
+Туман: ближний	Fog: near
+Туман: дальний	Fog: far
+Убрать ключ	Remove the key
+Урон от солнца	Sun damage
+Цвет ключа	Key color
+Щёлкните ключ, чтобы изменить его; двойной щелчок по дорожке ставит новый	Click a key to change it; double-click a track to add one
+Эффект на камере	Visual effect
+Эффекты экрана	Image space modifiers
+Эффекты экрана…	Image space modifiers…
+блеск	specular
+ключ {} из {}	key {} of {}
+не используется	unused
+правая кнопка на цвете — скопировать, вставить, повторить на всю строку	right-click a color to copy, paste or repeat it across the row
+с востока (X+)	from the east (X+)
+с запада (X−)	from the west (X−)
+с севера (Y+)	from the north (Y+)
+с юга (Y−)	from the south (Y−)
+сверху (Z+)	from above (Z+)
+снизу (Z−)	from below (Z−)
+В модели нет узла «{n}»	The model has no node “{n}”
+Женщины	Female
+Камера к лицу	Move the camera to the face
+Кости частей тела: {}	Body part bones: {}
+Кость {b}	Bone {b}
+Лицо и мимика	Face and expressions
+Мимика: {}	Expressions: {}
+Мужчины	Male
+Окраска лица	Face tints
+Откройте «Просмотр»: по модели скелета видно, есть ли в нём эти кости	Open Preview: the skeleton model shows whether it has these bones
+Отметить на скелете	Mark it on the skeleton
+Показать звук {sound}	Show the sound {sound}
+Показать этот звук на лице в «Просмотре»	Show this sound on the face in Preview
+Раса: женщина	Race: female
+Раса: мужчина	Race: male
+Рост человека	Human height
+Сбросить мимику	Reset expressions
+Своих фонем у расы нет: действуют обычные веса движка. Как лицо показывает звуки, видно в «Просмотре», раздел «Мимика».	The race has no phonemes of its own: the default weights of the engine are used. How the face shows the sounds can be seen in Preview, section Expressions.
+Такой кости в скелете нет	The skeleton has no such bone
+Фонемы	Phonemes
+Цвет {name}	Color {name}
+Часть	Part
+Щелчок отмечает кость на скелете. Каркас и падение куклы — «Столкновения» и «Падение» в «Просмотре»	A click marks the bone on the skeleton. The ragdoll wireframe and its fall: Collision and Fall in Preview
+Выражения	Expressions
+Глаза, брови, голова	Eyes, brows, head
+Узел камеры «{}», {:.1} с	Camera node “{}”, {:.1} s
+Узла камеры в модели не нашлось	No camera node was found in the model
+Дно	Bottom
+Загружаю…	Loading…
+Листва	Leaves
+Листва деревьев	Tree leaves
+Просмотр записи	Record preview
+Сначала	From the start
+Столб	Pillar
+второй слой	multilayer
+высота	height
+заливка и край по времени на пробной фигуре · частицы и прорехи не показаны	fill and edge over time on a sample figure · particles and holes are not shown
+маска отражения или подсветка кожи	environment mask or subsurface tint
+нет файлов: {}	missing files: {}
+отражение	environment
+подсветка сзади или блеск	backlight mask or specular
+рельеф и блеск	normal and gloss
+свечение или детали	glow or detail map
+так падают частицы в области со стороной «Box Size» · густота приблизительная	this is how particles fall in an area with the side “Box Size” · the density is approximate
+текстуры набора	textures of the set
+тяните источник света мышью · размеры и сложение цветов — приблизительно	drag the light source · sizes and color blending are approximate
+цвет	diffuse
+запись	record
+Как меняет картинку	How it changes the picture
+До	Before
+После	After
+Видны насыщенность, яркость, контраст и окраска; HDR и глубина резкости — нет.	Saturation, brightness, contrast and tint are visible; HDR and depth of field are not.
+Поле FNAM. В деревьях самой игры оно стоит у всех перков. Что оно меняет, не проверено: получить перк мешают его собственные условия	The FNAM field. In the game's own trees every perk has it set. What it changes has not been checked: what keeps a perk locked are its own conditions
+Игра складывает списки всех плагинов по порядку загрузки. В активный попадает только изменённая строка.	The game adds up the lists of all plugins in load order. Only the line you change goes into the active plugin.
+меню «Правка»	the Edit menu
+{t} · {help} — все клавиши	{t} · {help} for all keys
+создать	create
+поиск	search
+справка	help
+Ручка	Gizmo
+Оси самого объекта вместо осей мира	The axes of the object instead of the world axes
+Высоты, текстуры и цвет земли	Terrain heights, textures and color
+Скелет	Skeleton

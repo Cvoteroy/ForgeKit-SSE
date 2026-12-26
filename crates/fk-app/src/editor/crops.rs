@@ -248,7 +248,7 @@ impl Editor {
                     egui::Grid::new("crop").num_columns(2).show(ui, |ui| {
                         fn row<N: egui::emath::Numeric>(ui: &mut Ui, t: &str, h: &str, v: &mut N, lo: N, hi: N, end: &str) {
                             ui.label(t).on_hover_text(h);
-                            named(ui.add(egui::DragValue::new(v).range(lo..=hi).suffix(end)), t);
+                            named(ui.add(egui::DragValue::new(v).range(lo..=hi).clamp_existing_to_range(false).suffix(end)), t);
                             ui.end_row();
                         }
                         row(ui, t!("Радиус"), t!("Сколько места занимает объект: клетка — два радиуса"), &mut x.radius, 8, 8192, "");
@@ -257,9 +257,9 @@ impl Editor {
                         row(ui, t!("Кучность"), t!("Вероятность сдвинуться к такому же"), &mut x.cluster, 0, 100, " %");
                         ui.label(t!("Склон"));
                         ui.horizontal(|ui| {
-                            named(ui.add(egui::DragValue::new(&mut x.slope[0]).range(0..=90).suffix("°")), t!("Склон от"));
+                            named(ui.add(egui::DragValue::new(&mut x.slope[0]).range(0..=90).clamp_existing_to_range(false).suffix("°")), t!("Склон от"));
                             ui.label("–");
-                            named(ui.add(egui::DragValue::new(&mut x.slope[1]).range(0..=90).suffix("°")), t!("Склон до"));
+                            named(ui.add(egui::DragValue::new(&mut x.slope[1]).range(0..=90).clamp_existing_to_range(false).suffix("°")), t!("Склон до"));
                         });
                         ui.end_row();
                         ui.label(t!("Высота над миром")).on_hover_text(t!("Два нуля — любая высота"));
@@ -273,21 +273,21 @@ impl Editor {
                         ui.horizontal(|ui| {
                             named(ui.add(egui::DragValue::new(&mut x.sink)), t!("Утопить на"));
                             ui.label("±");
-                            named(ui.add(egui::DragValue::new(&mut x.sink_var).range(0.0..=10_000.0)), t!("Разброс глубины"));
+                            named(ui.add(egui::DragValue::new(&mut x.sink_var).range(0.0..=10_000.0).clamp_existing_to_range(false)), t!("Разброс глубины"));
                         });
                         ui.end_row();
                         let mut size = x.size_var * 100.0;
                         let mut tick = |ui: &mut Ui, f: u8, h: &str| { let mut on = x.flags & f != 0; if ui.checkbox(&mut on, "±").on_hover_text(h).changed() { x.flags ^= f } };
                         ui.label(t!("Разброс размера"));
                         ui.horizontal(|ui| {
-                            named(ui.add(egui::DragValue::new(&mut size).range(-95.0..=900.0).suffix(" %")), t!("Разброс размера"));
+                            named(ui.add(egui::DragValue::new(&mut size).range(-95.0..=900.0).clamp_existing_to_range(false).suffix(" %")), t!("Разброс размера"));
                             tick(ui, flag::SIZE, t!("И больше, и меньше"));
                         });
                         ui.end_row();
                         for (i, t) in [t!("Поворот X"), t!("Поворот Y"), t!("Поворот Z")].iter().enumerate() {
                             ui.label(*t);
                             ui.horizontal(|ui| {
-                                named(ui.add(egui::DragValue::new(&mut x.turn[i]).range(0..=360).suffix("°")), t);
+                                named(ui.add(egui::DragValue::new(&mut x.turn[i]).range(0..=360).clamp_existing_to_range(false).suffix("°")), t);
                                 tick(ui, flag::TURN[i], t!("В обе стороны"));
                             });
                             ui.end_row();

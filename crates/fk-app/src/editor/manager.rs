@@ -154,10 +154,11 @@ impl Editor {
             else { None };
         if let Some(t) = bad { return self.manager.said = Some((t, true)) }
         let (a, b) = (old.clone(), new.clone());
+        let (z, save) = (self.undo_key(), self.bound().aside(Cmd::Save));
         self.run(t!("Переименование скрипта"), n, move |s| s.rename_script(&a, &b), move |e, r| {
             let r = r.map(|n| (n, e.rename_sources(&old, &new, &texts)));
-            if let Some((n, m)) = e.done(r, |(n, _)| Some(tf!("Скрипт переименован, записей: {n}. Отмена — Ctrl+Z"))) {
-                e.manager.said = Some((tf!("Записей изменено: {n}, исходников: {m}. Сохраните (Ctrl+S) — новые файлы соберутся. Прежние {old}.psc и {old}.pex останутся на диске: удалите их сами"), false));
+            if let Some((n, m)) = e.done(r, |(n, _)| Some(tf!("Скрипт переименован, записей: {n}. Отмена — {z}"))) {
+                e.manager.said = Some((tf!("Записей изменено: {n}, исходников: {m}. Сохраните{save} — новые файлы соберутся. Прежние {old}.psc и {old}.pex останутся на диске: удалите их сами"), false));
                 (e.manager.name, e.manager.to, e.manager.used) = (new, String::new(), None);
             }
         });

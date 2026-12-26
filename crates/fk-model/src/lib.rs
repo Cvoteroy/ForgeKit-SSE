@@ -23,3 +23,4 @@ pub mod scene;
 pub mod solid;
 pub mod sound;
 pub mod tri;
+pub mod way;

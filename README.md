@@ -43,12 +43,13 @@ The same program builds a mod from a script: faces, distant land, `Seq`, BSA arc
 - **Checks:** 15 reports, among them missing files, errors in cells, all loaded plugins, navmeshes, rooms and portals, water seams, model sizes, cell load, unused files in an archive, locks, actors by zone.
 - **Landscape and navmesh:** heights, textures, vertex colors; navmesh editing, generation from collision, cover, finalizing, path test and a self-check; regions with object generation.
 - **Large world:** heightmap editor with import and export, navmesh for a whole worldspace, moving and deleting cells, max heights, precomputed visibility, water flow, behaviour tests on the navmesh.
-- **Preview:** models, effects, animations and whole NPCs, drawn with the game's own shaders.
+- **Visual editors:** perk trees, idle animation and camera path trees, weather by time of day, screen effects on a timeline, default objects, race faces with expressions and phonemes, body parts.
+- **Preview:** models, effects, animations and whole NPCs, drawn with the game's own shaders; also water, lens flares, rain and snow, effect shaders and texture sets.
 - **Release:** NPC faces (FaceGen), distant terrain, object and tree LOD, BSA packing with a list of missing files.
 
 ## What does not work yet
 
-Rain and snow, graphical editors for perk trees, idle animations and camera paths, uploading to Creations. Of the 152 menu commands of the Creation Kit that a modder needs, 141 are there completely and 10 partly. See [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
+Rain, snow and moons in the world window, the view from the camera of a camera shot, building ragdolls, uploading to Creations. Of the 152 menu commands of the Creation Kit that a modder needs, 146 are there completely and 5 partly. See [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 
 ## How your files are protected
 

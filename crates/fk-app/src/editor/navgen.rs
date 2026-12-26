@@ -1,7 +1,7 @@
 //! Навмеш, который считает программа: построение, укрытия, вырезание по предмету, упрощение и проверка пути.
 //! Столкновения читает поток окна мира, остальное — отдельный поток; интерфейс не ждёт.
 use super::navmode::Part;
-use super::world::V3;
+use super::world::{Tool, V3};
 use super::*;
 use crate::jobs::{Job, Poll};
 use crate::worldview::{Ask, Survey};
@@ -206,7 +206,8 @@ impl Editor {
         self.nav_ask(Want::Cover)
     }
     pub fn nav_cut(&mut self) -> anyhow::Result<()> {
-        anyhow::ensure!(!self.world.picked.is_empty(), t!("сначала выберите предметы в обычном режиме (Ctrl+E), потом вернитесь к навмешу"));
+        let nav = self.bound().aside(Cmd::Nav);
+        anyhow::ensure!(!self.world.picked.is_empty(), tf!("сначала выберите предметы в обычном режиме{nav}, потом вернитесь к навмешу"));
         self.nav_ask(Want::Cut)
     }
     /// Навмеши, которые правит команда для всей ячейки.
@@ -400,8 +401,12 @@ impl Editor {
         }
     }
 
-    pub(super) fn nav_gen_ui(&mut self, ctx: &egui::Context) {
+    /// Размеры построения. Окно общее для навмеша ячейки и «Большого мира», поэтому рисуется в любом режиме окна мира.
+    pub(super) fn recipe_window(&mut self, ctx: &egui::Context) {
         if self.world.nav.calc.open {
+            // Строить можно только там, где видно, что строится: иначе это лишь размеры.
+            let here = self.world.tool == Tool::Nav && self.world.stage.is_some();
+            let z = self.undo_key();
             let was = self.world.nav.calc.recipe();
             let (mut r, mut open, mut go) = (was, true, false);
             let busy = self.world.nav.calc.busy();
@@ -425,9 +430,9 @@ impl Editor {
                 });
                 ui.checkbox(&mut r.islands, t!("Оставлять места, куда не дойти")).on_hover_text(t!("Крыши, столы, уступы. Обычно остаётся только то, где стоят NPC, мебель и двери"));
                 ui.checkbox(&mut r.start, t!("Зависимые объекты — как в начале игры")).on_hover_text(t!("Объекты с Enable Parent: брать те, что есть в мире с самого начала; доски и балки, которые потом исчезнут, проходу не мешают. Если выключить, учитывается только собственный флажок Initially Disabled, а комнаты-варианты на одном месте накрываются все"));
-                if has { ui.weak(t!("Прежний навмеш ячейки будет заменён. Отмена — Ctrl+Z.")); }
+                if here && has { ui.weak(tf!("Прежний навмеш ячейки будет заменён. Отмена — {z}.")); }
                 ui.horizontal(|ui| {
-                    go = ui.add_enabled(!busy, egui::Button::new(t!("Построить"))).clicked();
+                    if here { go = ui.add_enabled(!busy, egui::Button::new(t!("Построить"))).clicked() }
                     if ui.button(t!("Как было")).on_hover_text(t!("Вернуть обычные размеры")).clicked() { r = Recipe::default() }
                     if busy { ui.spinner(); }
                 });
@@ -443,9 +448,12 @@ impl Editor {
                 self.done(r, |_| None);
             }
         }
+    }
+    pub(super) fn nav_gen_ui(&mut self, ctx: &egui::Context) {
         if !self.world.nav.calc.path_open {
             return;
         }
+        let face = self.bound().aside(Cmd::NavFaces);
         let (mut open, mut act) = (true, None);
         let one = self.world.nav.faces.len() == 1;
         let mut w = self.world.nav.calc.walker;
@@ -464,7 +472,7 @@ impl Editor {
                 ui.horizontal(|ui| {
                     ui.label(t);
                     ui.label(name(s));
-                    if ui.add_enabled(one, egui::Button::new(if start { t!("Начало здесь") } else { t!("Конец здесь") })).on_disabled_hover_text(t!("Выберите один треугольник (T)")).clicked() { act = Some(start) }
+                    if ui.add_enabled(one, egui::Button::new(if start { t!("Начало здесь") } else { t!("Конец здесь") })).on_disabled_hover_text(tf!("Выберите один треугольник{face}")).clicked() { act = Some(start) }
                 });
             }
             ui.checkbox(&mut w.large, t!("Крупное существо"));
@@ -487,7 +495,7 @@ impl Editor {
                 match &g.found {
                     _ if g.busy() => { ui.spinner(); }
                     Some(f) => { ui.colored_label(if f.good { OKC } else { ERR }, &f.said); }
-                    None => { ui.weak(t!("Выберите треугольник (T) и поставьте точки.")); }
+                    None => { ui.weak(tf!("Выберите треугольник{face} и поставьте точки.")); }
                 }
                 return;
             }
@@ -524,7 +532,8 @@ impl Editor {
     /// Запомнить выбранные треугольники как навмеш выбранного предмета.
     pub fn nav_mold(&mut self) -> anyhow::Result<()> {
         use anyhow::Context;
-        let [k] = self.world.picked[..] else { anyhow::bail!(t!("выберите один предмет в обычном режиме (Ctrl+E), потом вернитесь к навмешу и выберите треугольники вокруг него")) };
+        let nav = self.bound().aside(Cmd::Nav);
+        let [k] = self.world.picked[..] else { anyhow::bail!(tf!("выберите один предмет в обычном режиме{nav}, потом вернитесь к навмешу и выберите треугольники вокруг него")) };
         let p = self.s.placed(k).context(t!("это не объект мира"))?;
         let base = p.base.context(t!("у объекта нет базовой записи"))?;
         let faces = self.world.nav.faces.clone();
@@ -587,10 +596,11 @@ impl Editor {
         let picked = self.world.picked.len();
         let mut act: Option<fn(&mut Editor) -> anyhow::Result<()>> = None;
         let keys = self.bound();
+        let nav = keys.aside(Cmd::Nav);
         ui.menu_button(t!("Построить"), |ui| {
             if ui.button(t!("Навмеш ячейки…")).on_hover_text(t!("По столкновениям предметов и земле, как Recast Based Generation в CK")).clicked() { self.world.nav.calc.open = true }
             if ui.add_enabled(!busy, egui::Button::new(t!("Найти укрытия")).shortcut_text(keys.text(Cmd::NavCovers))).on_hover_text(t!("Измерить стены вдоль края навмеша и найти обрывы")).clicked() { act = Some(Editor::nav_covers) }
-            if ui.add_enabled(!busy && picked > 0, egui::Button::new(tf!("Вырезать по предмету ({picked})"))).on_hover_text(t!("Убрать навмеш под выбранными предметами, с отступом от стен")).on_disabled_hover_text(t!("Выберите предметы в обычном режиме (Ctrl+E), потом вернитесь сюда")).clicked() { act = Some(Editor::nav_cut) }
+            if ui.add_enabled(!busy && picked > 0, egui::Button::new(tf!("Вырезать по предмету ({picked})"))).on_hover_text(t!("Убрать навмеш под выбранными предметами, с отступом от стен")).on_disabled_hover_text(tf!("Выберите предметы в обычном режиме{nav}, потом вернитесь сюда")).clicked() { act = Some(Editor::nav_cut) }
             ui.separator();
             if ui.add_enabled(!busy, egui::Button::new(t!("Упростить"))).on_hover_text(t!("Убрать лишние треугольники: у выбранных, а без выбора — во всей ячейке")).clicked() { act = Some(Editor::nav_simplify) }
             ui.horizontal(|ui| {

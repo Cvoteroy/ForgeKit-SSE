@@ -32,7 +32,8 @@ bad = []
 # xEdit считает эти подзаписи неизвестными, но их размер постоянен во всех известных файлах.
 SIZES = {('TACT', 'PNAM'): 'u32', ('TACT', 'FNAM'): 'u16', ('RACE', 'INDX'): 'u32'}
 # Creation Kit пишет эти поля всегда; без них SNAM таймера не отличить от SNAM начальной фазы.
-FORCE = {('SCEN', x) for x in ('INAM', 'FNAM', 'SNAM', 'ENAM')} | {('ECZN', 'DATA')}
+FORCE = {('SCEN', x) for x in ('INAM', 'FNAM', 'SNAM', 'ENAM')} | {('ECZN', 'DATA')} | {('LENS', x) for x in ('CNAM', 'DNAM', 'FNAM', 'LFSD')}
+# У LENS в generated.txt вручную заданы и значения нового спрайта: белый цвет, размер 0.1, непрозрачность 1.
 CUR = ''
 
 def key(n):

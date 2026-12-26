@@ -417,7 +417,7 @@ impl Form<'_> {
     fn number(ui: &mut Ui, label: &str, v: f64, range: std::ops::RangeInclusive<f64>, int: bool) -> Option<f64> {
         let mut x = v;
         let speed = if int { (v.abs() * 0.01).clamp(0.2, 100.0) } else { (v.abs() * 0.01).clamp(0.01, 100.0) };
-        let mut w = egui::DragValue::new(&mut x).speed(speed).range(range);
+        let mut w = egui::DragValue::new(&mut x).speed(speed).range(range).clamp_existing_to_range(false);
         w = if int { w.fixed_decimals(0) } else { w.max_decimals(6) };
         let r = named(ui.add_sized([110.0, 20.0], w), label);
         (r.changed() && x != v).then_some(x)

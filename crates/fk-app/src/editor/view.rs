@@ -17,7 +17,7 @@ pub struct Preview {
     of: Option<(Key, u64)>,
     list: Vec<(String, Want)>,
     pick: usize,
-    id: u64,
+    pub(super) id: u64,
     asked: Option<Want>,
     pub info: Option<Result<Info, String>>,
     pub again: u32,
@@ -35,10 +35,26 @@ pub struct Preview {
     pub wires: bool,
     pub fall: bool,
     solid: (String, bool),
+    /// Проба мимики: имя морфа и сила.
+    pub mimic: std::collections::BTreeMap<String, f32>,
+    /// Плоский просмотр: что показано, для какой загрузки сделаны текстуры, где источник света.
+    pub flat: Option<super::flat::Flat>,
+    pub(super) flat_for: u64,
+    pub(super) flat_tex: Vec<Option<egui::TextureHandle>>,
+    pub(super) shell: Option<egui::TextureHandle>,
+    pub sun: [f32; 2],
+    /// Узлы, которые просили отметить.
+    pub marks: Vec<String>,
     /// Показана новая модель: она сама решит, двигаться ли сразу.
     fresh: bool,
 }
 
+/// Звуки, которые лицо показывает губами; остальное в файле — выражения и движения глаз и бровей.
+pub(super) const SOUNDS: [&str; 16] = ["Aah", "BigAah", "BMP", "ChJSh", "DST", "Eee", "Eh", "FV", "I", "K", "N", "Oh", "OohQ", "R", "Th", "W"];
+fn group(n: &str) -> u8 {
+    let l = n.to_lowercase();
+    if SOUNDS.iter().any(|s| s.eq_ignore_ascii_case(n)) { 0 } else if ["dialogue", "mood", "combat"].iter().any(|p| l.starts_with(p)) { 1 } else { 2 }
+}
 fn is_model(n: &Node) -> Option<&str> {
     match n.val() {
         Some(Val::Str(s)) if s.trim_end_matches('\0').to_lowercase().ends_with(".nif") => Some(s),
@@ -101,6 +117,29 @@ impl Preview {
                 self.play = false;
             }
             named(r, t!("Время движения"));
+        });
+    }
+    /// Фонемы и выражения лица ползунками.
+    fn mimic_ui(&mut self, ui: &mut Ui) {
+        let Some(Ok(i)) = &self.info else { return };
+        if i.mimics.is_empty() { return }
+        let (all, face) = (i.mimics.clone(), i.face);
+        ui.horizontal(|ui| {
+            if let Some(c) = face { if ui.button(t!("Голова")).on_hover_text(t!("Камера к лицу")).clicked() { self.cam = Some(c) } }
+            if !self.mimic.is_empty() && ui.button(t!("Сбросить мимику")).clicked() { self.mimic.clear() }
+        });
+        egui::CollapsingHeader::new(tf!("Мимика: {}", all.len())).id_salt("mimic").show(ui, |ui| {
+            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| for (g, title) in [(0, t!("Звуки")), (1, t!("Выражения")), (2, t!("Глаза, брови, голова"))] {
+                let v: Vec<&String> = all.iter().filter(|n| group(n) == g).collect();
+                if v.is_empty() { continue }
+                ui.weak(title);
+                egui::Grid::new(("mimic", g)).num_columns(2).show(ui, |ui| for n in v {
+                    let mut k = self.mimic.get(n.as_str()).copied().unwrap_or(0.0);
+                    ui.label(n);
+                    if named(ui.add(egui::Slider::new(&mut k, 0.0..=1.0)), n).changed() { if k == 0.0 { self.mimic.remove(n.as_str()); } else { self.mimic.insert(n.clone(), k); } }
+                    ui.end_row();
+                });
+            });
         });
     }
     /// Список движений с поиском.
@@ -196,17 +235,40 @@ impl Editor {
             self.s.global(plugin, f)
         });
         let water = own.or_else(|| self.s.resolve("DefaultWater").ok()).and_then(|k| fk_core::water::water(&self.s, k)).map(std::sync::Arc::new);
-        // NPC показывается целиком; отдельных моделей у него нет.
-        let actor = of.and_then(|x| fk_core::actor::look(&self.s, x.0)).filter(|a| !a.skeleton.is_empty());
-        let whole = actor.map(|a| (t!("NPC целиком").to_string(), Want { path: a.skeleton.clone(), actor: Some(a.into()), ..Default::default() }));
-        let list: Vec<(String, Want)> = whole.into_iter().chain(found.into_iter().map(|(label, path, swaps)| {
+        // NPC показывается целиком; отдельных моделей у него нет. У расы — два обычных представителя.
+        let mut whole: Vec<(String, fk_core::actor::Actor)> = of.and_then(|x| fk_core::actor::look(&self.s, x.0)).map(|a| (t!("NPC целиком").to_string(), a)).into_iter().collect();
+        if let Some((k, _)) = of.filter(|x| self.s.sig_of(x.0) == Some(*b"RACE")) {
+            for (f, t) in [(false, t!("Раса: мужчина")), (true, t!("Раса: женщина"))] { whole.extend(fk_core::actor::race_look(&self.s, k, f).map(|a| (t.to_string(), a))) }
+        }
+        whole.retain(|x| !x.1.skeleton.is_empty());
+        let whole = whole.into_iter().map(|(t, a)| (t, Want { path: a.skeleton.clone(), actor: Some(a.into()), ..Default::default() }));
+        let camera = of.is_some_and(|x| self.s.sig_of(x.0) == Some(*b"CAMS"));
+        let list: Vec<(String, Want)> = whole.chain(found.into_iter().map(|(label, path, swaps)| {
             let swaps = swaps.into_iter().filter_map(|(shape, f, index)| {
                 let k = self.s.global(plugin, f)?;
                 Some(Swap { shape, index, textures: fk_core::actor::textures(&self.s, k)? })
             }).collect();
-            (label, Want { path, swaps, grass, water: water.clone(), ..Default::default() })
+            (label, Want { path, swaps, grass, camera, water: water.clone(), ..Default::default() })
         })).collect();
+        let mut list = list;
+        // Записи без модели, которым есть что показать.
+        let sig = of.and_then(|x| self.s.sig_of(x.0)).unwrap_or_default();
+        let mut flat = None;
+        if let Some((k, _)) = of {
+            if sig == *b"WATR" {
+                let w = fk_core::water::water(&self.s, k).map(std::sync::Arc::new);
+                list = vec![(t!("Вода").to_string(), Want { path: "water".into(), pool: true, water: w, ..Default::default() })];
+            } else if let Some((_, _, _, _, dec, _)) = self.decoded(k).filter(|_| matches!(&sig, b"LENS" | b"SPGD" | b"TXST" | b"EFSH")) {
+                if let Some((f, paths)) = dec.as_ref().as_ref().ok().and_then(|d| super::flat::read(sig, &d.nodes)) {
+                    // Пустого списка картинок быть не должно: по нему просмотр узнаёт, что модели нет.
+                    list = vec![(t!("Вид").to_string(), Want { path: format!("{}", self.s.form_id(k)), flat: if paths.is_empty() { vec![String::new()] } else { paths }, ..Default::default() })];
+                    flat = Some(f);
+                }
+            }
+        }
         let p = &mut self.preview;
+        if p.sun == [0.0; 2] { p.sun = [0.28, 0.3] }
+        p.flat = flat;
         p.of = of;
         p.pick = if same { p.pick.min(list.len().saturating_sub(1)) } else { 0 };
         p.list = list;
@@ -240,10 +302,12 @@ impl Editor {
             if ui.button(t!("Обновить")).on_hover_text(t!("Перечитать модель и текстуры с диска")).clicked() {
                 p.again += 1;
             }
-            ui.add(egui::Label::new(RichText::new(&p.list[p.pick].1.path).weak()).truncate()).on_hover_text(&p.list[p.pick].1.path);
+            let w = &p.list[p.pick].1;
+            if w.flat.is_empty() && !w.pool { ui.add(egui::Label::new(RichText::new(&w.path).weak()).truncate()).on_hover_text(&w.path); }
         });
         if p.asked.as_ref().is_some_and(|a| a.path != p.list[p.pick].1.path) {
             (p.motion, p.play, p.time, p.fall) = (None, false, 0.0, false);
+            p.mimic.clear();
             p.solid = Default::default();
         }
         if !p.solid.0.is_empty() {
@@ -256,7 +320,11 @@ impl Editor {
             });
         }
         p.motion_ui(ui);
-        let want = Want { again: p.again, motion: p.motion.clone(), wires: p.wires, fall: p.fall, ..p.list[p.pick].1.clone() };
+        p.mimic_ui(ui);
+        let mut want = Want { again: p.again, motion: p.motion.clone(), wires: p.wires, fall: p.fall, marks: p.marks.clone(), ..p.list[p.pick].1.clone() };
+        if let (Some(a), false) = (&mut want.actor, p.mimic.is_empty()) {
+            if let Some(f) = &mut std::sync::Arc::make_mut(a).sheet { f.mimic = p.mimic.iter().map(|(n, k)| (n.clone(), *k)).collect() }
+        }
         if p.asked.as_ref() != Some(&want) {
             // Та же модель с другими текстурами остаётся в том же ракурсе.
             if p.asked.as_ref().is_none_or(|a| a.path != want.path) {
@@ -266,7 +334,8 @@ impl Editor {
             }
             p.id += 1;
             // При смене одного движения модель остаётся прежней, и убирать её не нужно.
-            if p.asked.as_ref().is_none_or(|a| Want { motion: want.motion.clone(), ..a.clone() } != want) {
+            // При смене мимики — тоже: иначе ползунки пропадали бы на каждом движении.
+            if p.asked.as_ref().is_none_or(|a| Want { motion: want.motion.clone(), actor: want.actor.clone(), ..a.clone() } != want) {
                 p.info = None;
             }
             p.sent = None;
@@ -276,6 +345,15 @@ impl Editor {
             p.asked = Some(want);
         }
 
+        if let Some(f) = p.flat.clone() {
+            match (&p.off, p.info.clone()) {
+                (Some(e), _) => { ui.weak(e.clone()); }
+                (_, Some(Ok(i))) => { let paths = p.list[p.pick].1.flat.clone(); p.flat_ui(ui, &f, &i.flat, &paths) }
+                (_, Some(Err(e))) => { ui.colored_label(ERR, e); }
+                _ => { ui.weak(t!("Загружаю…")); }
+            }
+            return;
+        }
         let foot = 24.0;
         let size = egui::vec2(ui.available_width(), (ui.available_height() - foot).max(40.0));
         let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
