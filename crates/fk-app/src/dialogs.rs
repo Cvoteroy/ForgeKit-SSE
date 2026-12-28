@@ -647,7 +647,7 @@ impl ScriptDlg {
                 ui.weak(tf!("Уже задано свойств: {}", self.have.len()));
             }
             if self.script.is_some() { if let Some(p) = self.fresh_ui(ui) { out = Some(ScriptAct::New(p)) } }
-            TableBuilder::new(ui).id_salt("sl").striped(true).sense(egui::Sense::click()).column(Column::initial(250.0).clip(true).resizable(true)).column(Column::initial(150.0).clip(true).resizable(true)).column(Column::remainder().clip(true)).min_scrolled_height(300.0).body(|b| {
+            TableBuilder::new(ui).id_salt(("sl", self.script.is_some())).striped(true).sense(egui::Sense::click()).column(Column::initial(250.0).clip(true).resizable(true)).column(Column::initial(150.0).at_least(60.0).clip(true).resizable(true)).column(Column::remainder().clip(true)).min_scrolled_height(300.0).body(|b| {
                 b.rows(20.0, vis.len(), |mut r| {
                     let (n, c, t, d) = &self.all[vis[r.index()]];
                     for x in [n, t, d] {

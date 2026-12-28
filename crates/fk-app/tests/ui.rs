@@ -2980,8 +2980,16 @@ fn a_new_property_goes_to_the_source_and_the_record() {
     steps(&mut h, 4);
     let value = |h: &mut Harness<'static, fk_app::App>, n: &str| { let (_, d) = ed(h).s.decode_winner(glob).unwrap(); fk_core::tree::find(&d.nodes, "Scripts.Script[0]").unwrap().children.iter().find(|c| c.label == n).and_then(|c| c.val().cloned()) };
     assert_eq!(value(&mut h, "Speed"), Some(Val::Int(9)));
+    // Окно скриптов со своей пустой второй колонкой не сжимает её в окне свойств.
+    h.get_by_label("+ Скрипт").click();
+    steps(&mut h, 6);
+    h.key_press(eframe::egui::Key::Escape);
+    steps(&mut h, 4);
     h.get_by_label("+ Свойство").click();
     steps(&mut h, 6);
+    let wide = h.query_all_by_label("Float = 2.5").map(|n| n.rect().width()).fold(0.0, f32::max);
+    let shown = h.query_all_by_label("Float = 2.5").count();
+    assert!(shown == 2 && h.query_all_by_label("Float = 2.5").all(|n| n.rect().width() > 50.0), "тип свойства не виден: строк {shown}, самая широкая {wide}");
     h.get_by_label("Новое свойство в самом скрипте").click();
     steps(&mut h, 12);
     for (field, text) in [("Тип нового свойства", "Int"), ("Имя нового свойства", "Turns"), ("Начальное значение", "12"), ("Описание нового свойства", "Сколько раз")] {
@@ -3067,7 +3075,10 @@ fn a_sound_descriptor_is_auditioned_and_a_room_is_tried() {
     let r = e.room(room);
     assert_eq!((r.decay, r.high, r.hf, r.room, r.early, r.late, r.early_at, r.late_at), (2.91, 1.3, 5000.0, -10.0, -6.0, -3.0, 0.015, 0.022));
     if mute { return }
-    e.audition(k, Some(r));
+    // Прежний звук ещё играет: без остановки ниже измерили бы его.
+    e.audio().stop();
+    wait(&mut h, "звук не остановился", &|n| n.what.is_none());
+    ed(&mut h).audition(k, Some(r));
     wait(&mut h, "помещение", &|n| n.len > 0.0 && n.what.is_some());
     let n = ed(&mut h).audio().now();
     assert!((n.len - (0.5 / 1.2 + 2.91 + 0.037)).abs() < 0.05, "{n:?}");
