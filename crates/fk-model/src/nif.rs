@@ -94,6 +94,8 @@ pub struct Shape {
     /// У лиц места вершин лежат отдельно, вместе с первой координатой бикасательной.
     pub side: Vec<f32>,
     pub tris: Vec<[u16; 3]>,
+    /// Встроенные уровни детализации: сколько треугольников добавляет каждый, начиная с самого дальнего.
+    pub cuts: Option<[u32; 3]>,
 }
 #[derive(Default, Debug)]
 pub struct Partition {
@@ -413,15 +415,16 @@ impl Cx<'_> {
         r.take(n.checked_mul(8).context(t!("слишком много материалов"))?)?;
         r.take(5)?;
         let (shader, alpha) = (r.i32()?, r.i32()?);
+        let mut cuts = None;
         match kind {
-            "BSLODTriShape" => drop(r.take(12)?),
+            "BSLODTriShape" => cuts = Some([r.u32()?, r.u32()?, r.u32()?]),
             "BSSegmentedTriShape" => {
                 let n = r.u32()? as usize;
                 r.many(n, 9, |r| r.take(9).map(|_| ()))?;
             }
             _ => {}
         }
-        Ok(Block::Shape(Box::new(Shape { av, skin, shader, alpha, data, ..Default::default() })))
+        Ok(Block::Shape(Box::new(Shape { av, skin, shader, alpha, data, cuts, ..Default::default() })))
     }
 
     /// Форма Special Edition: вершины внутри блока.
@@ -432,7 +435,7 @@ impl Cx<'_> {
         let desc = r.u64()?;
         let (nt, nv) = (r.u16()? as usize, r.u16()? as usize);
         let size = r.u32()? as usize;
-        let (mut verts, mut tris, mut side) = (Verts::default(), vec![], vec![]);
+        let (mut verts, mut tris, mut side, mut cuts) = (Verts::default(), vec![], vec![], None);
         if size > 0 {
             let vs = (desc & 15) as usize * 4 * nv;
             verts = packed(r.take(vs)?, desc, nv)?;
@@ -449,14 +452,14 @@ impl Cx<'_> {
                 verts.pos = p.iter().map(|p| [p[0], p[1], p[2]]).collect();
                 side = p.iter().map(|p| p[3]).collect();
             }
-            "BSMeshLODTriShape" => drop(r.take(12)?),
+            "BSMeshLODTriShape" => cuts = Some([r.u32()?, r.u32()?, r.u32()?]),
             "BSSubIndexTriShape" => {
                 let n = r.u32()? as usize;
                 r.many(n, 9, |r| r.take(9).map(|_| ()))?;
             }
             _ => {}
         }
-        Ok(Block::Shape(Box::new(Shape { av, skin, shader, alpha, data: -1, verts, side, tris })))
+        Ok(Block::Shape(Box::new(Shape { av, skin, shader, alpha, data: -1, verts, side, tris, cuts })))
     }
 
     fn partitions(&self, r: &mut R) -> Result<Block> {

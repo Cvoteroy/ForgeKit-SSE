@@ -1,4 +1,5 @@
-use crate::air::{self, Beam, Film, Tones};
+use crate::air::{self, Beam, Film, Shower, Tones};
+use fk_core::dust::Dust;
 use crate::camera::Camera;
 use crate::effect;
 use crate::fxp::{Pack, EFFECT, LIGHTING, WATER};
@@ -7,11 +8,11 @@ use crate::water;
 use fk_core::land::{Land, HALF, SIDE};
 use fk_core::water::Water;
 use crate::lighting::{self, flag, kind, Buffers, Lamp, Light, Technique, LAMPS};
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use fk_model::dds::{Format, Texture};
 use fk_model::nif::{Effect, Lighting, Transform};
 use fk_model::particles::inverse;
-use fk_model::scene::{Billboard, Material, Scene, REFRACTION};
+use fk_model::scene::{Billboard, Material, Scene, REFRACTION, SNOW};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -128,6 +129,8 @@ struct Game {
     joints: Vec<(String, Transform)>,
     /// Текстуры по гнёздам шейдера.
     tex: [Option<View>; 16],
+    /// Снег или мох сверху.
+    dust: Option<Arc<Dust>>,
 }
 /// Часть рисунка: чем рисовать, от какой вершины до какой и как смотреть на глубину.
 type Run = (D3D_PRIMITIVE_TOPOLOGY, usize, usize, usize);
@@ -174,6 +177,10 @@ struct Part {
     haze: Option<[f32; 3]>,
     /// Частицы: сколько прямоугольников помещается в буфер.
     cloud: Option<usize>,
+    /// Вторая поверхность поверх этой же формы: лёд, мох.
+    coat: bool,
+    /// Вершины на своих местах: по ним каждый кадр считаются сдвинутые ветром.
+    still: Option<Arc<Vec<Vertex>>>,
 }
 
 /// Текстуры, общие для многих моделей. `None` — файла нет или он не читается.
@@ -307,8 +314,11 @@ pub struct Renderer {
     flat: View,
     target: Option<Target>,
     pub smooth: Smooth,
-    /// Вместо поверхностей — их рёбра.
+    /// Вместо поверхностей — их рёбра или только точки.
     pub wire: bool,
+    pub points: bool,
+    /// Держать вершины деревьев и травы под рукой: их качает ветер в просмотре. В сцене мира это лишняя память.
+    pub breeze: bool,
     /// Показывать и изнанку: стены и потолки помещений односторонние, снаружи их не видно.
     pub backs: bool,
     /// Не рисовать листву деревьев.
@@ -320,10 +330,21 @@ pub struct Renderer {
     pub sky: Option<(Arc<Heaven>, Tones)>,
     pub beams: Vec<Beam>,
     pub film: Option<Film>,
+    /// Дождь или снег и его текстура.
+    pub shower: Option<(Shower, Picture)>,
+    /// Свечение ярких мест: порог и сила из записи `IMGS`.
+    pub glow: Option<[f32; 2]>,
+    /// Место под частицы: буфер и сколько в нём вершин.
+    drops: RefCell<Option<(ID3D11Buffer, usize)>>,
     pack: Option<Arc<Pack>>,
     programs: RefCell<HashMap<(usize, bool, u32), Program>>,
     buffers: RefCell<HashMap<u32, ID3D11Buffer>>,
 }
+/// Картинка в видеопамяти.
+#[derive(Clone)]
+pub struct Picture(View);
+/// **[П]** Во сколько раз усилить силу свечения из записи. Игра считает его до привыкания глаз, на полной яркости; у нас её нет. Подобрано на глаз.
+const GLOW: f32 = 2.0;
 /// Свои шейдеры для неба, тумана, прожекторов и травы.
 struct Own {
     dome: (ID3D11VertexShader, ID3D11InputLayout),
@@ -338,6 +359,10 @@ struct Own {
     beam: ID3D11PixelShader,
     grow: (ID3D11VertexShader, ID3D11InputLayout),
     leaf: ID3D11PixelShader,
+    drop: (ID3D11VertexShader, ID3D11InputLayout),
+    flake: ID3D11PixelShader,
+    moon: ID3D11PixelShader,
+    glow: ID3D11PixelShader,
     /// Чуть ближе к камере: свет прожектора ложится на ту же поверхность.
     near: ID3D11RasterizerState,
     buf: ID3D11Buffer,
@@ -366,6 +391,12 @@ struct Cut {
     count: u32,
     tex: Option<View>,
 }
+/// Начало имени текстуры луны и её размер. Фазу игра меняет сама по дню, а здесь её выбирают, как в «Moon settings» CK.
+const MOONS: [(&str, f32); 2] = [("masser", 90.0), ("secunda", 40.0)];
+/// Номер новой луны среди [`PHASES`].
+pub const NEW: u8 = 4;
+/// Фазы луны по порядку игры: от полной через новую снова к полной. Так же оканчиваются имена её текстур.
+pub const PHASES: [&str; 8] = ["full", "three_wan", "half_wan", "one_wan", "new", "one_wax", "half_wax", "three_wax"];
 /// Модели неба в видеопамяти.
 pub struct Heaven {
     dome: Vec<Cut>,
@@ -373,6 +404,7 @@ pub struct Heaven {
     clouds: Vec<Option<Cut>>,
     stars: Vec<Cut>,
     sun: Vec<Cut>,
+    moons: Vec<Option<Cut>>,
     pub missing: Vec<String>,
 }
 /// Много мелких растений одной ячейки одним рисунком.
@@ -435,7 +467,7 @@ impl Renderer {
                 Own {
                     dome: program(s!("dome"), &light)?, heaven: ps(s!("heaven"))?, cloud: ps(s!("cloud"))?, star: ps(s!("star"))?,
                     cover: make(|o| dev.CreateVertexShader(&c, None, o))?, fogm: ps(s!("fogm"))?, fog1: ps(s!("fog1"))?, film: ps(s!("film"))?,
-                    lit: program(s!("lit"), &els)?, beam: ps(s!("beam"))?, grow: program(s!("grow"), &light)?, leaf: ps(s!("leaf"))?,
+                    lit: program(s!("lit"), &els)?, beam: ps(s!("beam"))?, grow: program(s!("grow"), &light)?, leaf: ps(s!("leaf"))?, drop: program(s!("drop"), &light)?, flake: ps(s!("flake"))?, moon: ps(s!("moon"))?, glow: ps(s!("glow"))?,
                     near: make(|o| dev.CreateRasterizerState(&D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_BACK, FrontCounterClockwise: true.into(), DepthClipEnable: true.into(), MultisampleEnable: true.into(), DepthBias: -8, SlopeScaledDepthBias: -1.0, ..Default::default() }, o))?,
                     buf: make(|o| dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: size_of::<AirBuf>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() }, None, o))?,
                 }
@@ -460,7 +492,7 @@ impl Renderer {
                 blends: Default::default(),
                 depths: [depth(true, true)?, depth(true, false)?, depth(false, false)?],
                 white: one([255; 4], 1)?, black: one([0, 0, 0, 255], 1)?, black_cube: one([0, 0, 0, 255], 6)?, flat: one([128, 128, 255, 255], 1)?,
-                target: None, smooth: Smooth::default(), wire: false, backs: false, bare: false, time: 0.0, own, sky: None, beams: vec![], film: None, adapter, dev, ctx, pack, programs: Default::default(), buffers: Default::default(),
+                target: None, smooth: Smooth::default(), wire: false, points: false, breeze: false, backs: false, bare: false, time: 0.0, own, sky: None, beams: vec![], film: None, shower: None, glow: None, drops: Default::default(), adapter, dev, ctx, pack, programs: Default::default(), buffers: Default::default(),
             })
         }
     }
@@ -487,6 +519,25 @@ impl Renderer {
         };
         let mut ends: Option<([f32; 3], [f32; 3])> = None;
         let (mut parts, mut plain) = (vec![], vec![]);
+        // Вторая поверхность со своим материалом: одна на все формы модели.
+        let mut uncoated = None;
+        let coat = match (&scene.dust, &scene.coat) {
+            (Some(d), Some(c)) => {
+                let test = c.alpha.is_some_and(|a| a.0 & 0x200 != 0);
+                let pick = |colors: bool| [test, false].into_iter().map(|t| Technique::coat(&c.p, colors, t)).find(|t| self.has(LIGHTING, t.vertex(), t.pixel()));
+                let slot = |i: usize| c.textures.get(i).map_or("", |s| s.as_str());
+                let mut g: [Option<View>; 16] = Default::default();
+                g[0] = Some(tex(slot(0)).unwrap_or_else(|| self.white.clone()));
+                g[1] = Some(tex(slot(1)).unwrap_or_else(|| self.flat.clone()));
+                let noise = tex(SNOW[3]).unwrap_or_else(|| self.black.clone());
+                (g[10], g[11]) = (Some(noise.clone()), Some(noise));
+                match (pick(true), pick(false)) {
+                    (Some(a), Some(b)) => Some((d.clone(), c, g, [b, a])),
+                    _ => { uncoated = Some(t!("покрытие: в файле шейдеров нет нужного варианта").to_string()); None }
+                }
+            }
+            _ => None,
+        };
         for (number, m) in scene.meshes.iter().enumerate().filter(|x| !x.1.tris.is_empty()) {
             let v = &m.verts;
             let n = v.pos.len();
@@ -518,13 +569,20 @@ impl Renderer {
                 }
                 Material::Lighting { p, textures } => {
                     if !lighting::has(p, 31) { depth = 2 } else { depth = !lighting::has(p, 32) as usize }
-                    let t = Technique::new(p, v.color.len() == n, alpha_test, skinned);
+                    let mut t = Technique::new(p, v.color.len() == n, alpha_test, skinned);
+                    // Покрытие есть не у каждого вида поверхности: у слоистого льда игра его не рисует.
+                    let snow = Technique(t.0 | flag::PROJECTED_UV);
+                    let dust = scene.dust.as_ref().filter(|d| d.single && !skinned && self.has(LIGHTING, snow.vertex(), snow.pixel()));
+                    if dust.is_some() { t = snow }
                     if (v.normal.len() != n || v.tangent.len() != n) && !t.is(flag::MODEL_SPACE_NORMALS) {
                         Err(anyhow::anyhow!(t!("нет нормалей или касательных")))
                     } else {
                         self.programs(LIGHTING, t.vertex(), t.pixel()).map(|_| {
-                            let (g, mask) = self.lighting_textures(t, textures, &mut tex);
-                            Game { surface: Surface::Lighting(t, Box::new(p.clone()), mask), group: LIGHTING, vs: t.vertex(), ps: t.pixel(), world: m.world, face: if skinned { None } else { m.billboard }, bones: vec![], joints: vec![], tex: g }
+                            let (mut g, mask) = self.lighting_textures(t, textures, &mut tex);
+                            if dust.is_some() {
+                                for (at, k, none) in [(3, 0, &self.white), (8, 1, &self.flat), (10, 2, &self.flat), (11, 3, &self.black)] { g[at] = Some(tex(SNOW[k]).unwrap_or_else(|| none.clone())) }
+                            }
+                            Game { surface: Surface::Lighting(t, Box::new(p.clone()), mask), group: LIGHTING, vs: t.vertex(), ps: t.pixel(), world: m.world, face: if skinned { None } else { m.billboard }, bones: vec![], joints: vec![], tex: g, dust: dust.cloned() }
                         })
                     }
                 }
@@ -544,7 +602,7 @@ impl Renderer {
                         // Без шейдера с костями фигура ставится в позу здесь, а шейдер получает готовые места.
                         rigid = skinned && vs & effect::flag::SKINNED == 0;
                         let world = if rigid { Transform::default() } else { m.world };
-                        Ok(Game { surface: Surface::Effect(e.clone().into()), group: EFFECT, vs, ps, world, face: if skinned { None } else { m.billboard }, bones: vec![], joints: vec![], tex: g })
+                        Ok(Game { surface: Surface::Effect(e.clone().into()), group: EFFECT, vs, ps, world, face: if skinned { None } else { m.billboard }, bones: vec![], joints: vec![], tex: g, dust: None })
                     })
                 }
                 Material::Water { look, uv } => {
@@ -557,7 +615,7 @@ impl Renderer {
                         }
                         // Без преломления в шейдере прозрачность приходится делать смешиванием.
                         (depth, blend, fade) = (1, Some(if k & water::REFRACTION != 0 { OVER } else { BY_FACTOR }), look.opacity.max(0.3));
-                        Ok(Game { surface: Surface::Water(look.clone(), uv), group: WATER, vs: k, ps: k, world: m.world, face: None, bones: vec![], joints: vec![], tex: g })
+                        Ok(Game { surface: Surface::Water(look.clone(), uv), group: WATER, vs: k, ps: k, world: m.world, face: None, bones: vec![], joints: vec![], tex: g, dust: None })
                     })
                 }
                 Material::Sky { .. } | Material::None(_) => Err(anyhow::anyhow!("")),
@@ -582,6 +640,8 @@ impl Renderer {
                 Material::Effect(e) => effect::has(e, 3),
                 Material::Water { .. } | Material::Sky { .. } | Material::None(_) => true,
             } && !scene.grass;
+            // Снегу прозрачность вершин говорит, где его меньше. У вырезанных по прозрачности форм она бы проела дыры.
+            let keep_alpha = keep_alpha || scene.dust.is_some() && !alpha_test && blend.is_none() && matches!(m.material, Material::Lighting { .. });
             let verts: Vec<Vertex> = (0..n).map(|i| {
                 let p = if own { v.pos[i] } else { placed[i] };
                 let b = turn(i, &v.bitangent);
@@ -600,6 +660,7 @@ impl Renderer {
             let center = { let mut c = [0.0f32; 3]; placed.iter().for_each(|p| (0..3).for_each(|i| c[i] += p[i] / n as f32)); c };
             // Костей может быть больше, чем принимает шейдер: тогда форма рисуется частями.
             let groups = if own && skinned { split(&m.tris, &v.skin, bones.len(), PALETTE) } else { vec![(index, vec![])] };
+            let over = coat.as_ref().filter(|_| own && !skinned && blend.is_none() && depth == 0 && matches!(m.material, Material::Lighting { .. }) && v.normal.len() == n && v.tangent.len() == n);
             for (index, used) in groups {
                 let mut part = verts.clone();
                 if !used.is_empty() {
@@ -611,14 +672,15 @@ impl Renderer {
                         }
                     }
                 }
+                let bends = self.breeze && !skinned && !m.at.cloud && !m.at.sign && !m.at.wire && (scene.grass || matches!(&m.material, Material::Lighting { p, .. } if p.flags[1] >> 29 & 1 != 0));
                 parts.push(Part {
                     stride: size_of::<Vertex>() as u32,
-                    vb: if m.at.cloud { live(part.as_ptr().cast(), size_of_val(&part[..]))? } else { buf(part.as_ptr().cast(), size_of_val(&part[..]), D3D11_BIND_VERTEX_BUFFER)? },
+                    vb: if m.at.cloud || bends { live(part.as_ptr().cast(), size_of_val(&part[..]))? } else { buf(part.as_ptr().cast(), size_of_val(&part[..]), D3D11_BIND_VERTEX_BUFFER)? },
                     ib: buf(index.as_ptr().cast(), size_of_val(&index[..]), D3D11_BIND_INDEX_BUFFER)?,
                     count: index.len() as u32,
                     base: base.clone().unwrap_or_else(|| self.white.clone()),
                     normal: normal.clone(),
-                    game: game.as_ref().map(|g| Game { surface: match &g.surface { Surface::Lighting(t, p, m) => Surface::Lighting(*t, p.clone(), *m), Surface::Effect(e) => Surface::Effect(e.clone()), Surface::Water(w, uv) => Surface::Water(w.clone(), *uv) }, tex: g.tex.clone(), bones: used.iter().map(|b| bones[*b as usize]).collect(), joints: used.iter().map(|b| (m.bones[*b as usize].name.to_lowercase(), m.bones[*b as usize].offset)).collect(), ..*g }),
+                    game: game.as_ref().map(|g| Game { surface: match &g.surface { Surface::Lighting(t, p, m) => Surface::Lighting(*t, p.clone(), *m), Surface::Effect(e) => Surface::Effect(e.clone()), Surface::Water(w, uv) => Surface::Water(w.clone(), *uv) }, tex: g.tex.clone(), bones: used.iter().map(|b| bones[*b as usize]).collect(), joints: used.iter().map(|b| (m.bones[*b as usize].name.to_lowercase(), m.bones[*b as usize].offset)).collect(), dust: g.dust.clone(), ..*g }),
                     clamp: clamp as usize,
                     cut: if alpha_test { cut as f32 / 255.0 } else { 0.0 },
                     blend,
@@ -638,9 +700,25 @@ impl Renderer {
                     fade,
                     haze,
                     cloud: m.at.cloud.then_some(n / 4),
+                    coat: false,
+                    still: bends.then(|| part.into()),
                 });
+                if let Some((d, c, g, kinds)) = over {
+                    let t = kinds[(v.color.len() == n && game.as_ref().is_some_and(|g| matches!(g.surface, Surface::Lighting(t, ..) if t.is(flag::VERTEX_COLOR)))) as usize];
+                    self.programs(LIGHTING, t.vertex(), t.pixel())?;
+                    let last: &Part = parts.last().unwrap();
+                    let top = Part {
+                        vb: last.vb.clone(), ib: last.ib.clone(), base: g[0].clone().unwrap(), normal: None, hang: None,
+                        game: Some(Game { surface: Surface::Lighting(t, Box::new(c.p.clone()), false), group: LIGHTING, vs: t.vertex(), ps: t.pixel(), world: m.world, face: m.billboard, bones: vec![], joints: vec![], tex: g.clone(), dust: Some(d.clone()) }),
+                        clamp: (c.p.clamp & 3) as usize,
+                        cut: c.alpha.filter(|_| t.is(flag::ALPHA_TEST)).map_or(0.0, |a| a.1 as f32 / 255.0),
+                        blend: None, depth: 1, leaf: false, haze: None, shift: None, coat: true, still: None, ..*last
+                    };
+                    parts.push(top);
+                }
             }
         }
+        if let Some(why) = uncoated { plain.push(why) }
         let (lo, hi) = ends.unwrap_or_default();
         let ball = (std::array::from_fn(|i| (lo[i] + hi[i]) / 2.0), (0..3).map(|i| (hi[i] - lo[i]).powi(2)).sum::<f32>().sqrt() / 2.0);
         Ok(Model { parts, uses, ball, time: 0.0, missing, plain })
@@ -650,6 +728,8 @@ impl Renderer {
     pub fn land(&self, l: &Land, shelf: &mut Shelf, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Result<Model> {
         let (mut missing, mut uses) = (vec![], vec![]);
         let mut tex = |p: &str| -> Option<View> {
+            // Карту нормалей набору текстур задают не всегда: это не потерянный файл.
+            if p.is_empty() { return None }
             let k = p.to_lowercase();
             let r = shelf.0.entry(k.clone()).or_insert_with(|| read(p).context(t!("файла нет")).and_then(|b| texture(&self.dev, &Texture::read(&b)?)).map_err(|e| format!("{p}: {e:#}")));
             if !uses.contains(&k) {
@@ -701,7 +781,7 @@ impl Renderer {
             let t = Technique(kind::LAND << 24 | flag::VERTEX_COLOR | flag::SPECULAR);
             let mat = Lighting { flags: [1 | 1 << 31, 1 | 1 << 5], alpha: 1.0, specular: [1.0; 3], specular_mult: 1.0, glossiness: 30.0, uv_scale: [1.0; 2], extra: gloss.to_vec(), ..Default::default() };
             let game = match self.programs(LIGHTING, t.vertex(), t.pixel()) {
-                Ok(_) => Some(Game { surface: Surface::Lighting(t, Box::new(mat), false), group: LIGHTING, vs: t.vertex(), ps: t.pixel(), world, face: None, bones: vec![], joints: vec![], tex: g.clone() }),
+                Ok(_) => Some(Game { surface: Surface::Lighting(t, Box::new(mat), false), group: LIGHTING, vs: t.vertex(), ps: t.pixel(), world, face: None, bones: vec![], joints: vec![], tex: g.clone(), dust: None }),
                 Err(e) => {
                     plain.push(tf!("земля: {e:#}"));
                     None
@@ -711,7 +791,7 @@ impl Renderer {
                 stride: size_of::<Soil>() as u32,
                 vb: buf(verts.as_ptr().cast(), size_of_val(&verts[..]), D3D11_BIND_VERTEX_BUFFER)?, ib: buf(index.as_ptr().cast(), size_of_val(&index[..]), D3D11_BIND_INDEX_BUFFER)?, count: index.len() as u32,
                 base: g[0].clone().unwrap(), normal: None, shift: game.is_none().then_some(world), game, clamp: 3, cut: 0.0, blend: None, two_sided: false, depth: 0,
-                center: [corner[0] + x0 as f32 * 128.0 + 1024.0, corner[1] + y0 as f32 * 128.0 + 1024.0, (lo + hi) / 2.0], hang: None, mesh: q, sign: false, hidden: false, leaf: false, fixed: true, wire: false, rest: Transform::default(), fade: 1.0, haze: None, cloud: None,
+                center: [corner[0] + x0 as f32 * 128.0 + 1024.0, corner[1] + y0 as f32 * 128.0 + 1024.0, (lo + hi) / 2.0], hang: None, mesh: q, sign: false, hidden: false, leaf: false, fixed: true, wire: false, rest: Transform::default(), fade: 1.0, haze: None, cloud: None, still: None, coat: false,
             });
         }
         let half = [2048.0, 2048.0, (hi - lo) / 2.0];
@@ -780,6 +860,10 @@ impl Renderer {
             _ => unreachable!(),
         }
     }
+    /// Есть ли в файле шейдеров игры такая пара.
+    fn has(&self, group: usize, vs: u32, ps: u32) -> bool {
+        self.pack.as_ref().is_some_and(|p| p.groups[group].vs.contains_key(&vs) && p.groups[group].ps.contains_key(&ps))
+    }
     /// Буфер констант гнезда `key` с этим содержимым.
     fn constants(&self, key: u32, data: &[f32]) -> Result<ID3D11Buffer> {
         let bytes = data.len().max(4) as u32 * 4;
@@ -822,9 +906,14 @@ impl Renderer {
         // Камера стоит в начале координат, места считаются от неё.
         let eye = cam.eye();
         let near = |t: &Transform| Transform { t: std::array::from_fn(|i| t.t[i] - eye[i]), ..*t };
-        let world = near(&g.face.map_or_else(|| at.then(&g.world), |b| cam.face(&Billboard { node: at.then(&b.node), ..b })));
+        let place = g.face.map_or_else(|| at.then(&g.world), |b| cam.face(&Billboard { node: at.then(&b.node), ..b }));
+        let world = near(&place);
         let (v, x): (Buffers, Buffers) = match &g.surface {
-            Surface::Lighting(t, m, mask) => (lighting::vertex_buffers(vsh, *t, m, &world, [0.0; 3], &light.fog), lighting::pixel_buffers(psh, *t, m, &world, light, lamps, *mask)),
+            Surface::Lighting(t, m, mask) => {
+                let dust = g.dust.as_deref();
+                let laid = dust.map(|d| lighting::laid(d, *t, &place));
+                (lighting::vertex_buffers(vsh, *t, m, &world, [0.0; 3], &light.fog, laid.as_ref()), lighting::pixel_buffers(psh, *t, m, &world, light, lamps, *mask, dust))
+            },
             Surface::Effect(e) => (effect::vertex_buffers(vsh, e, &world, &light.fog), effect::pixel_buffers(psh, e, light, p.cut)),
             Surface::Water(w, uv) => {
                 let view = cam.centered().matrix(aspect);
@@ -962,7 +1051,9 @@ impl Renderer {
             let depth: ID3D11Texture2D = tex(desc(DXGI_FORMAT_R24G8_TYPELESS, scale, 1, samples, usual, D3D11_BIND_DEPTH_STENCIL.0 | D3D11_BIND_SHADER_RESOURCE.0, 0, 0))?;
             let dsv = D3D11_DEPTH_STENCIL_VIEW_DESC { Format: df, ViewDimension: if samples > 1 { D3D11_DSV_DIMENSION_TEXTURE2DMS } else { D3D11_DSV_DIMENSION_TEXTURE2D }, ..Default::default() };
             let deep = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: DXGI_FORMAT_R24_UNORM_X8_TYPELESS, ViewDimension: if samples > 1 { D3D11_SRV_DIMENSION_TEXTURE2DMS } else { D3D11_SRV_DIMENSION_TEXTURE2D }, Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1 } } };
-            let whole: ID3D11Texture2D = tex(desc(cf, scale, scale, 1, usual, rt | D3D11_BIND_SHADER_RESOURCE.0, 0, D3D11_RESOURCE_MISC_GENERATE_MIPS.0))?;
+            // Уменьшенные уровни нужны и для сглаживания, и для свечения.
+            let mips = (w.min(h) * scale).max(1).ilog2().clamp(scale, 8);
+            let whole: ID3D11Texture2D = tex(desc(cf, scale, mips, 1, usual, rt | D3D11_BIND_SHADER_RESOURCE.0, 0, D3D11_RESOURCE_MISC_GENERATE_MIPS.0))?;
             let one = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: cf, ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D, Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1 } } };
             let scene = make(|o| self.dev.CreateShaderResourceView(&whole, Some(&one), o))?;
             let view = make(|o| self.dev.CreateShaderResourceView(&whole, None, o))?;
@@ -979,7 +1070,7 @@ impl Renderer {
         Ok(Cut { vb: buf(v.as_ptr().cast(), size_of_val(v), D3D11_BIND_VERTEX_BUFFER)?, ib: buf(index.as_ptr().cast(), size_of_val(index), D3D11_BIND_INDEX_BUFFER)?, count: index.len() as u32, tex })
     }
     /// Небо: купол, облака по слоям, звёзды и солнце. `clouds` — текстура каждого слоя погоды.
-    pub fn heaven(&self, dome: Option<&Scene>, layers: Option<&Scene>, stars: Option<&Scene>, clouds: &[(usize, String)], sun: [&str; 2], shelf: &mut Shelf, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Result<Heaven> {
+    pub fn heaven(&self, dome: Option<&Scene>, layers: Option<&Scene>, stars: Option<&Scene>, clouds: &[(usize, String)], sun: [&str; 2], phases: [u8; 2], shelf: &mut Shelf, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Result<Heaven> {
         let mut missing = vec![];
         let mut tex = |p: &str| -> Option<View> {
             if p.is_empty() {
@@ -994,7 +1085,7 @@ impl Renderer {
             let k: Vec<u16> = m.tris.iter().flatten().copied().collect();
             self.cuts(&v, &k, t)
         };
-        let mut h = Heaven { dome: vec![], clouds: vec![], stars: vec![], sun: vec![], missing: vec![] };
+        let mut h = Heaven { dome: vec![], clouds: vec![], stars: vec![], sun: vec![], moons: vec![], missing: vec![] };
         for m in dome.iter().flat_map(|s| &s.meshes) {
             h.dome.push(part(m, None)?);
         }
@@ -1016,8 +1107,62 @@ impl Renderer {
             let v = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|q: [f32; 2]| Light3 { p: [q[0] * r, q[1] * r, 1.0], uv: [(q[0] + 1.0) / 2.0, (1.0 - q[1]) / 2.0], c: [1.0; 4] });
             h.sun.push(self.cuts(&v, &[0, 1, 2, 0, 2, 3], Some(t))?);
         }
+        // Размеры лун — `iMasserSize` 90 и `iSecundaSize` 40 в самой игре; расстояние до них, 400, подобрано по виду в игре.
+        for ((name, size), phase) in MOONS.into_iter().zip(phases) {
+            let r = size / 400.0 / 2.0;
+            let v = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]].map(|q: [f32; 2]| Light3 { p: [q[0] * r, q[1] * r, 1.0], uv: [(q[0] + 1.0) / 2.0, (1.0 - q[1]) / 2.0], c: [1.0; 4] });
+            // **[П]** Новой луны не видно: её текстура — непрозрачный тёмный квадрат, он закрыл бы звёзды.
+            if phase == NEW { h.moons.push(None); continue }
+            h.moons.push(match tex(&format!("textures\\sky\\{name}_{}.dds", PHASES[phase as usize % 8])) { Some(t) => Some(self.cuts(&v, &[0, 1, 2, 0, 2, 3], Some(t))?), None => None });
+        }
         h.missing = missing;
         Ok(h)
+    }
+    /// Картинка с общей полки.
+    pub fn picture(&self, path: &str, shelf: &mut Shelf, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Result<Picture> {
+        ensure!(!path.is_empty(), t!("картинка не выбрана"));
+        let r = shelf.0.entry(path.to_lowercase()).or_insert_with(|| read(path).context(t!("файла нет")).and_then(|b| texture(&self.dev, &Texture::read(&b)?)).map_err(|e| format!("{path}: {e:#}")));
+        r.clone().map(Picture).map_err(|e| anyhow::anyhow!(e))
+    }
+    /// Дождь и снег: поверх всего прозрачного, но за тем, что ближе.
+    fn rain(&self, s: &Shower, tex: &Picture, cam: &Camera, vp: &[[f32; 4]; 4], time: f32) -> Result<()> {
+        let [w, h] = s.fall.tiles.map(|n| 1.0 / n as f32);
+        // **[П]** Струйка в текстуре игры прозрачна на три четверти и темна; игра осветляет кадр привыканием глаз, у нас его нет.
+        let (glow, gain) = if s.fall.snow { (1.0, 1.0) } else { (2.0, 3.0) };
+        let v: Vec<Light3> = s.drops(cam, time).iter().flat_map(|d| {
+            let (u, t) = ((d.tile % s.fall.tiles[0]) as f32 * w, (d.tile / s.fall.tiles[0]) as f32 * h);
+            [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, -1.0], [1.0, 1.0], [-1.0, 1.0f32]].map(|q| Light3 { p: std::array::from_fn(|i| d.at[i] + d.x[i] * q[0] + d.y[i] * q[1]), uv: [u + (q[0] + 1.0) / 2.0 * w, t + (1.0 - q[1]) / 2.0 * h], c: [1.0, 1.0, 1.0, d.alpha] })
+        }).collect();
+        if v.is_empty() { return Ok(()) }
+        let (c, o) = (&self.ctx, &self.own);
+        let mut hold = self.drops.borrow_mut();
+        // SAFETY: в буфере не меньше места, чем вершин; все объекты созданы этим же устройством.
+        unsafe {
+            if hold.as_ref().is_none_or(|h| h.1 < v.len()) {
+                let n = v.len().next_power_of_two();
+                *hold = Some((make(|o| self.dev.CreateBuffer(&D3D11_BUFFER_DESC { ByteWidth: (n * size_of::<Light3>()) as u32, Usage: D3D11_USAGE_DYNAMIC, BindFlags: D3D11_BIND_VERTEX_BUFFER.0 as u32, CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32, ..Default::default() }, None, o))?, n));
+            }
+            let vb = &hold.as_ref().unwrap().0;
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            c.Map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m))?;
+            std::ptr::copy_nonoverlapping(v.as_ptr(), m.pData.cast(), v.len());
+            c.Unmap(vb, 0);
+            c.UpdateSubresource(&o.buf, 0, None, (&AirBuf { vp: *vp, a: [s.tint[0] * glow, s.tint[1] * glow, s.tint[2] * glow, gain], ..Default::default() } as *const AirBuf).cast(), 0, 0);
+            c.IASetInputLayout(&o.drop.1);
+            c.VSSetShader(&o.drop.0, None);
+            c.PSSetShader(&o.flake, None);
+            c.VSSetConstantBuffers(0, Some(&[Some(o.buf.clone())]));
+            c.PSSetConstantBuffers(0, Some(&[Some(o.buf.clone())]));
+            c.PSSetSamplers(0, Some(&[Some(self.samplers[0].clone())]));
+            c.PSSetShaderResources(0, Some(&[Some(tex.0.clone())]));
+            c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            c.IASetVertexBuffers(0, 1, Some(&Some(vb.clone())), Some(&(size_of::<Light3>() as u32)), Some(&0));
+            c.RSSetState(&self.raster[1]);
+            c.OMSetBlendState(&self.blend(Some(1 | 6 << 1 | 7 << 5))?, None, u32::MAX);
+            c.OMSetDepthStencilState(&self.depths[1], 0);
+            c.Draw(v.len() as u32, 0);
+        }
+        Ok(())
     }
     /// Растения одним рисунком: места вершин в мире, координаты текстуры, цвет; четвёртое число цвета — сила ветра.
     #[allow(clippy::type_complexity)]
@@ -1073,7 +1218,7 @@ impl Renderer {
                         if i.fade < 1.0 || (0..3).map(|k| (p[k] - b.pos[k]).powi(2)).sum::<f32>().sqrt() > r + b.radius {
                             continue;
                         }
-                        for p in i.model.parts.iter().filter(|p| !p.hidden && !(self.bare && p.leaf) && !p.wire && !p.sign && p.blend.is_none() && p.haze.is_none()) {
+                        for p in i.model.parts.iter().filter(|p| !p.hidden && !(self.bare && p.leaf) && !p.wire && !p.sign && !p.coat && p.blend.is_none() && p.haze.is_none()) {
                             // Фигуры с костями вершины ставит шейдер игры: здесь их мест нет.
                             let own = match &p.game { Some(g) if !g.bones.is_empty() || g.group != LIGHTING => continue, Some(g) => g.world, None => p.shift.unwrap_or_default() };
                             let w = i.at.then(&own);
@@ -1122,14 +1267,22 @@ impl Renderer {
                     fill(&AirBuf { vp: sky, a: rgb(s.stars, 1.0), ..Default::default() });
                     h.stars.iter().for_each(&draw);
                 }
-                if s.day {
-                    // Квадрат солнца повёрнут к камере.
-                    let z = s.to_sun;
+                // Квадрат светила повёрнут к камере.
+                let facing = |z: [f32; 3]| {
                     let x = { let v = [-z[1], z[0], 0.0]; let l = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-4); v.map(|k| k / l) };
                     let y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
-                    let w = Transform { r: std::array::from_fn(|i| [x[i], y[i], z[i]]), t: [0.0; 3], s: 1.0 };
-                    fill(&AirBuf { vp: onto(&sky, &w), a: rgb(s.sun, 1.0), ..Default::default() });
+                    Transform { r: std::array::from_fn(|i| [x[i], y[i], z[i]]), t: [0.0; 3], s: 1.0 }
+                };
+                if s.day {
+                    fill(&AirBuf { vp: onto(&sky, &facing(s.to_sun)), a: rgb(s.sun, 1.0), ..Default::default() });
                     h.sun.iter().for_each(&draw);
+                }
+                for ((dir, seen), k) in s.moons.iter().zip(&h.moons).filter(|m| m.0 .1 > 0.0) {
+                    let Some(k) = k else { continue };
+                    c.PSSetShader(&o.moon, None);
+                    c.OMSetBlendState(&mix, None, u32::MAX);
+                    fill(&AirBuf { vp: onto(&sky, &facing(*dir)), a: [1.0, 1.0, 1.0, *seen], ..Default::default() });
+                    draw(k);
                 }
                 c.PSSetShader(&o.cloud, None);
                 c.OMSetBlendState(&mix, None, u32::MAX);
@@ -1167,6 +1320,22 @@ impl Renderer {
     }
 
     /// Привести модель к состоянию проигрывателя.
+    /// Сдвинуть деревья и траву ветром: сила от 0 до 1 и направление, куда он дует, в радианах.
+    pub fn sway(&self, model: &mut Model, wind: [f32; 2], time: f32) -> Result<()> {
+        let high = model.parts.iter().filter_map(|p| p.still.as_ref()).flat_map(|v| v.iter().map(|v| v.p[2])).fold(1.0, f32::max);
+        for p in &model.parts {
+            let Some(still) = &p.still else { continue };
+            let v: Vec<Vertex> = still.iter().map(|v| { let q = crate::lighting::bend([v.p[0], v.p[1], v.p[2]], high, p.leaf, wind, time); Vertex { p: [q[0], q[1], q[2], v.p[3]], ..*v } }).collect();
+            // SAFETY: буфер создан под эти же вершины, их столько же.
+            unsafe {
+                let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+                self.ctx.Map(&p.vb, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut m))?;
+                std::ptr::copy_nonoverlapping(v.as_ptr(), m.pData.cast(), v.len());
+                self.ctx.Unmap(&p.vb, 0);
+            }
+        }
+        Ok(())
+    }
     pub fn play(&self, model: &mut Model, f: &fk_model::play::Frame, cam: &Camera) -> Result<()> {
         model.pose(&f.nodes);
         model.time = f.time;
@@ -1206,6 +1375,7 @@ impl Renderer {
                 g.world = s.world;
                 g.face = s.billboard;
             }
+            if p.coat { continue }
             match (&mut g.surface, &s.material) {
                 (Surface::Effect(e), Some(Material::Effect(new))) => **e = new.clone(),
                 (Surface::Lighting(_, p, _), Some(Material::Lighting { p: new, .. })) => **p = new.clone(),
@@ -1313,7 +1483,28 @@ impl Renderer {
                 }
                 c.IASetVertexBuffers(0, 1, Some(&Some(p.vb.clone())), Some(&p.stride), Some(&0));
                 c.IASetIndexBuffer(&p.ib, DXGI_FORMAT_R16_UINT, 0);
+                // Точка на каждый угол треугольника; остальные рисунки кадра — снова треугольники.
+                if self.points { c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_POINTLIST) }
                 c.DrawIndexed(p.count, 0, 0);
+                if self.points { c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) }
+            }
+            if let Some((s, p)) = &self.shower {
+                self.rain(s, p, cam, &vp, time)?;
+            }
+            if let Some([from, power]) = self.glow.filter(|g| g[1] > 0.0 && g[0] < 1.0) {
+                gather();
+                c.GenerateMips(&t.whole.1);
+                c.UpdateSubresource(&self.own.buf, 0, None, (&AirBuf { a: [from.max(0.0), power * GLOW, (t.scale - 1) as f32, 0.0], b: [t.size.1 as f32 / t.size.0 as f32, (t.size.1 << (t.scale - 1)) as f32, 0.0, 0.0], ..Default::default() } as *const AirBuf).cast(), 0, 0);
+                c.IASetInputLayout(None);
+                c.VSSetShader(&self.own.cover, None);
+                c.PSSetShader(&self.own.glow, None);
+                c.PSSetConstantBuffers(0, Some(&[Some(self.own.buf.clone())]));
+                c.PSSetSamplers(0, Some(&[Some(self.samplers[0].clone())]));
+                c.PSSetShaderResources(0, Some(&[Some(t.whole.1.clone())]));
+                c.RSSetState(&self.raster[1]);
+                c.OMSetBlendState(&self.blend(Some(1))?, None, u32::MAX);
+                c.OMSetDepthStencilState(&self.depths[2], 0);
+                c.Draw(3, 0);
             }
             if let Some(f) = &self.film {
                 gather();

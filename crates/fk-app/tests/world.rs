@@ -1,6 +1,6 @@
 //! Окна «Ячейки» и «Окно мира» без экрана и видеокарты: щелчки, протягивание и клавиши CK.
 use eframe::egui::{self, vec2, Key as K, Modifiers, PointerButton, Pos2, Rect};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use fk_app::worldview::{Shapes, View, WorldPainter};
 use fk_app::{Editor, Screen};
@@ -51,6 +51,10 @@ impl WorldPainter for Fake {
     fn notes(&self) -> Vec<String> {
         vec!["замечание".into()]
     }
+    /// Ящик умеет открываться, пол неподвижен.
+    fn motions(&mut self, l: &fk_core::stage::Look) -> Vec<String> {
+        if l.name == "Floor" { vec![] } else { vec!["Open".into(), "Close".into()] }
+    }
 }
 
 struct T {
@@ -63,13 +67,14 @@ struct T {
 impl T {
     /// Комната с полом и двумя ящиками; ячейка открыта.
     fn new() -> T {
-        // Настройки и журнал — в отдельной папке, а не в настоящей.
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            let d = std::env::temp_dir().join(format!("forgekit-world-{}", std::process::id()));
+        // Настройки и журнал — в отдельной папке, а не в настоящей. Каждый раз в новой: номера процессов повторяются.
+        static HOME: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        HOME.get_or_init(|| {
+            let d = tempfile::tempdir().unwrap();
             for v in ["XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA", "HOME"] {
-                std::env::set_var(v, &d);
+                std::env::set_var(v, d.path());
             }
+            d
         });
         let dir = tempfile::tempdir().unwrap();
         let mut s = Session::load(dir.path(), &[], ActiveSpec::New { name: "Ui.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
@@ -98,6 +103,7 @@ impl T {
         e.s.rules = Default::default();
         e.keymap = Default::default();
         e.general = Default::default();
+        e.kinds = Default::default();
         // Папка настроек у проверок общая: слои соседней сюда попасть не должны.
         e.world.layers_of = Some("Ui.esp".into());
         // Прежние проверки — про управление как в CK; у современного свои.
@@ -552,6 +558,23 @@ fn reference_fields_are_filled_from_the_world() {
     assert_eq!(p.enable, Some((v[1], 0)));
     assert!(t.ed().s.placed(v[1]).unwrap().persistent(), "на него ссылаются — значит, постоянный");
     t.sync();
+    // Метка у камеры: ставится там, откуда смотрят, лицом туда же, и сразу попадает в поле.
+    let head = t.ed().s.create(*b"STAT", "XMarkerHeading").unwrap();
+    t.ed().s.edit(v[0], &[EOp::Set("EnableParent.Reference".into(), EVal::Form(None))]).unwrap();
+    t.sync();
+    t.ed().world.cam.as_mut().unwrap().yaw = 1.0;
+    t.steps(2);
+    let eye = t.ed().world.cam.unwrap().eye();
+    t.h.query_all_by_label("— не задано —").next().unwrap().click();
+    t.steps(3);
+    t.h.get_by_label("Новый маркер у камеры").click();
+    t.steps(3);
+    let mark = t.ed().s.placed(v[0]).unwrap().enable.unwrap().0;
+    let m = t.ed().s.placed(mark).unwrap();
+    assert!(m.base == Some(head) && (0..3).all(|i| (m.spot.pos[i] - eye[i]).abs() < 0.01) && (m.spot.rot[2] - 1.0).abs() < 1e-4, "{:?} {eye:?}", m.spot);
+    assert!(t.h.query_by_label("Новый маркер у камеры").is_none(), "окно выбора закрылось");
+    t.ed().world.cam.as_mut().unwrap().yaw = 0.0;
+    t.sync();
     // Две двери соединяются из окна выбора: в списке только двери.
     let (gate, room) = (t.ed().s.resolve("Gate").unwrap(), t.room);
     let a = t.ed().s.place(gate, Site::Cell(room), Spot { pos: [0.0, 200.0, 0.0], ..Default::default() }).unwrap();
@@ -616,6 +639,15 @@ fn a_new_cell_and_a_new_world_open_at_once() {
     }
     t.h.get_by_label("Перейти").click();
     t.wait("пустое место мира", |t| t.ed().world.stage.as_ref().is_some_and(|s| s.area == fk_core::stage::Area::Outside(w, (3, -2))));
+    // Ячейки ищутся по координатам и так, как они показаны в списке: «1, 2», и слитно.
+    for g in [(1, 2), (1, 3)] { t.ed().s.create_land(w, g).unwrap(); }
+    for (find, on) in [("1, 2", true), ("1,2", true), ("2, 1", false)] {
+        t.ed().cells_view.find = find.into();
+        t.wait("поиск ячейки", |t| t.h.query_by_label("1, 2").is_some() == on && t.h.query_by_label("1, 3").is_none());
+    }
+    t.ed().cells_view.find.clear();
+    t.ed().s.undo().unwrap();
+    t.ed().s.undo().unwrap();
     let c = t.crate_;
     t.ed().sel = [c].into();
     t.ed().palette.open = false;
@@ -707,9 +739,15 @@ fn navmesh_is_built_and_edited_with_the_mouse() {
     let m = t.on([(30.0 + 30.0 + q[0]) / 3.0, q[1] / 3.0, floor]);
     t.click(m, PointerButton::Primary, 1);
     assert_eq!(t.ed().world.nav.faces.len(), 1);
-    t.key(Modifiers::NONE, K::O);
+    t.key(Modifiers::SHIFT, K::O);
     t.sync();
     assert_eq!(t.ed().s.nav(k).unwrap().tris.iter().filter(|t| t.flags & 0x200 != 0).count(), 1);
+    // O — предпочтительный, как в подсказке CK; второе нажатие снимает.
+    for want in [1, 0] {
+        t.key(Modifiers::NONE, K::O);
+        t.sync();
+        assert_eq!(t.ed().s.nav(k).unwrap().tris.iter().filter(|t| t.flags & 0x40 != 0).count(), want);
+    }
     t.key(Modifiers::NONE, K::R);
     t.sync();
     assert_eq!(t.ed().s.nav(k).unwrap().tris.len(), 2);
@@ -808,7 +846,7 @@ fn weather_and_hour_reach_the_picture() {
     t.ed().s.place(c, Site::World(w), Spot::default()).unwrap();
     t.sync();
     assert!(Arc::ptr_eq(last(&mut t).weather.as_ref().unwrap(), s.weather.as_ref().unwrap()));
-    t.key(Modifiers::NONE, K::Y);
+    t.key(Modifiers::NONE, K::Num6);
     // Листва выключается отдельно от деревьев.
     t.key(Modifiers::NONE, K::V);
     t.drawn("без листвы", |v| !v.sight.leaves && v.sight.grass);
@@ -869,6 +907,13 @@ fn a_region_is_drawn_on_the_ground() {
     t.sync();
     assert_eq!(t.ed().s.region(k).unwrap().areas[0].1.len(), 3);
     assert!(t.ed().s.validate().iter().all(|i| i.sev != Severity::Error));
+    // Вне правки регионов границ не видно, пока не попросишь.
+    let color = t.ed().s.region(k).unwrap().color;
+    let own = move |v: &View| v.strokes.top_lines.iter().filter(|l| (0..3).all(|i| (l.1[i] - color[i]).abs() < 1e-3) && l.1[3] == 0.9).count();
+    t.ed().world.tool = Default::default();
+    t.drawn("без границ", move |v| own(v) == 0);
+    t.ed().world.region.lines = true;
+    t.drawn("границы региона", move |v| own(v) >= 3);
 }
 
 /// Рваный навмеш: ошибки находятся сами при загрузке, видны ярко-красным и попадают в журнал с местом и номерами.
@@ -947,6 +992,21 @@ fn navmesh_is_grown_cut_and_walked() {
     // Ящики лежат свободно, и их можно сдвинуть: навмеш идёт и под ними.
     assert!(d.under([60.0, 0.0, 0.0]).is_some());
     t.wait("показан", |t| t.ed().world.nav.nets.len() == 1);
+    // Отдельные проходы: длинные стороны режутся, отмена возвращает как было.
+    t.ed().world.nav.calc.open = false;
+    t.steps(2);
+    t.h.get_by_label("Построить").click();
+    t.steps(2);
+    t.h.get_by_label("Проходы по сетке…").click();
+    t.steps(3);
+    t.h.query_all_by_label("Разрезать длинные стороны").next().unwrap().click();
+    t.wait("разрезано", |t| t.ed().msg.as_ref().is_some_and(|m| m.0.starts_with("Разрезать длинные стороны: изменено мест")));
+    let cut = t.ed().s.draft(k).unwrap();
+    assert!(cut.faces.len() > d.faces.len() && !t.ed().msg.as_ref().unwrap().1, "{:?}", t.ed().msg);
+    t.ed().s.undo().unwrap();
+    assert_eq!(t.ed().s.draft(k).unwrap().faces.len(), d.faces.len());
+    t.ed().world.nav.calc.tidy_open = false;
+    t.wait("сцена", |t| t.ed().world.nav.nets[0].d.faces.len() == d.faces.len());
     // Вырезаем место под одним ящиком.
     t.ed().world.picked = vec![crates[1]];
     let at = t.pos(crates[1]);
@@ -955,6 +1015,23 @@ fn navmesh_is_grown_cut_and_walked() {
     let d = t.ed().s.draft(k).unwrap();
     assert!(d.under([at[0], at[1], 0.0]).is_none(), "{:?}", t.ed().msg);
     assert!(d.under([at[0], at[1] + 60.0, 0.0]).is_some());
+    // Ближайшая точка навмеша — от места на верху ящика, а не с самого навмеша.
+    t.ed().world.nav.calc.path_open = true;
+    t.ed().nav_test(fk_core::navtest::Trial::Near).unwrap();
+    t.steps(3);
+    t.h.get_by_label("Указать место").click();
+    t.steps(2);
+    assert!(t.ed().world.waits());
+    let top = t.on([at[0], at[1], 32.0]);
+    t.click(top, PointerButton::Primary, 1);
+    t.wait("ближайшая точка", |t| t.ed().world.nav.calc.found.is_some());
+    let g = &t.ed().world.nav.calc;
+    let (from, said) = (g.from.unwrap().at, g.found.as_ref().unwrap().said.clone());
+    assert!(!g.spot && (from[2] - 32.0).abs() < 1.0, "{from:?}");
+    assert!(said.starts_with("До навмеша") && !said.contains(" 0 "), "{said}");
+    t.ed().nav_test(fk_core::navtest::Trial::Path).unwrap();
+    t.ed().world.nav.calc.path_open = false;
+    t.steps(2);
     // Путь в обход ящика.
     let near = |d: &fk_core::nav::Draft, p: [f32; 3]| (0..d.faces.len()).find(|f| height(d.corners(*f), p).is_some()).unwrap();
     t.wait("сцена", |t| t.ed().world.nav.nets[0].d.faces.len() == d.faces.len());
@@ -968,6 +1045,28 @@ fn navmesh_is_grown_cut_and_walked() {
     t.steps(2);
     assert!(t.ed().world.nav.calc.path.as_ref().unwrap().whole);
     t.h.get_by_label_contains("Дойдёт:");
+    // Тело с ростом и шириной: потолка здесь нет, а ширина проходит. Рост читает столкновения сцены.
+    let (was, mid) = { let p = t.ed().world.nav.calc.path.as_ref().unwrap(); let l = &p.legs[0]; (p.length, std::array::from_fn::<f32, 3, _>(|i| (l[0][i] + l[1][i]) / 2.0)) };
+    (t.ed().world.nav.calc.walker.height, t.ed().world.nav.calc.walker.radius) = (128.0, 20.0);
+    t.ed().nav_test(fk_core::navtest::Trial::Path).unwrap();
+    t.wait("путь тела", |t| t.ed().world.nav.calc.path.is_some() && !t.ed().world.nav.calc.busy());
+    assert!(t.ed().world.nav.calc.path.as_ref().unwrap().whole);
+    // Место, которое обходят, ставится щелчком: путь становится длиннее.
+    t.steps(2);
+    t.h.get_by_label("+ Обойти место").click();
+    t.steps(2);
+    assert!(t.ed().world.waits());
+    let m = t.on(mid);
+    t.click(m, PointerButton::Primary, 1);
+    t.wait("обход", |t| t.ed().world.nav.calc.path.is_some() && !t.ed().world.nav.calc.busy() && !t.ed().world.nav.calc.walker.avoid.is_empty());
+    let g = &t.ed().world.nav.calc;
+    assert!(!g.shun && g.path.as_ref().unwrap().whole && g.path.as_ref().unwrap().length > was, "{} и {was}", g.path.as_ref().unwrap().length);
+    t.steps(2);
+    t.h.get_by_label("Убрать место 1").click();
+    t.steps(2);
+    assert!(t.ed().world.nav.calc.walker.avoid.is_empty());
+    t.ed().world.nav.calc.walker = Default::default();
+    t.wait("снова обычный", |t| !t.ed().world.nav.calc.busy());
     // Правка отрезала цель: путь пересчитывается сам.
     let cut: Vec<usize> = (0..d.faces.len()).filter(|f| *f != a && *f != b).collect();
     t.ed().s.edit_navs(&[k], "проверка", |_, d| { d.remove_faces(&cut); Ok(()) }).unwrap();
@@ -1022,6 +1121,18 @@ fn region_objects_are_listed_previewed_and_planted() {
     let ready = |t: &mut T| { let c = &t.ed().world.region.crops; !c.busy() && c.seeds.as_ref().is_some_and(|s| !s.is_empty()) };
     t.wait("предпросмотр", ready);
     // Радиус меньше — деревьев больше; предпросмотр пересчитывается сам.
+    // «По размеру»: половина ширины по габаритам записи.
+    let wide = [("Bounds.X1", -90), ("Bounds.X2", 90), ("Bounds.Y1", -151), ("Bounds.Y2", 150)].map(|(p, v)| EOp::Set(p.into(), EVal::Val(fk_core::tree::Val::Int(v))));
+    t.ed().s.edit(pine, &wide).unwrap();
+    t.steps(3);
+    // Выбран последний добавленный камень: у него габаритов нет.
+    let pines = t.h.query_all_by_label("Pine").last().unwrap().rect().center();
+    t.click(pines, PointerButton::Primary, 1);
+    t.h.get_by_label("По размеру").click();
+    t.steps(3);
+    assert_eq!(t.ed().s.plan(region).unwrap().crops[0].radius, 151);
+    t.ed().s.undo().unwrap();
+    t.wait("снова как было", ready);
     let few = t.ed().world.region.crops.seeds.as_ref().unwrap().len();
     let mut p = t.ed().s.plan(region).unwrap();
     (p.crops[0].radius, p.crops[0].density) = (200, 100.0);
@@ -1511,7 +1622,10 @@ fn checks_run_from_the_menu_and_lead_to_the_place() {
         t.ed().start_check(c);
         t.wait("отчёт", |t| !t.ed().checks.busy());
         t.steps(2);
-        assert!(t.ed().checks.got.is_some(), "{c:?}: {:?}", t.ed().msg.as_ref().map(|m| &m.0));
+        let said = t.ed().msg.as_ref().map(|m| m.0.clone());
+        // Словарь есть только у Windows: на другой системе и в Wine проверка обязана так и сказать, а не молча показать пустой отчёт.
+        if c == Check::Spelling && t.ed().checks.got.is_none() && said.as_ref().is_some_and(|m| m.contains("правописание проверяет Windows")) { continue }
+        assert!(t.ed().checks.got.is_some(), "{c:?}: {said:?}");
     }
     t.ed().start_check(Check::Cells);
     t.wait("двойник найден", |t| t.ed().checks.got.is_some());
@@ -2087,4 +2201,286 @@ fn hints_name_the_key_that_is_set() {
     assert_eq!(t.ed().undo_key(), "Ctrl+U");
     set(&mut t, Cmd::Undo, None);
     assert_eq!(t.ed().undo_key(), "меню «Правка»");
+}
+
+/// Выбранное движение доходит до картинки только у своего объекта, время идёт, «Как было» его снимает. Плагин не меняется.
+#[test]
+fn one_object_is_set_in_motion_from_the_menu() {
+    let mut t = T::opened();
+    let (a, rev) = (t.crates()[0], t.ed().s.revision);
+    let at = t.pos(a);
+    let p = t.on(at);
+    t.click(p, PointerButton::Primary, 1);
+    let menu = |t: &mut T, what: &str| {
+        t.click(p, PointerButton::Secondary, 1);
+        t.wait("ответ о движениях", |t| t.ed().world.motions.as_ref().is_some_and(|m| m.1.is_some()));
+        t.steps(2);
+        t.h.get_by_label_contains("Движение").click();
+        t.steps(4);
+        t.h.get_by_label(what).click();
+        t.steps(3);
+    };
+    menu(&mut t, "Open");
+    assert!(t.ed().world.animate, "время пошло");
+    t.drawn("движение ящика", |v| v.acts.len() == 1 && v.acts[0].0 == a && v.acts[0].1 == "Open" && v.acts[0].2 > 0.1);
+    menu(&mut t, "Close");
+    t.drawn("другое движение — с начала", |v| v.acts.len() == 1 && v.acts[0].1 == "Close" && v.acts[0].2 < 0.5);
+    menu(&mut t, "Как было");
+    t.drawn("движения нет", |v| v.acts.is_empty());
+    assert_eq!(t.ed().s.revision, rev);
+    // У пола двигаться нечему.
+    let f = t.on([0.0, 200.0, 0.0]);
+    t.click(f, PointerButton::Primary, 1);
+    t.click(f, PointerButton::Secondary, 1);
+    t.wait("ответ о поле", |t| t.ed().world.motions.as_ref().is_some_and(|m| m.1.as_ref().is_some_and(|v| v.is_empty())));
+    t.steps(2);
+    assert!(t.h.get_by_label("Движение").accesskit_node().is_disabled());
+}
+
+/// Кадры просят без остановки, а загрузка всё равно доходит до конца.
+#[test]
+fn models_load_while_everything_moves() {
+    struct Slow { left: usize, stage: Option<Arc<Stage>> }
+    impl WorldPainter for Slow {
+        fn stage(&mut self, s: &Arc<Stage>) { self.stage = Some(s.clone()) }
+        fn load(&mut self, _: [f32; 3]) -> usize { self.left = self.left.saturating_sub(1); self.left }
+        // Кадр дольше шага окна: следующий уже ждёт.
+        fn frame(&mut self, v: &View) -> Result<Vec<u8>, String> { std::thread::sleep(std::time::Duration::from_millis(12)); Ok(vec![90; (v.size.0 * v.size.1 * 4) as usize]) }
+        fn notes(&self) -> Vec<String> { vec![] }
+        fn solids(&mut self, _: &[Arc<fk_core::stage::Look>]) -> rustc_hash::FxHashMap<u64, Arc<fk_model::solid::Solids>> { Default::default() }
+    }
+    let mut t = T::new();
+    t.ed().world.start = Some(Box::new(|_| Ok(Box::new(Slow { left: 30, stage: None }))));
+    t.ed().world.animate = true;
+    let p = t.h.get_by_label("MyRoom").rect().center();
+    t.click(p, PointerButton::Primary, 2);
+    t.wait("всё загружено", |t| t.ed().world.image.is_some() && t.ed().world.stage.is_some() && t.ed().world.left == 0);
+}
+
+/// Сборка получает дальнюю модель из дальних моделей частей и флаги навмеша, а после смены статики у части пересобирается вместе с ней.
+#[test]
+fn a_collection_has_a_distant_model_and_is_rebuilt() {
+    use fk_core::tree::{find, Val};
+    let mut t = T::opened();
+    let meshes = t._dir.path().join("meshes");
+    std::fs::create_dir_all(meshes.join("lod")).unwrap();
+    std::fs::write(meshes.join("WoodenCrate.nif"), head::slab()).unwrap();
+    std::fs::write(meshes.join("lod").join("crate_lod.nif"), head::slab()).unwrap();
+    let crate_ = t.crate_;
+    // Дальняя модель у ящика одна на первые два уровня, третьего и четвёртого нет.
+    let far = |f: &str| EVal::Val(Val::Str(f.into()));
+    t.ed().s.edit(crate_, &[EOp::Add("DistantLOD".into()), EOp::Set("DistantLOD.Level0".into(), far("lod\\crate_lod.nif")), EOp::Set("DistantLOD.Level1".into(), far("lod\\crate_lod.nif"))]).unwrap();
+    assert_eq!(t.ed().s.far_of(crate_)[1], "lod\\crate_lod.nif");
+    t.sync();
+    let v = t.crates();
+    let c = t.canvas().center();
+    let menu = |t: &mut T, keys: Vec<Key>, what: &str| {
+        t.click(c + vec2(0.0, 200.0), PointerButton::Secondary, 1);
+        t.ed().world.picked = keys;
+        t.steps(2);
+        t.h.get_by_label_contains(what).click();
+    };
+    menu(&mut t, v, "Собрать в одну статику…");
+    t.wait("модели прочитаны", |t| t.ed().pile.as_ref().is_some_and(|p| p.got.is_some()));
+    { let p = t.ed().pile.as_mut().unwrap(); (p.name, p.nav, p.obstacle) = ("Pair".into(), fk_core::pile::NAV_BOX, true); }
+    t.steps(2);
+    t.h.get_by_label("Собрать модель").click();
+    t.wait("собрано", |t| t.ed().s.resolve("Pair").is_ok() && !t.ed().busy());
+    let base = t.ed().s.resolve("Pair").unwrap();
+    let flags = |t: &mut T| { let s = &t.ed().s; s.rec(base, *s.versions(base).last().unwrap()).unwrap().h.flags };
+    let want = fk_core::pile::HAS_FAR | fk_core::pile::OBSTACLE | fk_core::pile::NAV_BOX;
+    assert_eq!(flags(&mut t), want);
+    let lods = t.ed().s.far_of(base);
+    assert_eq!(lods.clone().map(|x| x.replace("scol\\Ui.esp\\", "")), ["Pair_lod_0.nif", "Pair_lod_0.nif", "", ""]);
+    let parts = |f: &str| fk_model::nif::graft::split(&fk_model::nif::raw::Raw::read(&std::fs::read(meshes.join(f.replace('\\', "/"))).unwrap()).unwrap()).len();
+    assert_eq!(parts(&lods[0]), 2, "в дальней модели обе части");
+    // У ящика новая модель, выше прежней: сборка узнаёт о ней при пересборке.
+    let model = |t: &mut T| { let d = t.ed().s.decode_winner(base).unwrap().1; let Some(Val::Str(m)) = find(&d.nodes, "Model").unwrap().val() else { panic!() }; let Some(Val::Int(z)) = find(&d.nodes, "Bounds.X1").unwrap().val() else { panic!() }; (m.clone(), *z) };
+    let was = model(&mut t);
+    std::fs::write(meshes.join("Big.nif"), head::slab()).unwrap();
+    t.ed().s.edit(crate_, &[EOp::Set("Model".into(), EVal::Val(Val::Str("Big.nif".into()))), EOp::Set("DistantLOD.Level1".into(), far(""))]).unwrap();
+    t.sync();
+    let one = t.ed().world.picked[0];
+    menu(&mut t, vec![one], "Пересобрать модель из частей");
+    t.wait("пересобрано", |t| model(t).0 != was.0 && !t.ed().busy());
+    assert_eq!(model(&mut t).0, "scol\\Ui.esp\\Pair_2.nif");
+    assert!(meshes.join("scol/Ui.esp/Pair.nif").is_file(), "прежний файл цел");
+    assert_eq!((t.ed().s.far_of(base).map(|x| !x.is_empty()), flags(&mut t)), ([true, false, false, false], want), "флаги навмеша остались");
+    t.ed().s.undo();
+    assert_eq!((model(&mut t), t.ed().s.far_of(base)), (was, lods));
+}
+
+/// Окна «Triangle Properties», «Edge Cover», «Select Triangle» и клавиши E и C из подсказки CK.
+#[test]
+fn navmesh_properties_cover_and_centering_work_like_in_ck() {
+    use fk_app::nav::Part;
+    use fk_core::cover;
+    let mut t = T::opened();
+    let room = t.room;
+    t.key(Modifiers::COMMAND, K::E);
+    t.steps(2);
+    for p in [[-30.0, -30.0, 0.0], [30.0, -30.0, 0.0], [30.0, 30.0, 0.0], [-30.0, 30.0, 0.0]] {
+        let at = t.on(p);
+        t.click(at, PointerButton::Secondary, 1);
+    }
+    t.key(Modifiers::NONE, K::A);
+    t.sync();
+    let k = t.ed().s.navs_in(room)[0];
+    // E открывает укрытие выбранной стороны. Бока считаются сами: у прямого угла выглядывать не за что.
+    t.key(Modifiers::NONE, K::G);
+    let side = t.on([30.0, 0.0, 0.0]);
+    t.click(side, PointerButton::Primary, 1);
+    t.key(Modifiers::NONE, K::E);
+    t.steps(3);
+    assert!(t.h.query_by_label("Выбрана одна сторона").is_some());
+    t.h.get_by_label("Поставить").click();
+    t.steps(3);
+    t.sync();
+    let covers = |t: &mut T| -> Vec<(u16, u16)> { let d = t.ed().s.draft(k).unwrap(); d.faces.iter().flat_map(|f| [cover::get(f, 0), cover::get(f, 1)]).filter(|c| c.0 > 0).collect() };
+    assert_eq!(covers(&mut t), [(8, 0)]);
+    // Окно прочитало записанное; руками ставим «слева».
+    t.steps(3);
+    t.h.get_by_label("Выглядывать слева").click();
+    t.steps(2);
+    t.h.get_by_label("Поставить").click();
+    t.steps(3);
+    t.sync();
+    assert_eq!(covers(&mut t), [(8, cover::PAST_END)]);
+    t.ed().world.nav.edge.open = false;
+    // Двойной щелчок по треугольнику показывает его свойства; сосед открывается щелчком.
+    t.key(Modifiers::NONE, K::T);
+    let (a, b) = { let d = t.ed().s.draft(k).unwrap(); (d.middle(0), d.middle(1)) };
+    let at = t.on(a);
+    t.click(at, PointerButton::Primary, 2);
+    t.steps(4);
+    assert_eq!(t.ed().world.nav.faces.iter().map(|f| f.1).collect::<Vec<_>>(), [0]);
+    assert!(t.h.query_by_label_contains("Треугольник №0, навмеш").is_some());
+    t.h.query_all_by_label("Предпочтительный").last().unwrap().click();
+    t.steps(3);
+    t.sync();
+    assert!(t.ed().s.nav(k).unwrap().tris.iter().any(|t| t.flags & 0x40 != 0));
+    t.h.get_by_label("№1").click();
+    t.steps(3);
+    assert_eq!(t.ed().world.nav.faces.iter().map(|f| f.1).collect::<Vec<_>>(), [1]);
+    t.ed().world.nav.props = false;
+    // C ставит камеру над выбранным.
+    if let Some(c) = &mut t.ed().world.cam { c.target = [400.0, 300.0, 0.0]; }
+    t.steps(2);
+    t.key(Modifiers::NONE, K::C);
+    t.steps(3);
+    let c = t.ed().world.cam.unwrap().target;
+    let d = t.ed().s.draft(k).unwrap().corners(1);
+    assert!((0..2).all(|i| c[i] >= d.iter().map(|p| p[i]).fold(f32::MAX, f32::min) && c[i] <= d.iter().map(|p| p[i]).fold(f32::MIN, f32::max)), "{c:?} {b:?}");
+    // Треугольник по номеру и навмешу; выключатель навмеша.
+    t.ed().world.nav.list = true;
+    t.steps(3);
+    t.h.get_by_label("Номер треугольника").click();
+    t.steps(2);
+    t.h.get_by_label("Номер треугольника").type_text("0");
+    t.steps(2);
+    t.h.get_by_label("Перейти").click();
+    t.steps(3);
+    assert_eq!((t.ed().world.nav.part, t.ed().world.nav.faces.iter().map(|f| f.1).collect::<Vec<_>>()), (Part::Face, vec![0]));
+    t.ed().world.nav.list = false;
+    t.steps(2);
+    t.h.query_all_by_label("Ячейка").next().unwrap().click();
+    t.steps(3);
+    t.h.get_by_label("Выключен в начале").click();
+    t.steps(3);
+    assert!(t.ed().s.nav_off(k));
+    t.ed().s.undo();
+    assert!(!t.ed().s.nav_off(k));
+}
+
+/// Окно «Texture Use»: доли текстур по четвертям; слой берётся кистью, заменяется и убирается, каждый раз одной отменой.
+#[test]
+fn textures_of_a_cell_are_listed_replaced_and_removed() {
+    let mut t = T::new();
+    let w = t.ed().s.create_world("MyIsland").unwrap();
+    let a = t.ed().s.create_land(w, (0, 0)).unwrap();
+    let grass = t.ed().s.create(*b"LTEX", "MyGrass").unwrap();
+    let sand = t.ed().s.create(*b"LTEX", "MySand").unwrap();
+    // Травой закрашен юго-восток целиком.
+    let mut g = t.ed().s.open_ground(w, &[(0, 0)]);
+    g.paint(&fk_core::ground::Brush { at: [3072.0, 1024.0], radius: 900.0, falloff: 0.0 }, Some(grass), 1.0, 1.0);
+    t.ed().s.save_ground(&g, "краска").unwrap();
+    t.ed().s.seal();
+    t.ed().world.open(fk_core::stage::Area::Outside(w, (0, 0)), None);
+    t.wait("земля", |t| t.ed().world.stage.as_ref().is_some_and(|s| s.land.len() == 1) && t.ed().world.image.is_some());
+    let z = t.ed().s.soil(a).unwrap().heights[0];
+    if let Some(c) = &mut t.ed().world.cam { (c.target, c.distance, c.yaw, c.pitch) = ([2048.0, 2048.0, z], 6000.0, 0.0, 0.9) }
+    t.steps(3);
+    t.key(Modifiers::NONE, K::H);
+    let p = t.on([3000.0, 1000.0, z]);
+    t.h.event(egui::Event::PointerMoved(p));
+    t.steps(2);
+    t.key(Modifiers::SHIFT, K::I);
+    t.steps(2);
+    assert!(t.h.query_by_label("Текстуры ячейки 0, 0").is_some());
+    let has = |t: &T, s: &str| t.h.query_by_label(s).is_some();
+    assert!(has(&t, "Юго-восток: 2 из 6") && has(&t, "Северо-запад: 1 из 6"));
+    let list = |t: &mut T| t.ed().s.soil(a).unwrap().quads[1].coats.iter().map(|c| c.texture).collect::<Vec<_>>();
+    // Щелчок по имени берёт текстуру кистью.
+    t.h.get_by_label("MyGrass").click();
+    t.steps(2);
+    assert_eq!(t.ed().world.soil.texture, Some(grass));
+    t.h.get_by_label("Заменить: Юго-восток 2").click();
+    t.steps(3);
+    let row = t.h.query_all_by_label("MySand").last().unwrap().rect().center();
+    t.click(row, PointerButton::Primary, 1);
+    t.h.get_by_label("Выбрать").click();
+    t.steps(3);
+    assert_eq!(list(&mut t), [Some(sand)]);
+    t.h.get_by_label("Убрать: Юго-восток 2").click();
+    t.steps(3);
+    assert!(list(&mut t).is_empty() && has(&t, "Юго-восток: 1 из 6"));
+    for want in [vec![Some(sand)], vec![Some(grass)]] {
+        t.ed().s.undo().unwrap();
+        t.steps(2);
+        assert_eq!(list(&mut t), want);
+    }
+    // Esc закрывает окно, а режим земли остаётся.
+    let title = t.h.get_by_label("Юго-восток: 2 из 6").rect().center();
+    t.click(title, PointerButton::Primary, 1);
+    t.key(Modifiers::NONE, K::Escape);
+    t.steps(2);
+    assert!(t.ed().world.soil.uses.is_none() && t.ed().world.tool == fk_app::Tool::Land);
+}
+
+/// Клавиши из меню «View» самого CK: небо, туман, деревья, значки света и звука, окклюзия, «Picking Preferences», Havok Sim.
+#[test]
+fn view_keys_of_ck_work_in_its_style() {
+    use fk_core::stage::Class;
+    let mut t = T::opened();
+    let on = |t: &mut T, c: Class| t.ed().world.classes >> c as u32 & 1 != 0;
+    for (m, k, c) in [(Modifiers::ALT, K::T, Class::Plant), (Modifiers::COMMAND, K::I, Class::Light), (Modifiers::NONE, K::U, Class::Occlusion)] {
+        let was = on(&mut t, c);
+        t.key(m, k);
+        t.steps(2);
+        assert_ne!(on(&mut t, c), was, "{k:?}");
+    }
+    let (sky, fog) = (t.ed().world.sight.sky, t.ed().world.sight.fog);
+    t.key(Modifiers::NONE, K::Num6);
+    t.key(Modifiers::COMMAND, K::Num5);
+    t.steps(2);
+    assert_eq!((t.ed().world.sight.sky, t.ed().world.sight.fog), (!sky, !fog));
+    // S: нажали и отпустили — звуки; держали и тянули — размер, а звуки на месте.
+    let was = on(&mut t, Class::Sound);
+    t.h.event(egui::Event::Key { key: K::S, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    t.steps(2);
+    t.h.event(egui::Event::Key { key: K::S, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    t.steps(2);
+    assert_ne!(on(&mut t, Class::Sound), was);
+    let a = t.on([60.0, 0.0, 16.0]);
+    t.click(a, PointerButton::Primary, 1);
+    t.drag(a, a + vec2(60.0, 0.0), PointerButton::Primary, Some(K::S));
+    t.sync();
+    assert_ne!(on(&mut t, Class::Sound), was, "при смене размера звуки не трогаются");
+    t.key(Modifiers::NONE, K::Slash);
+    t.steps(3);
+    assert!(t.h.query_by_label("Что можно выбрать мышью").is_some());
+    t.key(Modifiers::NONE, K::Escape);
+    t.steps(2);
+    t.key(Modifiers::ALT, K::H);
+    t.wait("физика", |t| t.ed().world.falling.is_some());
 }

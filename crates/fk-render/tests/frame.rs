@@ -36,7 +36,7 @@ fn picture_is_upright_sorted_and_clipped() {
     let cam = Camera { target: [0.0; 3], distance: 5.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 2.0 };
     let back = [0.0, 0.0, 0.0, 1.0];
     let mut shot = |meshes: Vec<Mesh>| {
-        let s = Scene { meshes, notes: vec![], hangs_on: None, grass: false };
+        let s = Scene { meshes, ..Default::default() };
         let m = ren.load(&s, |p| match p {
             "углы" => Some(dds([r, g, b, [255; 4]])),
             "красный" => Some(dds([r; 4])),
@@ -100,7 +100,7 @@ fn edges_are_smooth_and_the_rest_is_untouched() {
     let cam = Camera { target: [0.0; 3], distance: 5.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 2.0 };
     let red = [255, 0, 0, 255];
     let mut shot = |mesh: Mesh, smooth: Smooth| {
-        let m = ren.load(&Scene { meshes: vec![mesh], notes: vec![], hangs_on: None, grass: false }, |p| Some(dds(if p == "дырка" { [red, [255, 0, 0, 0], red, [255, 0, 0, 0]] } else { [red; 4] }))).unwrap();
+        let m = ren.load(&Scene { meshes: vec![mesh], ..Default::default() }, |p| Some(dds(if p == "дырка" { [red, [255, 0, 0, 0], red, [255, 0, 0, 0]] } else { [red; 4] }))).unwrap();
         ren.smooth = smooth;
         ren.frame(&m, &cam, &Default::default(), 201, 101, [0.0, 0.0, 0.0, 1.0]).unwrap()
     };
@@ -272,7 +272,7 @@ fn fog_sky_beams_and_grass() {
     let mut ren = Renderer::new(true, None).unwrap();
     let mut shelf = Shelf::default();
     let tex = |p: &str| Some(dds([if p == "g" { [0, 255, 0, 255] } else { [255; 4] }; 4]));
-    let s = Scene { meshes: vec![quad("w", 0.0, 0.0, None)], notes: vec![], hangs_on: None, grass: false };
+    let s = Scene { meshes: vec![quad("w", 0.0, 0.0, None)], ..Default::default() };
     let m = ren.load(&s, tex).unwrap();
     // Радиус делает камеру камерой мира; квадрат 200×200 в 500 единицах от неё.
     let cam = Camera { yaw: 0.0, pitch: 0.0, fov: 0.8, ..Camera::world([0.0; 3], 500.0) };
@@ -312,8 +312,8 @@ fn fog_sky_beams_and_grass() {
     let mut veil = quad("", 0.0, 0.0, None);
     veil.verts.pos = vec![[-500.0, 299.0, 0.0], [500.0, 299.0, 0.0], [500.0, 299.0, 400.0], [-500.0, 299.0, 400.0]];
     veil.verts.color = vec![[1.0; 4]; 4];
-    let one = |m: Mesh| Scene { meshes: vec![m], notes: vec![], hangs_on: None, grass: false };
-    let h = ren.heaven(Some(&one(dome)), Some(&one(veil)), None, &[(0, "w".into())], ["", ""], &mut shelf, tex).unwrap();
+    let one = |m: Mesh| Scene { meshes: vec![m], ..Default::default() };
+    let h = ren.heaven(Some(&one(dome)), Some(&one(veil)), None, &[(0, "w".into())], ["", ""], [0, 4], &mut shelf, tex).unwrap();
     assert!(h.missing.is_empty());
     ren.sky = Some((std::sync::Arc::new(h), Tones { horizon: [0.9, 0.4, 0.2], clouds: vec![(0, [0.0, 0.0, 1.0], 0.5, [0.0; 2])], ..Default::default() }));
     let fog = Fog { near: [1.0, 0.0, 0.0], far: [1.0, 0.0, 0.0], range: [0.0, 1000.0, 1.0, 1.0] };
@@ -321,7 +321,25 @@ fn fog_sky_beams_and_grass() {
     assert!(close(at(&px, 100, 195), [0.9, 0.4, 0.2], 0.01), "{:?}", at(&px, 100, 195));
     assert!(close(at(&px, 100, 5), [0.45, 0.2, 0.6], 0.01), "облако вполовину: {:?}", at(&px, 100, 5));
     assert!(at(&px, 100, 100)[0] > 0.6);
+    // Луны: у каждой фазы своя текстура, а новой луны не видно.
+    let mut asked = vec![];
+    for phase in [[0u8, 2], [4, 7]] {
+        let h = ren.heaven(None, None, None, &[], ["", ""], phase, &mut fk_render::Shelf::default(), |p| { asked.push(p.to_string()); tex(p) }).unwrap();
+        assert!(h.missing.is_empty());
+    }
+    assert_eq!(asked, ["textures\\sky\\masser_full.dds", "textures\\sky\\secunda_half_wan.dds", "textures\\sky\\secunda_three_wax.dds"]);
     ren.sky = None;
+    // Свечение: рядом с ярким светлее, вдали ничего не меняется. Квадрат яркостью 0,76 выше порога 0,6 и ниже 0,9.
+    for smooth in [Smooth::Off, Smooth::Full] {
+        ren.smooth = smooth;
+        let [a, b, c] = [None, Some([0.6, 4.0]), Some([0.9, 4.0])].map(|g| { ren.glow = g; ren.world(&items, &[], &[], &Strokes::default(), &cam, &Light::default(), 200, 200, back).unwrap() });
+        let p = cam.project([106.0, 0.0, 0.0], 1.0).unwrap().0;
+        let (x, y) = ((p[0] * 200.0) as usize, (p[1] * 200.0) as usize);
+        assert!(at(&b, x, y)[0] - at(&a, x, y)[0] > 0.02, "{smooth:?} {:?} {:?}", at(&a, x, y), at(&b, x, y));
+        assert!(close(at(&a, 3, 3), at(&b, 3, 3), 0.01));
+        assert!(a == c, "тусклое не светится");
+    }
+    (ren.glow, ren.smooth) = (None, Smooth::Off);
     // Цветокоррекция: без насыщенности всё серое, контраст ноль — ровно серое.
     let film = |look: [f32; 3], tint: [f32; 4]| Some(fk_render::air::Film { look, tint });
     ren.film = film([0.0, 1.0, 1.0], [0.0, 1.0, 1.0, 1.0]);
@@ -342,4 +360,44 @@ fn fog_sky_beams_and_grass() {
         let c = at(&px, 100, 100);
         assert_eq!(c[1] > c[0] + 0.2, seen, "{c:?}");
     }
+}
+
+/// Просмотр: ветер качает верх дерева и траву, а остальное стоит; вместо поверхности видны точки или рёбра.
+#[test]
+fn wind_points_and_wires_change_the_picture() {
+    let mut ren = Renderer::new(true, None).unwrap();
+    ren.smooth = Smooth::Off;
+    ren.breeze = true;
+    // Камера смотрит на полотно высотой 2 от земли; «дерево» отличается от «стены» одним флагом материала.
+    let cam = Camera { target: [0.0, 0.0, 1.0], distance: 5.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 2.0 };
+    let sail = |tree: bool| {
+        let mut q = quad("красный", 0.0, 0.0, None);
+        q.verts.pos.iter_mut().for_each(|p| p[2] += 1.0);
+        if let (Material::Lighting { p, .. }, true) = (&mut q.material, tree) { p.flags[1] |= 1 << 29 }
+        q
+    };
+    let lit = |px: &[u8], y: usize| -> Vec<usize> { (0..200).filter(|x| px[(y * 200 + x) * 4] > 60).collect() };
+    for (tree, grass) in [(true, false), (false, true), (false, false)] {
+        let mut m = ren.load(&Scene { meshes: vec![sail(tree)], grass, ..Default::default() }, |_| Some(dds([[255, 0, 0, 255]; 4]))).unwrap();
+        let mut shot = |ren: &mut Renderer, wind: [f32; 2]| {
+            ren.sway(&mut m, wind, 0.4).unwrap();
+            ren.frame(&m, &cam, &Default::default(), 200, 100, [0.0, 0.0, 0.0, 1.0]).unwrap()
+        };
+        let calm = shot(&mut ren, [0.0, 0.0]);
+        let windy = shot(&mut ren, [1.0, 0.0]);
+        let (top, low) = (28, 72);
+        assert_eq!(calm != windy, tree || grass, "дерево {tree}, трава {grass}");
+        if tree || grass {
+            // Верх уехал вправо, куда дует, низ на месте.
+            assert!(lit(&windy, top).first() > lit(&calm, top).first() && lit(&windy, low).first() == lit(&calm, low).first(), "{:?} {:?}", lit(&calm, top).first(), lit(&windy, top).first());
+            assert_eq!(shot(&mut ren, [0.0, 0.0]), calm, "ветер стих — всё на месте");
+        }
+    }
+    let m = ren.load(&Scene { meshes: vec![sail(false)], ..Default::default() }, |_| Some(dds([[255, 0, 0, 255]; 4]))).unwrap();
+    let mut count = |wire: bool, points: bool| {
+        (ren.wire, ren.points) = (wire, points);
+        ren.frame(&m, &cam, &Default::default(), 200, 100, [0.0, 0.0, 0.0, 1.0]).unwrap().chunks(4).filter(|p| p[0] > 40).count()
+    };
+    let (solid, wire, dots, again) = (count(false, false), count(true, false), count(false, true), count(false, false));
+    assert!(solid > 1000 && wire > 50 && wire < solid / 3 && (1..=6).contains(&dots) && again == solid, "поверхность {solid}, рёбра {wire}, точки {dots}");
 }

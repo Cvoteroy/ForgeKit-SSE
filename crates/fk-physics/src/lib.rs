@@ -163,6 +163,15 @@ fn empty() -> PhysicsWorld {
     w
 }
 
+/// Толчок: когда, откуда, куда и какую скорость получит задетое тело, метров в секунду. В CK кукле дают такой пробелом
+/// («Projectile») и с Ctrl («Melee»).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kick {
+    pub time: f32,
+    pub from: V3,
+    pub way: V3,
+    pub speed: f32,
+}
 /// Падение модели на пол.
 pub struct Fall {
     solids: Solids,
@@ -171,6 +180,7 @@ pub struct Fall {
     world: PhysicsWorld,
     bodies: Vec<RigidBodyHandle>,
     steps: usize,
+    kicks: Vec<Kick>,
 }
 const STEP: f32 = 1.0 / 60.0;
 /// Дольше минуты ничего уже не падает.
@@ -184,7 +194,7 @@ impl Fall {
         }
         // Если что-то закреплено, поднимать нельзя: сочленения порвутся.
         let lift = if solids.all.iter().all(|s| s.rigid.free()) { lift } else { 0.0 };
-        let mut f = Fall { solids, floor, lift, world: PhysicsWorld::new(), bodies: vec![], steps: 0 };
+        let mut f = Fall { solids, floor, lift, world: PhysicsWorld::new(), bodies: vec![], steps: 0, kicks: vec![] };
         f.restart();
         Some(f)
     }
@@ -202,14 +212,45 @@ impl Fall {
     pub fn solids(&self) -> &Solids {
         &self.solids
     }
+    /// Какие толчки случатся. Если изменилось уже прошедшее, падение считается заново.
+    pub fn kick(&mut self, v: &[Kick]) {
+        if self.kicks == v { return }
+        let past = |k: &Kick| Self::step(k.time) < self.steps;
+        if !self.kicks.iter().filter(|k| past(k)).eq(v.iter().filter(|k| past(k))) { self.restart() }
+        self.kicks = v.to_vec();
+    }
+    fn step(time: f32) -> usize {
+        // Малая добавка — от ошибки округления: 0,25 с — это ровно 15 шагов.
+        (time.max(0.0) / STEP + 1e-3) as usize
+    }
+    /// Толкнуть первое тело на пути луча, а если он прошёл мимо — ближайшее к нему.
+    fn hit(&mut self, k: &Kick) {
+        let (o, d) = (vec(k.from), Vector::new(k.way[0], k.way[1], k.way[2]).normalize_or(Vector::Y));
+        let ray = rapier3d::parry::query::Ray::new(o, d);
+        let w = &self.world;
+        let free: Vec<RigidBodyHandle> = self.bodies.iter().copied().filter(|h| w.bodies[*h].is_dynamic()).collect();
+        let first = free.iter().flat_map(|h| w.bodies[*h].colliders().iter().filter_map(|c| {
+            let c = &w.colliders[*c];
+            Some((*h, c.shape().cast_ray(c.position(), &ray, 1000.0, true)?))
+        })).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(h, t)| (h, o + d * t));
+        let near = || free.iter().map(|h| {
+            let c = w.bodies[*h].center_of_mass();
+            let at = o + d * (c - o).dot(d).max(0.0);
+            (*h, c, (c - at).length())
+        }).min_by(|a, b| a.2.total_cmp(&b.2)).map(|x| (x.0, x.1));
+        let Some((h, p)) = first.or_else(near) else { return };
+        let b = &mut self.world.bodies[h];
+        let push = d * (k.speed * b.mass());
+        b.apply_impulse_at_point(push, p, true);
+    }
     /// Места узлов в этот момент: блок узла, его имя и место.
     pub fn at(&mut self, time: f32) -> Vec<(usize, &str, Transform)> {
-        // Малая добавка — от ошибки округления: 0,25 с — это ровно 15 шагов.
-        let want = ((time.max(0.0) / STEP + 1e-3) as usize).min(MOST);
+        let want = Self::step(time).min(MOST);
         if want < self.steps {
             self.restart();
         }
         while self.steps < want {
+            for k in self.kicks.iter().copied().filter(|k| Self::step(k.time) == self.steps).collect::<Vec<_>>() { self.hit(&k) }
             self.world.step();
             self.steps += 1;
         }
@@ -294,6 +335,28 @@ mod tests {
         }
         assert!((149.0..153.0).contains(&low), "качнулась вниз: {low}");
         assert_eq!(f.at(1.0)[0].2.t, [0.0, 0.0, 200.0]);
+    }
+    /// Толчок сдвигает задетое тело, помнится при перемотке и не действует раньше своего времени.
+    #[test]
+    fn a_kick_moves_what_it_hits() {
+        let two = || { let mut a = solid("ближний", [0.0, 0.0, 10.0], 4.0, Form::Box([10.0; 3])); let mut b = solid("дальний", [100.0, 0.0, 10.0], 4.0, Form::Box([10.0; 3])); (a.node, b.node) = (1, 2); Solids { all: vec![a, b], joints: vec![] } };
+        let mut f = Fall::new(two(), 0.0, 0.0).unwrap();
+        let x = |f: &mut Fall, t: f32| f.at(t).iter().map(|x| x.2.t[0]).collect::<Vec<_>>();
+        let calm = x(&mut f, 2.0);
+        assert!((calm[0]).abs() < 0.5 && (calm[1] - 100.0).abs() < 0.5);
+        // Луч идёт вдоль X и упирается в ближний ящик. Одна секунда уже прошла: падение считается заново.
+        let k = Kick { time: 1.0, from: [-200.0, 0.0, 10.0], way: [1.0, 0.0, 0.0], speed: 1.5 };
+        f.kick(&[k]);
+        let end = x(&mut f, 2.0);
+        assert!(end[0] > 5.0 && (end[1] - 100.0).abs() < 0.5, "{end:?}");
+        assert_eq!(x(&mut f, 1.0), x(&mut Fall::new(two(), 0.0, 0.0).unwrap(), 1.0), "до толчка всё по-прежнему");
+        assert_eq!(x(&mut f, 2.0), end, "перемотка повторяет толчок");
+        // Мимо всего — достаётся ближайшему к лучу.
+        f.kick(&[Kick { from: [100.0, -300.0, 200.0], way: [0.0, 1.0, 0.0], ..k }]);
+        let end = f.at(2.0).iter().map(|x| x.2.t).collect::<Vec<_>>();
+        assert!(end[0][1].abs() < 0.5 && end[1][1] > 5.0, "{end:?}");
+        f.kick(&[]);
+        assert_eq!(x(&mut f, 2.0), calm);
     }
     #[test]
     fn a_chain_of_limbs_stays_together() {

@@ -137,7 +137,9 @@ impl Editor {
         let c = &mut self.cells_view;
         let key = (map.0, self.s.revision, c.world, c.find.to_lowercase(), c.sort);
         if c.list.as_ref().is_none_or(|l| l.0 != key) {
-            let words: Vec<&str> = key.3.split_whitespace().collect();
+            // Координаты в списке показаны с пробелом: «0, 0». Так их и вводят.
+            let find = key.3.replace(", ", ",");
+            let words: Vec<&str> = find.split_whitespace().collect();
             let all: Vec<(Key, Option<(i32, i32)>)> = match c.world.and_then(|w| map.1.world(w)) {
                 Some(w) => w.home.iter().map(|h| (*h, None)).chain(w.grid.iter().map(|(g, k)| (*k, Some(*g)))).collect(),
                 None => map.1.inside.iter().map(|k| (*k, None)).collect(),

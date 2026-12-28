@@ -291,7 +291,7 @@ pub fn cond_param_ty(n: u8, b: &[u8]) -> Option<&'static Ty> {
     }
     if f.params[i] == crate::schema::ParamKind::Unknown {
         // GetVATSValue: второй параметр — ссылка только у части функций.
-        return Some(if matches!(u32at(b, 12), 0 | 1 | 2 | 3 | 9 | 10) { &T_FORM } else { &T_I32 });
+        return Some(schema().vats.iter().find(|v| v.0 == u32at(b, 12)).map_or(&T_I32, |v| &v.1));
     }
     Some(&f.tys[i])
 }
@@ -459,6 +459,10 @@ impl<'a> D<'a> {
                 let n = if p == 4 { u32at(rest, 0) as usize } else { u16at(rest, 0) as usize };
                 let s = rest.get(p..)?.get(..n)?;
                 (Val::Str(decode(s)), p + n)
+            }
+            Ty::Chars(n) => {
+                need(*n)?;
+                (Val::Str(decode(cut(&rest[..*n]))), *n)
             }
             Ty::Bytes(n) => {
                 let n = n.unwrap_or(rest.len());

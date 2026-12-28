@@ -340,11 +340,33 @@ impl Plan {
 fn stands(r: &Placed) -> bool {
     !r.deleted() && !r.disabled() && r.enable.is_none()
 }
+/// Подобрать дальние модели по имени обычной: «Auto-populate» из окна «Distant LOD Meshes» в CK. `files` — модели из `meshes\\lod`.
+/// Так названы модели самой игры: `Имя_LOD_0.nif`, `Имя_LOD_1.nif`… или одна `Имя_LOD.nif` на все уровни. Четвёртый уровень игра почти
+/// не заполняет, поэтому он остаётся пустым.
+pub fn guess_far(model: &str, files: &[String]) -> [String; 4] {
+    let model = model.to_lowercase().replace('/', "\\");
+    let stem = model.rsplit('\\').next().unwrap_or(&model).trim_end_matches(".nif").to_string();
+    // Одинаковые имена лежат в разных папках: ближе та, чей путь больше похож.
+    let words: Vec<&str> = model.split('\\').collect();
+    let like = |f: &str| words.iter().filter(|w| w.len() > 3 && f.contains(&w[..w.len().min(8)])).count();
+    let find = |tail: &str| {
+        let end = format!("\\{stem}{tail}.nif");
+        files.iter().filter(|f| f.ends_with(&end)).max_by_key(|f| (f.contains("\\lod\\"), like(f), std::cmp::Reverse(f.len()))).map(|f| f.trim_start_matches("meshes\\").to_string())
+    };
+    let own: Vec<Option<String>> = (0..4).map(|i| find(&format!("_lod_{i}"))).collect();
+    let one = find("_lod");
+    std::array::from_fn(|i| match i {
+        3 => String::new(),
+        // Своей нет: вблизи — общая, вдали — сначала та, что грубее.
+        0 => own[0].clone().or_else(|| one.clone()).or_else(|| own[1..].iter().flatten().next().cloned()).unwrap_or_default(),
+        _ => own[i].clone().or_else(|| own[i + 1..].iter().flatten().next().cloned()).or_else(|| one.clone()).or_else(|| own[..i].iter().flatten().last().cloned()).unwrap_or_default(),
+    })
+}
 /// Модели статики для дали: на 4, 8 и 16 ячеек. `None` — их нет.
 fn far_models(s: &Session, k: Key) -> Option<[String; 3]> {
     let (_, d) = s.decode_winner(k).ok()?;
     let get = |i: usize| match find(&d.nodes, &format!("DistantLOD.Level{i}"))?.val()? {
-        Val::Bytes(b) => Some(String::from_utf8_lossy(b.split(|c| *c == 0).next()?).to_string()),
+        Val::Str(t) => Some(t.clone()),
         _ => None,
     };
     let m = [0, 1, 2].map(|i| get(i).unwrap_or_default());

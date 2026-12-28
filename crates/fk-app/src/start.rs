@@ -71,6 +71,15 @@ fn restore(path: &std::path::Path) -> anyhow::Result<Opened> {
     Ok(Opened { session: s, lang: p.lang, recovered: Some((slot, p.scripts, p.time)) })
 }
 
+/// Имя, которое предложила программа: `MyMod.esp`, `MyMod2.esp`…
+fn suggested(n: &str) -> bool {
+    n.strip_prefix("MyMod").and_then(|n| n.strip_suffix(".esp")).is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+}
+/// Первое свободное имя для нового плагина.
+fn free_name(taken: &dyn Fn(&str) -> bool) -> String {
+    (1..).map(|i| if i == 1 { "MyMod.esp".to_string() } else { format!("MyMod{i}.esp") }).find(|n| !taken(n)).unwrap()
+}
+
 impl Start {
     pub fn new(data: Option<String>, active: Option<String>, new: Option<String>) -> Start {
         let cfg = std::fs::read_to_string(cfg_path()).unwrap_or_default();
@@ -116,6 +125,8 @@ impl Start {
             Ok(f) => self.found = f,
             Err(e) => self.error = Some(tf!("Не удалось прочитать папку: {e}")),
         }
+        // Предложенное имя не должно быть занято: иначе первый же запуск заканчивался бы ошибкой. Имя, которое ввели сами, не трогаем.
+        if suggested(&self.new_name) { self.new_name = free_name(&|n| self.found.iter().any(|f| f.name.eq_ignore_ascii_case(n)) || p.join(n).exists()) }
         if self.active.as_ref().is_some_and(|a| !self.found.iter().any(|f| f.name == *a && f.error.is_none())) {
             self.active = None;
         }
@@ -354,5 +365,21 @@ impl Start {
             return self.load(&ui.ctx().clone());
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Имя занято — предлагается следующее, а введённое руками остаётся.
+    #[test]
+    fn the_offered_name_is_free() {
+        let t = tempfile::tempdir().unwrap();
+        for n in ["MyMod.esp", "mymod2.ESP"] { std::fs::write(t.path().join(n), b"").unwrap(); }
+        let s = Start::new(Some(t.path().display().to_string()), None, None);
+        assert_eq!(s.new_name, "MyMod3.esp");
+        let s = Start::new(Some(t.path().display().to_string()), None, Some("Sword.esp".into()));
+        assert_eq!(s.new_name, "Sword.esp");
+        assert!(suggested("MyMod.esp") && suggested("MyMod12.esp") && !suggested("MyModSword.esp"));
     }
 }

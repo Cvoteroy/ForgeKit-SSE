@@ -42,7 +42,14 @@ pub struct Path {
     /// Стороны, сквозь которые натянута нить пути.
     pub gates: Vec<(V3, V3)>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// Место, которое лучше обойти: внутри круга идти во столько раз дороже. В CK — «avoid node».
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Avoid {
+    pub at: V3,
+    pub radius: f32,
+    pub cost: f32,
+}
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Walker {
     /// Крупное существо: места с запретом для крупных ему закрыты.
     pub large: bool,
@@ -50,6 +57,21 @@ pub struct Walker {
     pub dry: bool,
     pub no_doors: bool,
     pub no_jumps: bool,
+    /// Радиус тела: к краю навмеша оно не подходит ближе. 0 — точка, как в обычной пробе.
+    pub radius: f32,
+    /// Рост: под чем ниже не пройти. 0 — не проверять.
+    pub height: f32,
+    pub avoid: Vec<Avoid>,
+}
+impl Walker {
+    /// Во сколько раз дороже идти через эту точку.
+    pub fn price(&self, p: V3) -> f32 {
+        self.avoid.iter().filter(|a| dist(a.at, p) < a.radius).map(|a| a.cost.max(0.0)).fold(1.0, |x, y| if y > 1.0 { x.max(y) } else { x * y.max(0.01) })
+    }
+    /// Пускает ли его этот треугольник.
+    pub fn enters(&self, flags: u16) -> bool {
+        !(self.large && flags & flag::NO_LARGE != 0 || self.dry && flags & flag::WATER != 0)
+    }
 }
 
 fn dist(a: V3, b: V3) -> f32 {
@@ -83,6 +105,17 @@ struct Node {
 }
 
 impl Session {
+    /// Радиус и рост NPC по границам его записи, с учётом его размера. Годится и запись, и размещённый NPC.
+    pub fn body_of(&self, k: Key) -> Option<(f32, f32)> {
+        let (base, scale) = match self.placed(k) { Some(p) => (p.base?, p.spot.scale), None => (k, 1.0) };
+        if self.sig_of(base)? != *b"NPC_" { return None }
+        let (_, d) = self.decode_winner(base).ok()?;
+        let num = |at: &str| crate::tree::find(&d.nodes, at).and_then(|n| match n.val()? { crate::tree::Val::Int(i) => Some(*i as f32), crate::tree::Val::F32(f) => Some(*f), _ => None });
+        let b = ["X1", "Y1", "X2", "Y2"].iter().filter_map(|x| num(&format!("Bounds.{x}"))).fold(0.0f32, |a, x| a.max(x.abs()));
+        let k = scale * num("Height").filter(|h| *h > 0.0).unwrap_or(1.0);
+        let h = num("Bounds.Z2")? - num("Bounds.Z1").unwrap_or(0.0).max(0.0);
+        (b > 0.0 && h > 0.0).then_some((b * k, h * k))
+    }
     /// Треугольник под этой точкой среди навмешей ячейки.
     pub fn stop_at(&self, cell: Key, p: V3) -> Option<Stop> {
         self.navs_in(cell).into_iter().filter_map(|k| { let n = self.nav(k).ok()?; let t = n.find(p)?; Some(Stop { nav: k, tri: t, at: p }) }).min_by(|a, b| {
@@ -92,7 +125,11 @@ impl Session {
     }
 
     /// Найти путь. Соседние навмеши и ячейки за дверями читаются по мере надобности.
-    pub fn find_path(&self, a: Stop, b: Stop, w: Walker) -> Result<Path> {
+    pub fn find_path(&self, a: Stop, b: Stop, w: &Walker) -> Result<Path> {
+        self.find_path_under(a, b, w, None)
+    }
+    /// То же, но с потолком: `ray` читает столкновения сцены, без него рост не проверяется.
+    pub fn find_path_under(&self, a: Stop, b: Stop, w: &Walker, ray: Option<&crate::navtest::Ray>) -> Result<Path> {
         /// Больше не осматриваем: путь через весь мир проверять поячеечно.
         const MOST: usize = 250_000;
         let mut navs: FxHashMap<Key, Option<Rc<Nav>>> = FxHashMap::default();
@@ -109,6 +146,17 @@ impl Session {
         todo.push(Reverse((0, (a.nav, a.tri))));
         let mut near = ((a.nav, a.tri), f32::MAX);
         let mut seen = 0;
+        // Пройдёт ли тело через сторону: место на ней, где до края навмеша не ближе радиуса, а над головой свободно.
+        let mut rims: FxHashMap<Key, Vec<(V3, V3)>> = FxHashMap::default();
+        let mut fits = |k: Key, n: &Nav, p: V3, q: V3| -> bool {
+            if w.radius <= 0.0 && (w.height <= 0.0 || ray.is_none()) { return true }
+            let rim = rims.entry(k).or_insert_with(|| edge_of(n));
+            const PARTS: usize = 6;
+            (0..=PARTS).map(|i| mix(p, q, i as f32 / PARTS as f32)).any(|x| {
+                let wide = w.radius <= 0.0 || rim.iter().all(|(a, b)| { let o = onto(*a, *b, x); (o[2] - x[2]).abs() > 96.0 || (o[0] - x[0]).hypot(o[1] - x[1]) >= w.radius - 0.01 });
+                wide && (w.height <= STEP || ray.is_none_or(|r| r([x[0], x[1], x[2] + STEP], [0.0, 0.0, 1.0], w.height - STEP).is_none()))
+            })
+        };
         while let Some(Reverse((_, me))) = todo.pop() {
             let x = nodes.get_mut(&me).unwrap();
             if std::mem::replace(&mut x.done, true) {
@@ -133,7 +181,7 @@ impl Session {
                 let (Some(p), Some(q)) = (n.verts.get(t.v[e] as usize), n.verts.get(t.v[(e + 1) % 3] as usize)) else { continue };
                 let (p, q) = (*p, *q);
                 if t.flags & flag::LINK[e] == 0 {
-                    if v >= 0 && (v as usize) < n.tris.len() {
+                    if v >= 0 && (v as usize) < n.tris.len() && fits(me.0, &n, p, q) {
                         next.push(((me.0, v as usize), Way::Edge(p, q), onto(p, q, at)));
                     }
                     continue;
@@ -143,7 +191,7 @@ impl Session {
                 let to = (m, l.tri as usize);
                 let Some(c) = open(m).and_then(|o| (l.tri >= 0).then(|| o.corners(to.1))?) else { continue };
                 match l.kind {
-                    link::PORTAL => next.push((to, Way::Edge(p, q), onto(p, q, at))),
+                    link::PORTAL => if fits(me.0, &n, p, q) { next.push((to, Way::Edge(p, q), onto(p, q, at))) },
                     k if !w.no_jumps => {
                         let lands = (0..3).map(|i| onto(c[i], c[(i + 1) % 3], mix(p, q, 0.5))).min_by(|x, y| dist(*x, mix(p, q, 0.5)).total_cmp(&dist(*y, mix(p, q, 0.5)))).unwrap();
                         next.push((to, Way::Leap(if k == link::DOWN { Hop::JumpDown } else { Hop::JumpUp }, onto(p, q, at)), lands));
@@ -163,11 +211,9 @@ impl Session {
             for (to, way, p) in next {
                 let Some(o) = open(to.0) else { continue };
                 let Some(f) = o.tris.get(to.1).map(|t| t.flags) else { continue };
-                if w.large && f & flag::NO_LARGE != 0 || w.dry && f & flag::WATER != 0 {
-                    continue;
-                }
+                if !w.enters(f) { continue }
                 let step = match way { Way::Edge(..) => dist(at, p), Way::Leap(Hop::Door(_), _) => 0.0, Way::Leap(_, from) => dist(at, from) + dist(from, p) };
-                let c = cost + step;
+                let c = cost + step * w.price(mix(at, p, 0.5));
                 if nodes.get(&to).is_none_or(|x| !x.done && c < x.cost - 0.01) {
                     nodes.insert(to, Node { cost: c, from: Some((me, way)), at: p, done: false });
                     todo.push(Reverse((rank(c + far(to.0, p, self)), to)));
@@ -226,8 +272,17 @@ impl Session {
     }
 }
 
+/// Ниже этого над полом потолок не ищем: туда заходят ступени и пороги.
+const STEP: f32 = 40.0;
+/// Край навмеша: стороны, за которыми никого нет.
+fn edge_of(n: &Nav) -> Vec<(V3, V3)> {
+    n.tris.iter().flat_map(|t| (0..3).filter(|e| t.edge[*e] < 0 && t.flags & flag::LINK[*e] == 0).filter_map(|e| Some((*n.verts.get(t.v[e] as usize)?, *n.verts.get(t.v[(e + 1) % 3] as usize)?)))).collect()
+}
 /// Натянуть нить через ворота: самый короткий путь, который проходит через каждую сторону.
 fn pull(a: V3, b: V3, gates: &[(V3, V3)]) -> Vec<V3> {
+    // Начало стоит прямо на стороне: она уже пройдена. Иначе воронка раскрывается ровно на 180° и линия делает петлю.
+    let on = |g: &(V3, V3), p: V3| { let x = onto(g.0, g.1, p); (x[0] - p[0]).hypot(x[1] - p[1]) < 0.01 };
+    let gates = &gates[gates.iter().take_while(|g| on(g, a)).count()..];
     let area = |a: V3, b: V3, c: V3| crate::nav::turn(a, b, c);
     let same = |a: V3, b: V3| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
     // Навмеш слева от стороны, а идём мы наружу: начало стороны справа, конец — слева... с точки зрения идущего.
@@ -297,5 +352,8 @@ mod tests {
         assert_eq!((p[0], p[1], *p.last().unwrap()), ([0.0, 50.0, 0.0], [100.0, 100.0, 0.0], [150.0, 300.0, 0.0]), "{p:?}");
         let p = pull([0.0, 50.0, 0.0], [200.0, 50.0, 40.0], &[([100.0, 0.0, 30.0], [100.0, 100.0, 30.0])]);
         assert_eq!(p, [[0.0, 50.0, 0.0], [100.0, 50.0, 30.0], [200.0, 50.0, 40.0]], "прямо, но по высоте пола");
+        // Начало лежит ровно на первой стороне: петли через её конец нет.
+        let p = pull([150.0, 50.0, 0.0], [220.0, 300.0, 0.0], &[([200.0, 100.0, 0.0], [100.0, 0.0, 0.0]), ([200.0, 100.0, 0.0], [100.0, 100.0, 0.0]), ([200.0, 100.0, 0.0], [200.0, 200.0, 0.0])]);
+        assert!(p.windows(2).all(|w| w[1][1] >= w[0][1]) && p.iter().all(|p| p[0] >= 150.0), "{p:?}");
     }
 }

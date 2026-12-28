@@ -116,7 +116,7 @@ impl Editor {
         let (mut open, mut back, mut clean) = (true, None, false);
         let me = self.s.active_name().to_lowercase();
         let dirty = self.dirty();
-        egui::Window::new(t!("Резервные копии")).open(&mut open).collapsible(false).default_width(640.0).default_height(480.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Резервные копии"), egui::Id::unique("copies"), &mut open).default_pos(below_menu(ctx)).collapsible(false).default_width(640.0).default_height(480.0).show(ctx, |ui| {
             let total: u64 = all.iter().map(|s| s.size).sum();
             ui.label(tf!("Копий: {}, вместе {}. Папка: {}", all.len(), size(total), folder().display()));
             ui.horizontal_wrapped(|ui| {

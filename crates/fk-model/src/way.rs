@@ -9,7 +9,7 @@ use crate::scene::Scene;
 /// Замеров в секунду.
 const RATE: f32 = 30.0;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Way {
     pub name: String,
     /// Секунды.
@@ -17,6 +17,13 @@ pub struct Way {
     pub keys: Vec<Transform>,
 }
 impl Way {
+    /// Где камера в этот миг; за концом она стоит на последнем месте.
+    pub fn at(&self, time: f32) -> [f32; 3] {
+        let last = self.keys.len() - 1;
+        let k = if self.long > 0.0 { (time / self.long).clamp(0.0, 1.0) * last as f32 } else { 0.0 };
+        let (a, b, k) = (self.keys[k as usize].t, self.keys[(k as usize + 1).min(last)].t, k.fract());
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
+    }
     pub fn of(nif: Nif) -> Option<Way> {
         let names: Vec<String> = nif.blocks.iter().filter_map(|b| if let Block::Node { av, .. } = b { Some(av.o.name.to_string()) } else { None }).collect();
         // Место корня просмотр не читает: предмету его даёт запись. Камере взять его больше неоткуда.

@@ -1,4 +1,5 @@
 //! Разобрать шейдер игры в текст: `disasm <Data> <группа> <номер hex> [vs]`. Для проверки, какие константы он читает.
+//! Без группы — список групп: сколько в каждой шейдеров и их номера.
 #[cfg(windows)]
 fn main() -> anyhow::Result<()> {
     use anyhow::Context;
@@ -6,6 +7,13 @@ fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().collect();
     let bsa = std::path::Path::new(&a[1]).join("Skyrim - Shaders.bsa");
     let pack = fk_render::fxp::Pack::read(fk_core::bsa::Bsa::open(&bsa)?.read("shadersfx\\shaders011.fxp")?.context("нет shaders011.fxp")?)?;
+    if a.len() < 3 {
+        for (i, g) in pack.groups.iter().enumerate() {
+            let few = |m: Vec<u32>| m.iter().take(24).map(|x| format!("{x:x}")).collect::<Vec<_>>().join(" ");
+            println!("{i}: вершинных {} [{}], точечных {} [{}]", g.vs.len(), few(g.vs.keys().copied().collect()), g.ps.len(), few(g.ps.keys().copied().collect()));
+        }
+        return Ok(());
+    }
     let g = &pack.groups[a[2].parse::<usize>()?];
     let id = u32::from_str_radix(&a[3], 16)?;
     let s = if a.get(4).is_some_and(|x| x == "vs") { g.vs.get(&id) } else { g.ps.get(&id) }.context("такого шейдера нет")?;

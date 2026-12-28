@@ -150,7 +150,7 @@ impl Editor {
         }
         let (mut open, mut make, mut again, mut stop, mut show) = (true, false, false, false, None);
         let (rev, busy) = (self.s.revision, self.faces.busy());
-        egui::Window::new(t!("Лица NPC (FaceGen)")).open(&mut open).collapsible(false).default_width(640.0).default_height(460.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Лица NPC (FaceGen)"), egui::Id::unique("faces"), &mut open).default_pos(below_menu(ctx)).collapsible(false).default_width(640.0).default_height(460.0).show(ctx, |ui| {
             let f = &mut self.faces;
             ui.label(t!("Игра берёт голову NPC из готовых файлов. Без них у нового или изменённого NPC лицо тёмное."));
             if let Some((t, bad)) = &f.said {

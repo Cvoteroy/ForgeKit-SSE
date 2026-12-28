@@ -1,5 +1,6 @@
 //! Из блоков NIF — список форм, готовых к рисованию: вершины, материал, место, кости.
 use crate::nif::{Block, Effect, Lighting, Nif, Ref, Transform, Verts};
+use fk_core::dust::Dust;
 use fk_core::water::Water;
 use std::collections::HashMap;
 
@@ -87,7 +88,19 @@ pub struct Scene {
     pub hangs_on: Option<String>,
     /// Модель травы: прозрачность вершин у неё означает силу ветра.
     pub grass: bool,
+    /// Снег или мох сверху; у двухслойного — ещё и материал второй поверхности.
+    pub dust: Option<std::sync::Arc<Dust>>,
+    pub coat: Option<Box<Coat>>,
 }
+/// Материал второй поверхности: лёд, мох, свечение.
+#[derive(Debug, Clone)]
+pub struct Coat {
+    pub p: Lighting,
+    pub textures: Vec<String>,
+    pub alpha: Option<(u16, u8)>,
+}
+/// Текстуры, которыми игра рисует снег: цвет, неровности, мелкие неровности, шум.
+pub const SNOW: [&str; 4] = ["textures\\effects\\projecteddiffuse.dds", "textures\\effects\\projectednormal.dds", "textures\\effects\\projectednormaldetail.dds", "textures\\effects\\projectednoise.dds"];
 
 /// Метки редактора: формы с таким именем и всё, что висит на узлах с таким именем.
 fn signs(nif: &Nif) -> std::collections::HashSet<usize> {
@@ -115,6 +128,26 @@ const HIDDEN: u32 = 1;
 pub const REFRACTION: u32 = 1 << 15;
 
 impl Scene {
+    /// Встроенные уровни детализации: сколько треугольников видно вблизи, на среднем расстоянии и издали. `None` — их нет.
+    ///
+    /// Первое из трёх чисел формы — то, что видно всегда, следующие два прибавляются по мере приближения.
+    pub fn levels(&self, nif: &Nif) -> Option<[usize; 3]> {
+        let mut out = [0; 3];
+        let mut any = false;
+        for m in &self.meshes {
+            let cuts = cuts(nif, m);
+            any |= cuts.is_some();
+            for (i, x) in out.iter_mut().enumerate() { *x += cuts.map_or(m.tris.len(), |c| c[i].min(m.tris.len())) }
+        }
+        any.then_some(out)
+    }
+    /// Оставить только то, что видно на этом уровне: 0 — вблизи, 2 — издали.
+    pub fn detail(&mut self, nif: &Nif, level: usize) {
+        for m in &mut self.meshes {
+            if let Some(c) = cuts(nif, m) { m.tris.truncate(c[level.min(2)]) }
+        }
+        self.meshes.retain(|m| !m.tris.is_empty() || m.at.cloud);
+    }
     /// Добавить каркас или пол: вершины заданы в пространстве `world`, цвет один на всю форму.
     pub fn sketch(&mut self, name: &str, world: Transform, pos: Vec<[f32; 3]>, tris: Vec<[u16; 3]>, color: [f32; 4], at: At) {
         let n = pos.len();
@@ -130,7 +163,33 @@ impl Scene {
             Material::Water { look, .. } => look.textures.iter().map(|t| t.as_str()).collect::<Vec<_>>(),
             Material::Sky { texture, .. } => vec![texture.as_str()],
             Material::None(_) => vec![],
-        }).filter(|t| !t.is_empty()).collect()
+        }).chain(self.dust.iter().flat_map(|_| SNOW)).chain(self.coat.iter().flat_map(|c| c.textures.iter().map(|t| t.as_str()))).filter(|t| !t.is_empty()).collect()
+    }
+    /// Покрыть модель снегом или мхом. `read` читает модель, в которой лежит материал второй поверхности.
+    pub fn cover(&mut self, d: std::sync::Arc<Dust>, read: impl FnOnce(&str) -> Option<Nif>) {
+        self.coat = None;
+        if !d.single {
+            // Куски NIF прямо в записи важнее модели: CK кладёт в них то, что действует.
+            let part = |n: &Nif| -> Option<Coat> {
+                let p = n.blocks.iter().find_map(|b| if let Block::Lighting(p) = b { Some((**p).clone()) } else { None })?;
+                let textures = n.blocks.iter().find_map(|b| if let Block::Textures(t) = b { Some(t.clone()) } else { None }).unwrap_or_default();
+                let alpha = n.blocks.iter().find_map(|b| if let Block::Alpha { flags, threshold, .. } = b { Some((*flags, *threshold)) } else { None });
+                Some(Coat { p, textures, alpha })
+            };
+            let parts: Vec<Nif> = d.parts.iter().filter_map(|b| Nif::read(b).ok()).collect();
+            let mut c = parts.iter().find_map(part);
+            if let Some(c) = &mut c {
+                c.alpha = c.alpha.or_else(|| parts.iter().find_map(|n| n.blocks.iter().find_map(|b| if let Block::Alpha { flags, threshold, .. } = b { Some((*flags, *threshold)) } else { None })));
+            }
+            if c.as_ref().is_none_or(|c| c.textures.iter().all(|t| t.is_empty())) && !d.model.is_empty() {
+                c = read(&d.model).as_ref().and_then(part).or(c);
+            }
+            match c {
+                Some(c) => self.coat = Some(Box::new(c)),
+                None => { self.notes.push(t!("материал покрытия не прочитан: снег или мох сверху не показан").into()); return }
+            }
+        }
+        self.dust = Some(d);
     }
     /// Вся вода модели — такой, как в записи.
     pub fn pour(&mut self, w: &Water) {
@@ -246,6 +305,13 @@ impl Scene {
     }
 }
 
+/// Сколько треугольников формы видно на каждом уровне, от ближнего к дальнему.
+fn cuts(nif: &Nif, m: &Mesh) -> Option<[usize; 3]> {
+    if m.at.own || m.at.wire || m.at.cloud { return None }
+    let Some(Block::Shape(x)) = nif.blocks.get(m.at.block) else { return None };
+    let [far, mid, near] = x.cuts?.map(|n| n as usize);
+    Some([far.saturating_add(mid).saturating_add(near), far.saturating_add(mid), far])
+}
 fn material(nif: &Nif, shader: Ref) -> Option<Material> {
     Some(match nif.get(shader)? {
         Block::Lighting(p) => {
@@ -396,5 +462,25 @@ mod tests {
         // Сдвинутый анимацией корень двигается.
         let moved = [(0, Transform { t: [0.0, 0.0, 9.0], ..Default::default() })].into();
         assert_eq!(walk(&nif, &moved, &HashMap::new(), &none).0[1].unwrap().t, [5.0, 0.0, 9.0]);
+    }
+    /// Три числа формы — это части одного списка треугольников: издали видна только первая, вблизи все.
+    #[test]
+    fn built_in_levels_cut_the_triangles() {
+        use crate::nif::{Av, Object, Shape};
+        let av = |n: &str| Av { o: Object { name: n.into(), ..Default::default() }, flags: 0, tr: Transform::default(), collision: -1 };
+        let verts = Verts { pos: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], ..Default::default() };
+        let shape = |n: &str, cuts| Block::Shape(Box::new(Shape { av: av(n), skin: -1, shader: 3, alpha: -1, data: -1, verts: verts.clone(), tris: vec![[0, 1, 2]; 6], cuts, ..Default::default() }));
+        let nif = Nif { bs: 100, blocks: vec![Block::Node { av: av("Корень"), children: vec![1, 2], billboard: None, only: None }, shape("Крона", Some([0, 2, 4])), shape("Ствол", None), Block::Lighting(Default::default())],
+            kinds: ["BSFadeNode", "BSMeshLODTriShape", "BSTriShape", "BSLightingShaderProperty"].map(String::from).to_vec(), roots: vec![0], names: vec![], unread: vec![], broken: vec![] };
+        let whole = Scene::new(&nif);
+        assert_eq!(whole.levels(&nif), Some([12, 8, 6]));
+        for (level, want) in [(0, vec![6, 6]), (1, vec![2, 6]), (2, vec![6])] {
+            let mut s = Scene::new(&nif);
+            s.detail(&nif, level);
+            assert_eq!(s.meshes.iter().map(|m| m.tris.len()).collect::<Vec<_>>(), want, "уровень {level}");
+        }
+        // Без встроенных уровней выбирать нечего.
+        let plain = Nif { blocks: vec![Block::Node { av: av("Корень"), children: vec![1], billboard: None, only: None }, shape("Ствол", None), Block::Lighting(Default::default()), Block::Lighting(Default::default())], ..nif };
+        assert_eq!(Scene::new(&plain).levels(&plain), None);
     }
 }

@@ -25,6 +25,23 @@ impl Pcm {
         let step = self.data.len().div_ceil(n.max(1)).max(1);
         self.data.chunks(step).map(|c| c.iter().map(|v| v.unsigned_abs()).max().unwrap_or(0) as f32 / 32768.0).collect()
     }
+    /// Тише или громче на столько децибел и быстрее во столько раз (высота меняется вместе со скоростью).
+    pub fn shaped(&self, db: f32, speed: f32) -> Pcm {
+        let c = self.channels.max(1) as usize;
+        let (n, g, speed) = (self.data.len() / c, 10f32.powf(db / 20.0), speed.clamp(0.05, 8.0) as f64);
+        let at = |i: usize, k: usize| self.data[i.min(n - 1) * c + k] as f32;
+        let data = (0..(n as f64 / speed) as usize).flat_map(|i| {
+            let x = i as f64 * speed;
+            let (a, t) = (x as usize, x.fract() as f32);
+            (0..c).map(move |k| ((at(a, k) * (1.0 - t) + at(a + 1, k) * t) * g).clamp(-32768.0, 32767.0) as i16)
+        }).collect();
+        Pcm { data, ..*self }
+    }
+    /// Повторять, пока не наберётся столько секунд.
+    pub fn repeated(&self, seconds: f32) -> Pcm {
+        let n = (seconds / self.seconds().max(0.05)).ceil().clamp(1.0, 1200.0) as usize;
+        Pcm { data: self.data.repeat(n), ..*self }
+    }
     /// Убрать тишину по краям, оставив по десятой секунды.
     pub fn trimmed(&self) -> Pcm {
         let c = self.channels.max(1) as usize;
@@ -55,6 +72,23 @@ impl Pcm {
     }
 }
 
+/// Как описание звука (SNDR) меняет свой файл при каждом запуске.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cue {
+    /// Сдвиг частоты и его разброс, в процентах.
+    pub shift: f32,
+    pub spread: f32,
+    /// На сколько децибел тише и разброс громкости.
+    pub quiet: f32,
+    pub sway: f32,
+}
+impl Cue {
+    /// Громкость в децибелах и скорость для этого броска; числа `a` и `b` — от 0 до 1. Разброс — в обе стороны.
+    pub fn roll(&self, a: f32, b: f32) -> (f32, f32) {
+        (-self.quiet + self.sway * (2.0 * a - 1.0), 1.0 + (self.shift + self.spread * (2.0 * b - 1.0)) / 100.0)
+    }
+}
+
 /// Разобранный RIFF: что внутри и как это читать.
 #[derive(Debug, PartialEq)]
 pub struct Wave<'a> {
@@ -77,6 +111,21 @@ fn u32at(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
 }
 
+/// Метки времени из раздела `cue ` файла `.wav`, в секундах: их ставят в звуковом редакторе, а игра по ним меняет музыку.
+pub fn cues(b: &[u8]) -> Result<Vec<f32>> {
+    let rate = riff(b)?.rate as f32;
+    let (mut o, mut v) = (12, vec![]);
+    while o + 8 <= b.len() {
+        let n = u32at(b, o + 4) as usize;
+        let d = &b[o + 8..(o + 8).saturating_add(n).min(b.len())];
+        // Метка — 24 байта, номер отсчёта лежит последним.
+        if &b[o..o + 4] == b"cue " && d.len() >= 4 { v.extend(d[4..].chunks_exact(24).take(u32at(d, 0) as usize).map(|c| u32at(c, 20) as f32 / rate)) }
+        o = (o + 8).saturating_add(n).saturating_add(n & 1);
+    }
+    v.sort_by(f32::total_cmp);
+    v.dedup();
+    Ok(v)
+}
 pub fn riff(b: &[u8]) -> Result<Wave<'_>> {
     ensure!(b.len() > 12 && &b[..4] == b"RIFF" && matches!(&b[8..12], b"WAVE" | b"XWMA"), t!("это не .wav и не .xwm"));
     let (mut fmt, mut decoded, mut data) = (None, vec![], None);
@@ -150,6 +199,15 @@ mod tests {
         Pcm { rate: 44100, channels: 1, data: (0..44100).map(|i| ((i as f32 * 0.06).sin() * 12000.0) as i16).collect() }
     }
     #[test]
+    fn marks_of_a_wav_are_read_in_seconds() {
+        let mut b = Pcm { rate: 1000, channels: 1, data: vec![0; 3000] }.wav();
+        assert!(cues(&b).unwrap().is_empty());
+        let mark = |at: u32| [1u32, at, u32::from_le_bytes(*b"data"), 0, 0, at].map(u32::to_le_bytes).concat();
+        b.extend([&b"cue "[..], &52u32.to_le_bytes(), &2u32.to_le_bytes(), &mark(2500), &mark(500)].concat());
+        assert_eq!(cues(&b).unwrap(), [0.5, 2.5]);
+        assert!(cues(b"RIFF").is_err());
+    }
+    #[test]
     fn wav_round_trip_and_kinds() {
         let p = tone();
         let b = p.wav();
@@ -190,5 +248,17 @@ mod tests {
         let c = p.trimmed();
         assert!((c.seconds() - 1.2).abs() < 0.02, "{}", c.seconds());
         assert_eq!(Pcm { data: vec![0; 500], ..tone() }.trimmed().data.len(), 500);
+    }
+    #[test]
+    fn a_cue_changes_loudness_and_pitch() {
+        let p = Pcm { rate: 1000, channels: 2, data: (0..1000).flat_map(|i| [i as i16 * 10, -(i as i16) * 10]).collect() };
+        assert_eq!(p.shaped(0.0, 1.0), p);
+        let q = p.shaped(-6.0206, 2.0);
+        assert_eq!((q.data.len(), q.data[200], q.data[201]), (1000, 1000, -1000), "вдвое быстрее и вдвое тише");
+        assert_eq!(p.shaped(0.0, 0.5).data.len(), 4000);
+        assert!((p.repeated(3.5).seconds() - 4.0).abs() < 1e-3);
+        let c = Cue { shift: 10.0, spread: 5.0, quiet: 3.0, sway: 2.0 };
+        assert_eq!((c.roll(0.5, 0.5), c.roll(0.0, 1.0)), ((-3.0, 1.1), (-5.0, 1.15)));
+        assert!(Pcm::default().shaped(1.0, 1.0).data.is_empty());
     }
 }

@@ -71,6 +71,8 @@ impl Editor {
         if let Some(j) = self.texts.writing.take() {
             self.texts.said = Some(match j.poll() {
                 Poll::Wait => { self.texts.writing = Some(j); return }
+                // Файл с одним заголовком — не успех: скорее всего, выбран не тот плагин или не тот отбор.
+                Poll::Ready(Ok((0, p))) => (tf!("Строк не нашлось, в файле только заголовок — {}", p.display()), true),
                 Poll::Ready(Ok((n, p))) => (tf!("Выгружено строк: {n} — {}", p.display()), false),
                 Poll::Ready(Err(e)) => (tf!("Не выгружено: {e:#}"), true),
                 Poll::Dead => (t!("Выгрузка прервалась, подробности в crash.log").into(), true),
@@ -107,7 +109,7 @@ impl Editor {
             Ok((t.lines().count().saturating_sub(1), to))
         }));
     }
-    fn ask_file(name: &str) -> Option<PathBuf> {
+    pub(super) fn ask_file(name: &str) -> Option<PathBuf> {
         rfd::FileDialog::new().set_file_name(format!("{name}.txt")).add_filter(t!("Таблица с табуляцией"), &["txt", "tsv"]).save_file()
     }
     /// Объекты открытой ячейки: выбранные в окне мира, а если выбора нет — все.
@@ -165,7 +167,7 @@ impl Editor {
         let mut open = true;
         let (mut find, mut replace, mut go, mut out, mut view, mut tr_out, mut tr_in) = (false, false, None, None, false, false, false);
         let heavy = self.heavy();
-        egui::Window::new(t!("Тексты и выгрузки")).open(&mut open).collapsible(false).default_width(860.0).default_height(560.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Тексты и выгрузки"), egui::Id::unique("texts"), &mut open).default_pos(below_menu(ctx)).collapsible(false).default_width(860.0).default_height(560.0).show(ctx, |ui| {
             let t = &mut self.texts;
             ui.horizontal(|ui| for (p, n) in [(Page::Find, t!("Поиск и замена")), (Page::Out, t!("Выгрузки")), (Page::Translate, t!("Перевод"))] { ui.selectable_value(&mut t.page, p, n); });
             ui.separator();

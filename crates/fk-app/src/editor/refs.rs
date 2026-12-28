@@ -60,6 +60,19 @@ impl Editor {
             n.rx = Some((self.s.revision, rx));
         }
     }
+    /// «Create Marker at Render Camera» из CK: метка там, где стоит камера окна мира, лицом туда же. В игре её не видно.
+    fn marker_at_camera(&mut self) -> Option<Key> {
+        let (site, c) = (self.world.site()?, self.world.cam?);
+        let Some(base) = ["XMarkerHeading", "XMarker"].iter().find_map(|n| self.s.resolve(n).ok()) else {
+            self.say(t!("В загруженных плагинах нет XMarkerHeading: он лежит в Skyrim.esm"), true);
+            return None;
+        };
+        let spot = fk_core::world::Spot { pos: c.eye(), rot: [0.0, 0.0, c.yaw.rem_euclid(std::f32::consts::TAU)], scale: 1.0 };
+        let r = self.s.place(base, site, spot);
+        let k = self.done(r, |_| None)?;
+        self.into_layer(&[k]);
+        Some(k)
+    }
     pub(super) fn ref_picker_ui(&mut self, ctx: &egui::Context) {
         let Some(mut p) = self.ref_picker.take() else { return };
         self.poll_names();
@@ -91,8 +104,8 @@ impl Editor {
             }
             p.list = Some((key, v));
         }
-        let (mut open, mut got, mut by_click) = (true, None, false);
-        egui::Window::new(t!("Выбор объекта")).open(&mut open).collapsible(false).default_size([560.0, 420.0]).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        let (mut open, mut got, mut by_click, mut mark) = (true, None, false, false);
+        crate::windows::window(ctx, t!("Выбор объекта"), egui::Id::unique("ref picker"), &mut open).collapsible(false).default_size([560.0, 420.0]).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let r = named(ui.add(egui::TextEdit::singleline(&mut p.q).hint_text(t!("EditorID, базовый объект или FormID")).desired_width(300.0)), t!("Поиск объекта для ссылки"));
                 if std::mem::take(&mut p.focus) {
@@ -100,6 +113,9 @@ impl Editor {
                 }
                 by_click = ui.add_enabled(self.world.stage.is_some(), egui::Button::new(t!("Указать в окне мира"))).on_hover_text(t!("Щёлкните нужный объект прямо в окне мира")).clicked();
             });
+            if p.only.is_none() {
+                ui.horizontal(|ui| mark = ui.add_enabled(self.world.stage.is_some(), egui::Button::new(t!("Новый маркер у камеры"))).on_hover_text(t!("Поставить XMarkerHeading туда, где сейчас камера окна мира, и взять его. В CK: Create Marker at Render Camera")).on_disabled_hover_text(t!("Сначала откройте ячейку в окне мира")).clicked());
+            }
             let place = p.cell.map_or(t!("ячейка не открыта: ищите по EditorID").to_string(), |c| tf!("ячейка: {}", self.s.describe_nested(c)));
             ui.weak(place);
             let v = &p.list.as_ref().unwrap().1;
@@ -111,6 +127,7 @@ impl Editor {
                 }
             });
         });
+        if mark { got = self.marker_at_camera() }
         if by_click {
             self.world.want_ref = Some((p.target, p.only));
             self.go(Mode::World);
@@ -216,9 +233,28 @@ impl Editor {
                 self.done(r, |_| Some(t!("Объекты связаны").into()));
             }
             Target::Mimic => { self.open(f); self.show_pane(Pane::Preview); }
+            Target::Soil(w, g, q, i) => self.retexture(w, g, q, i, Some(f)),
+            Target::StarPerk(k, i) => self.alter_star(k, i, t!("другой перк"), |s| s.perk = Some(f)),
+            Target::StarSkill(k, i) => self.alter_star(k, i, t!("связанный навык"), |s| s.skill = Some(f)),
+            Target::Speech(v, copy) => {
+                let r = self.s.send_infos(&v, f, copy);
+                if let Some((new, c)) = self.done(r, |_| None) {
+                    self.tell_carried(&c);
+                    if let Some(k) = new.first() { self.open(*k) }
+                }
+            }
+            Target::Bough(t) => { let r = self.s.topic_to_branch(t, Some(f)); if let Some(c) = self.done(r, |_| None) { self.tell_carried(&c) } }
+            Target::Owner(k) => { let r = self.s.send_to_quest(k, f); if let Some(c) = self.done(r, |_| None) { self.tell_carried(&c) } }
+            Target::Sample => { self.cards.sample = Some(f) }
+            Target::StandIn => { (self.preview.stand_in, self.preview.of) = (Some(f), None); }
             Target::Basic(c) => { let r = self.s.set_basic(c, Some(f)); self.done(r, |_| None); }
             Target::Star(k, at) => self.add_star(k, f, at),
             Target::Solid(s) => self.place_volume(s, f),
+            Target::Light(k) => { let r = self.s.light_from_cell(k, f); self.done(r, |_| Some(t!("Свет взят из ячейки").into())); }
+            Target::Impacts(k) => { let r = self.s.impacts_from(k, f); self.done(r, |n| Some(if *n == 0 { t!("Все материалы того набора здесь уже есть").into() } else { tf!("Добавлено материалов: {n}") })); }
+            Target::Swap(k, list, shape, i) => { let r = self.s.set_swap(k, &list, &shape, i, Some(f)); self.done(r, |_| None); }
+            Target::Copse(r) => self.region_from(r, f),
+            Target::Step(k, way) => { let mut v = self.s.paces(k); v[way].push(Some(f)); let r = self.s.set_steps(k, &v); self.done(r, |_| None); }
         }
     }
 }

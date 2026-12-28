@@ -3,9 +3,11 @@ use crate::{named, ERR, OKC};
 use eframe::egui::{self, Ui};
 use egui_extras::{Column, TableBuilder};
 use fk_core::edit::{bulk_value, parse_num, Bulk};
-use fk_core::pex::Library;
+use fk_core::pex::{Library, Prop};
+use fk_core::pexfile::V;
 use fk_core::query::{columns, Query};
 use fk_core::schema::{schema, Ty};
+use fk_core::scripts::NewProp;
 use fk_core::session::{Key, Session};
 use fk_core::tree::{self, Kind, Val};
 use fk_core::{sig_str, Sig};
@@ -43,12 +45,37 @@ pub enum Target {
     DeedWord,
     /// Чьё лицо показать.
     Mimic,
+    /// На ком показывать движение записи анимации.
+    StandIn,
+    /// Каким звуком пробовать помещение.
+    Sample,
+    /// Другой перк в том же узле дерева и другой связанный навык: навык дерева и номер узла.
+    StarPerk(Key, u32),
+    StarSkill(Key, u32),
+    /// В какую тему уходят реплики или их копии.
+    Speech(Vec<Key>, bool),
+    /// Новая ветка этой темы.
+    Bough(Key),
+    /// Новый квест этой ветки, темы, сцены или пакета.
+    Owner(Key),
+    /// Чем заменить текстуру земли: мир, клетка, четверть, слой.
+    Soil(Key, (i32, i32), usize, usize),
     /// Объект по умолчанию с этим кодом.
     Basic(u32),
     /// Перк в дерево навыка, в это место сетки.
     Star(Key, [f32; 2]),
     /// Базовый объект для нового объёма.
     Solid(fk_core::place::Solid),
+    /// Ячейка, чей свет взять в этот шаблон.
+    Light(Key),
+    /// Набор ударов, из которого дополнить этот.
+    Impacts(Key),
+    /// Набор текстур для формы модели: запись, поле замен, имя и номер формы.
+    Swap(Key, String, String, i64),
+    /// Регион, чьи объекты добавить к этому.
+    Copse(Key),
+    /// Шаг в набор, к этому виду движения.
+    Step(Key, usize),
 }
 
 pub struct Picker {
@@ -56,25 +83,38 @@ pub struct Picker {
     pub sigs: Vec<Sig>,
     pub q: String,
     any: bool,
+    /// Отбор тем окна CK «Select topic»: только начала веток, только этот квест, только этот вид диалога.
+    pub only: [bool; 3],
+    /// Запись, для которой выбирают.
+    pub about: Option<Key>,
     view: Vec<u32>,
-    key: Option<(String, bool, u64)>,
+    key: Option<(String, bool, [bool; 3], u64)>,
     cur: usize,
     focus: bool,
     /// Нужна не запись, а размещённый объект: открыть другое окно.
     pub world: bool,
+    /// Отмеченные Ctrl+щелчком: в список можно добавить несколько сразу.
+    pub more: Vec<Key>,
+    clicked: bool,
 }
 impl Picker {
+    /// Запись, на которой человек остановился: её видно в «Просмотре», пока окно открыто.
+    pub fn looking(&self, s: &Session) -> Option<Key> {
+        self.view.get(self.cur).filter(|_| self.clicked).map(|&i| s.rows[i as usize].key)
+    }
     pub fn new(target: Target, sigs: &[Sig]) -> Picker {
-        Picker { target, sigs: sigs.to_vec(), q: String::new(), any: false, view: vec![], key: None, cur: 0, focus: true, world: false }
+        Picker { target, sigs: sigs.to_vec(), q: String::new(), any: false, only: [false; 3], about: None, view: vec![], key: None, cur: 0, focus: true, world: false, more: vec![], clicked: false }
     }
     /// `Some(None)` — закрыть, `Some(Some(k))` — выбрано.
     pub fn ui(&mut self, ctx: &egui::Context, s: &Session) -> Option<Option<Key>> {
         let mut out = None;
-        let key = (self.q.clone(), self.any, s.revision);
+        let topics = self.sigs == [*b"DIAL"];
+        let key = (self.q.clone(), self.any, self.only, s.revision);
         if self.key.as_ref() != Some(&key) {
             let all = self.any || self.sigs.is_empty();
             let sigs = &self.sigs;
             self.view = Query::parse(&self.q).run(s, &|x| all || sigs.contains(&x));
+            if topics && self.only != [false; 3] { self.view = topics_like(s, &self.view, self.about, self.only) }
             // Точное начало EditorID важнее совпадения в середине.
             let q = self.q.to_lowercase();
             self.view.sort_by_cached_key(|&i| {
@@ -86,7 +126,7 @@ impl Picker {
         }
         let mut open = true;
         let types: Vec<String> = self.sigs.iter().map(|x| sig_str(*x)).collect();
-        egui::Window::new(t!("Выбор записи")).open(&mut open).collapsible(false).default_size([680.0, 460.0]).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Выбор записи"), egui::Id::unique("picker"), &mut open).collapsible(false).default_size([680.0, 460.0]).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
             let (up, down, enter, esc) = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
             ui.horizontal(|ui| {
                 let r = ui.add(egui::TextEdit::singleline(&mut self.q).hint_text(t!("EditorID, имя или FormID")).desired_width(330.0));
@@ -102,12 +142,22 @@ impl Picker {
                 }
                 ui.weak(format!("{} · {}", if types.is_empty() { t!("любой тип").into() } else { types.iter().take(5).cloned().collect::<Vec<_>>().join(", ") }, self.view.len()));
             });
+            if topics {
+                ui.horizontal(|ui| {
+                    let quest = self.about.and_then(|k| s.quest_of(k));
+                    ui.checkbox(&mut self.only[0], t!("Начала веток")).on_hover_text(t!("Только темы, с которых игрок может начать разговор: Top-Level"));
+                    ui.add_enabled(quest.is_some(), egui::Checkbox::new(&mut self.only[1], t!("Этот квест")));
+                    ui.add_enabled(quest.is_some() && topic_of(s, self.about).is_some(), egui::Checkbox::new(&mut self.only[2], t!("Этот вид диалога"))).on_hover_text(t!("Той же категории и подтипа, что и нынешняя тема"));
+                });
+            }
+            if up || down { self.clicked = true }
             if down {
                 self.cur = (self.cur + 1).min(self.view.len().saturating_sub(1));
             }
             if up {
                 self.cur = self.cur.saturating_sub(1);
             }
+            let many = matches!(self.target, Target::List(..));
             if enter {
                 out = self.view.get(self.cur).map(|&i| Some(s.rows[i as usize].key));
             }
@@ -115,14 +165,15 @@ impl Picker {
                 out = Some(None);
             }
             let mut t = TableBuilder::new(ui).id_salt("pick").striped(true).sense(egui::Sense::click()).column(Column::exact(50.0)).column(Column::initial(270.0).clip(true).resizable(true)).column(Column::remainder().clip(true)).column(Column::exact(80.0)).min_scrolled_height(340.0);
-            if up || down {
+            // В пустой таблице прокручивать некуда: egui_extras считает там строку номер −1.
+            if (up || down) && !self.view.is_empty() {
                 t = t.scroll_to_row(self.cur, None);
             }
             t.body(|b| {
                 b.rows(20.0, self.view.len(), |mut r| {
                     let i = r.index();
                     let x = &s.rows[self.view[i] as usize];
-                    r.set_selected(i == self.cur);
+                    r.set_selected(i == self.cur && self.more.is_empty() || self.more.contains(&x.key));
                     r.col(|ui| {
                         ui.weak(sig_str(x.sig));
                     });
@@ -137,20 +188,56 @@ impl Picker {
                     });
                     let resp = r.response();
                     if resp.clicked() {
-                        self.cur = i;
+                        if many && resp.ctx.input(|i| i.modifiers.command) {
+                            // Первая отметка захватывает и ту строку, что была выбрана щелчком.
+                            if self.more.is_empty() && self.clicked && self.cur != i { self.more.extend(self.view.get(self.cur).map(|v| s.rows[*v as usize].key)) }
+                            match self.more.iter().position(|k| *k == x.key) { Some(n) => { self.more.remove(n); } None => self.more.push(x.key) }
+                        } else {
+                            self.more.clear();
+                        }
+                        (self.cur, self.clicked) = (i, true);
                     }
                     if resp.double_clicked() {
+                        self.more.clear();
                         out = Some(Some(x.key));
                     }
                 });
             });
-            ui.weak(t!("Enter или двойной щелчок — выбрать, Esc — закрыть"));
+            ui.horizontal(|ui| {
+                if !self.more.is_empty() {
+                    if ui.button(tf!("Добавить отмеченные ({})", self.more.len())).clicked() { out = Some(Some(self.more[0])) }
+                } else if ui.add_enabled(self.cur < self.view.len(), egui::Button::new(t!("Выбрать"))).clicked() {
+                    out = self.view.get(self.cur).map(|&i| Some(s.rows[i as usize].key));
+                }
+                if ui.button(t!("Отмена")).clicked() { out = Some(None) }
+                ui.weak(if many { t!("Enter или двойной щелчок — выбрать, Ctrl+щелчок — отметить несколько, Esc — закрыть") } else { t!("Enter или двойной щелчок — выбрать, Esc — закрыть") });
+            });
         });
         if !open {
             out = Some(None);
         }
         out
     }
+}
+
+/// Тема этой записи: сама или та, где лежит реплика.
+fn topic_of(s: &Session, k: Option<Key>) -> Option<Key> {
+    let k = k?;
+    match &s.sig_of(k)? { b"DIAL" => Some(k), b"INFO" => s.parent(k).map(|p| p.0), _ => None }
+}
+fn topics_like(s: &Session, v: &[u32], about: Option<Key>, only: [bool; 3]) -> Vec<u32> {
+    use rayon::prelude::*;
+    // Начало разговора — тема, с которой начинается ветка с флагом Top-Level.
+    let starts: std::collections::HashSet<Key> = if !only[0] { Default::default() } else {
+        s.rows.par_iter().filter(|r| r.alive && r.sig == *b"DLBR" && s.int_at(r.key, "Flags").unwrap_or(0) & 1 != 0).filter_map(|r| s.form_of(r.key, "StartingTopic")).collect()
+    };
+    let quest = about.and_then(|k| s.quest_of(k));
+    let kind = |k: Key| (s.int_at(k, "Data.Category"), s.int_at(k, "Data.Subtype"));
+    let like = topic_of(s, about).map(kind);
+    v.par_iter().copied().filter(|&i| {
+        let k = s.rows[i as usize].key;
+        (!only[0] || starts.contains(&k)) && (!only[1] || quest.is_none() || fk_core::voice::quest_of_topic(s, k) == quest) && (!only[2] || like.is_none_or(|l| kind(k) == l))
+    }).collect()
 }
 
 pub struct Create {
@@ -254,6 +341,8 @@ impl BulkDlg {
     fn make_preview(&self, s: &Session, path: &str) -> (Vec<(String, String, Result<String, String>)>, usize) {
         let mut v = vec![];
         let mut n = 0;
+        // Запись для всех строк одна и ищется, если понадобится, один раз.
+        let mut target: Option<Result<String, String>> = None;
         for &k in &self.keys {
             let Ok((p, d)) = s.decode_winner(k) else { continue };
             let Some(Kind::Leaf(ty, old)) = tree::find(&d.nodes, path).map(|n| &n.kind) else { continue };
@@ -266,7 +355,7 @@ impl BulkDlg {
                 x => x.clone(),
             };
             let new = match self.op() {
-                Ok(Bulk::Assign(t)) if matches!(ty, Ty::Form(_)) => if t.trim().is_empty() { Ok("—".into()) } else { s.resolve(&t).map(|k| s.describe(k)) },
+                Ok(Bulk::Assign(t)) if matches!(ty, Ty::Form(_)) => if t.trim().is_empty() { Ok("—".into()) } else { target.get_or_insert_with(|| s.resolve_any(&t).map(|k| s.describe_nested(k)).map_err(|e| format!("{e:#}"))).clone().map_err(anyhow::Error::msg) },
                 Ok(op) => bulk_value(ty, &o, &op).map(|x| x.map(|x| s.fmt_val(p, ty, &x)).unwrap_or_else(|| t!("без изменений").into())),
                 Err(e) => Err(anyhow::anyhow!(e)),
             };
@@ -278,7 +367,7 @@ impl BulkDlg {
     pub fn ui(&mut self, ctx: &egui::Context, s: &Session) -> Option<BulkAct> {
         let mut out = None;
         let mut open = true;
-        egui::Window::new(tf!("Массовая правка · записей: {}", self.keys.len())).id(egui::Id::unique("bulk")).open(&mut open).collapsible(false).resizable(false).default_width(620.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        crate::windows::window(ctx, tf!("Массовая правка · записей: {}", self.keys.len()), egui::Id::unique("bulk"), &mut open).collapsible(false).resizable(false).default_width(620.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.lists, false, t!("Значение поля"));
                 ui.add_enabled_ui(!self.list_fields.is_empty(), |ui| ui.selectable_value(&mut self.lists, true, t!("Списки (ключевые слова, перки…)")));
@@ -431,30 +520,91 @@ pub struct ScriptDlg {
     pub key: Key,
     pub path: String,
     /// `None` — выбираем скрипт; иначе — свойство этого скрипта.
-    script: Option<String>,
+    pub script: Option<String>,
     have: Vec<String>,
     q: String,
     ty: u8,
     all: Vec<(String, u8, String, String)>,
-    note: Option<String>,
+    /// Свойства скрипта: из них берётся начальное значение.
+    props: Vec<Prop>,
+    pub note: Option<String>,
     focus: bool,
+    /// Новое свойство для исходника.
+    fresh: NewProp,
+    /// Скрипт лежит в чужом архиве.
+    foreign: bool,
+    /// Имена типов для подсказки.
+    types: Vec<String>,
 }
 pub enum ScriptAct {
     Close,
     Script(String),
-    Prop(String, u8),
+    /// Имя, тип и значение, с которого начать.
+    Prop(String, u8, V),
+    /// Дописать свойство в сам скрипт.
+    New(NewProp),
 }
 impl ScriptDlg {
     pub fn script(key: Key, path: String, lib: &Library) -> ScriptDlg {
         let all = lib.names().into_iter().map(|n| (n, 0, String::new(), String::new())).collect();
         let note = lib.is_empty().then(|| t!("Скомпилированные скрипты (.pex) не найдены. Введите имя вручную.").to_string());
-        ScriptDlg { key, path, script: None, have: vec![], q: String::new(), ty: 1, all, note, focus: true }
+        ScriptDlg { key, path, script: None, have: vec![], q: String::new(), ty: 1, all, props: vec![], note, focus: true, fresh: Default::default(), foreign: false, types: vec![] }
     }
-    pub fn prop(key: Key, path: String, script: String, have: Vec<String>, lib: &Library) -> ScriptDlg {
-        let (p, miss) = lib.props(&script);
-        let all = p.into_iter().filter(|p| !have.iter().any(|h| h.eq_ignore_ascii_case(&p.name))).map(|p| (p.name.clone(), p.code(), p.ty.clone(), if p.doc.is_empty() { p.owner.clone() } else { format!("{} · {}", p.owner, p.doc) })).collect();
+    pub fn prop(key: Key, path: String, script: String, have: Vec<String>, lib: &Library, me: &str) -> ScriptDlg {
+        let (props, miss) = lib.props(&script);
+        // Рядом с типом — значение из скрипта: оно действует, пока своего у записи нет.
+        let kind = |p: &Prop| { let d = p.default_text(); if d.is_empty() { p.ty.clone() } else { format!("{} = {d}", p.ty) } };
+        let all = props.iter().filter(|p| !have.iter().any(|h| h.eq_ignore_ascii_case(&p.name))).map(|p| (p.name.clone(), p.code(), kind(p), if p.doc.is_empty() { p.owner.clone() } else { format!("{} · {}", p.owner, p.doc) })).collect();
         let note = miss.map(|m| tf!("Не найден файл {m}.pex — его свойства не показаны, но имя можно ввести вручную."));
-        ScriptDlg { key, path, script: Some(script), have, q: String::new(), ty: 1, all, note, focus: true }
+        let foreign = lib.foreign(&script.to_lowercase(), me);
+        let types = ["Int", "Float", "Bool", "String"].iter().map(|t| t.to_string()).chain(lib.names()).collect();
+        ScriptDlg { key, path, script: Some(script), have, q: String::new(), ty: 1, all, props, note, focus: true, fresh: Default::default(), foreign, types }
+    }
+    /// С чего начнёт свойство записи: со значения из скрипта.
+    fn start(&self, name: &str) -> V {
+        self.props.iter().find(|p| p.name.eq_ignore_ascii_case(name)).map_or(V::None, |p| p.init.clone())
+    }
+    /// «Add Script Property» из CK: свойство, которого в скрипте ещё нет.
+    fn fresh_ui(&mut self, ui: &mut Ui) -> Option<NewProp> {
+        let mut go = false;
+        let (p, types) = (&mut self.fresh, &self.types);
+        egui::CollapsingHeader::new(t!("Новое свойство в самом скрипте")).id_salt("fresh").show(ui, |ui| {
+            if self.foreign { ui.colored_label(crate::ACCENT, t!("Это скрипт игры или другого мода: ваш исходник и сборка лягут рядом и заменят чужие")); }
+            egui::Grid::new("fresh").num_columns(2).show(ui, |ui| {
+                ui.label(t!("Тип:"));
+                ui.horizontal(|ui| {
+                    named(ui.add(egui::TextEdit::singleline(&mut p.ty).desired_width(170.0).hint_text("Int, Float, Keyword…")), t!("Тип нового свойства"));
+                    let find = p.ty.trim().to_lowercase();
+                    ui.menu_button(t!("Список"), |ui| {
+                        egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| for t in types.iter().filter(|t| t.to_lowercase().contains(&find)).take(200) {
+                            if ui.button(t).clicked() { p.ty = t.clone(); ui.close() }
+                        });
+                    }).response.on_hover_text(t!("Типы, в имени которых есть набранное"));
+                    ui.checkbox(&mut p.array, t!("массив"));
+                });
+                ui.end_row();
+                ui.label(t!("Имя:"));
+                named(ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(280.0)), t!("Имя нового свойства"));
+                ui.end_row();
+                let simple = !p.array && matches!(p.ty.trim().to_lowercase().as_str(), "int" | "float" | "bool" | "string");
+                ui.label(t!("Начальное значение:"));
+                named(ui.add_enabled(simple, egui::TextEdit::singleline(&mut p.init).desired_width(280.0)), t!("Начальное значение")).on_disabled_hover_text(t!("Бывает только у числа, строки и Bool. Ссылку задают в записи"));
+                if !simple { p.init.clear() }
+                ui.end_row();
+                ui.label(t!("Описание:"));
+                named(ui.add(egui::TextEdit::multiline(&mut p.doc).desired_width(280.0).desired_rows(2)), t!("Описание нового свойства"));
+                ui.end_row();
+                ui.label("");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut p.hidden, "Hidden").on_hover_text(t!("Не показывать свойство в редакторе"));
+                    ui.checkbox(&mut p.conditional, "Conditional").on_hover_text(t!("Условия смогут читать его функцией GetVMQuestVariable или GetVMScriptVariable. Такую же пометку получит и сам скрипт: без неё переменная им не видна"));
+                });
+                ui.end_row();
+            });
+            let ready = !p.ty.trim().is_empty() && !p.name.trim().is_empty();
+            go = ui.add_enabled(ready, egui::Button::new(t!("Добавить в скрипт"))).on_hover_text(t!("Допишет строку в исходник, соберёт скрипт и задаст свойство этой записи")).clicked();
+        });
+        go.then(|| NewProp { name: p.name.trim().into(), ..p.clone() })
     }
     pub fn ui(&mut self, ctx: &egui::Context) -> Option<ScriptAct> {
         let mut out = None;
@@ -463,7 +613,7 @@ impl ScriptDlg {
             None => t!("Добавить скрипт").to_string(),
             Some(s) => tf!("Свойство скрипта {s}"),
         };
-        egui::Window::new(title).id(egui::Id::unique("scriptdlg")).open(&mut open).collapsible(false).default_size([600.0, 420.0]).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        crate::windows::window(ctx, title, egui::Id::unique("scriptdlg"), &mut open).collapsible(false).default_size([600.0, 420.0]).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
             let q = self.q.trim().to_lowercase();
             let vis: Vec<usize> = (0..self.all.len()).filter(|&i| self.all[i].0.to_lowercase().contains(&q)).collect();
             ui.horizontal(|ui| {
@@ -485,7 +635,7 @@ impl ScriptDlg {
                     let name = known.as_ref().map_or(self.q.trim().to_string(), |k| k.0.clone());
                     out = Some(match &self.script {
                         None => ScriptAct::Script(name),
-                        Some(_) => ScriptAct::Prop(name, known.map_or(self.ty, |k| k.1)),
+                        Some(_) => { let v = self.start(&name); ScriptAct::Prop(name, known.map_or(self.ty, |k| k.1), v) }
                     });
                 }
                 ui.weak(tf!("{} найдено", vis.len()));
@@ -496,7 +646,8 @@ impl ScriptDlg {
             if !self.have.is_empty() {
                 ui.weak(tf!("Уже задано свойств: {}", self.have.len()));
             }
-            TableBuilder::new(ui).id_salt("sl").striped(true).sense(egui::Sense::click()).column(Column::initial(250.0).clip(true).resizable(true)).column(Column::initial(110.0).clip(true)).column(Column::remainder().clip(true)).min_scrolled_height(300.0).body(|b| {
+            if self.script.is_some() { if let Some(p) = self.fresh_ui(ui) { out = Some(ScriptAct::New(p)) } }
+            TableBuilder::new(ui).id_salt("sl").striped(true).sense(egui::Sense::click()).column(Column::initial(250.0).clip(true).resizable(true)).column(Column::initial(150.0).clip(true).resizable(true)).column(Column::remainder().clip(true)).min_scrolled_height(300.0).body(|b| {
                 b.rows(20.0, vis.len(), |mut r| {
                     let (n, c, t, d) = &self.all[vis[r.index()]];
                     for x in [n, t, d] {
@@ -509,7 +660,7 @@ impl ScriptDlg {
                         self.q = n.clone();
                     }
                     if resp.double_clicked() {
-                        out = Some(if self.script.is_none() { ScriptAct::Script(n.clone()) } else { ScriptAct::Prop(n.clone(), *c) });
+                        out = Some(if self.script.is_none() { ScriptAct::Script(n.clone()) } else { ScriptAct::Prop(n.clone(), *c, self.start(n)) });
                     }
                 });
             });

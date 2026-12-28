@@ -357,10 +357,10 @@ fn a_path_goes_through_borders_and_doors_and_says_where_it_ends() {
     let (a, b) = (s.navs_in(one)[0], s.navs_in(two)[0]);
     let (from, to) = (s.stop_at(one, mid(&s, a, 0)).unwrap(), s.stop_at(two, mid(&s, b, 3)).unwrap());
     assert_eq!((from.nav, from.tri, to.nav, to.tri), (a, 0, b, 3));
-    let p = s.find_path(from, to, Walker::default()).unwrap();
+    let p = s.find_path(from, to, &Walker::default()).unwrap();
     assert!(!p.whole && p.gap > 0.0 && p.tris.iter().all(|t| t.0 == a), "границы ещё не связаны: {p:?}");
     s.join_navs(&[one, two]).unwrap();
-    let p = s.find_path(from, to, Walker::default()).unwrap();
+    let p = s.find_path(from, to, &Walker::default()).unwrap();
     assert!(p.whole && p.hops.is_empty() && p.legs.len() == 1);
     let straight = (0..3).map(|i| (from.at[i] - to.at[i]).powi(2)).sum::<f32>().sqrt();
     assert!(p.length < straight * 1.02 && p.length > straight * 0.98, "на ровном месте путь прямой: {} и {straight}", p.length);
@@ -375,14 +375,14 @@ fn a_path_goes_through_borders_and_doors_and_says_where_it_ends() {
     s.join_doors(out, inn).unwrap();
     let home = s.navs_in(room)[0];
     let goal = s.stop_at(room, mid(&s, home, 0)).unwrap();
-    let p = s.find_path(from, goal, Walker::default()).unwrap();
+    let p = s.find_path(from, goal, &Walker::default()).unwrap();
     assert!(p.whole, "{p:?}");
     assert_eq!(p.hops, [Hop::Door(out)]);
     assert!(p.legs.len() == 2 && *p.legs[1].last().unwrap() == goal.at);
-    assert!(!s.find_path(from, goal, Walker { no_doors: true, ..Default::default() }).unwrap().whole);
+    assert!(!s.find_path(from, goal, &Walker { no_doors: true, ..Default::default() }).unwrap().whole);
     // Вода не для тех, кто её обходит.
     s.edit_navs(&[home], "вода", |_, d| { let all: Vec<usize> = (0..d.faces.len()).collect(); d.set_flag(&all, flag::WATER, true); Ok(()) }).unwrap();
-    assert!(!s.find_path(from, goal, Walker { dry: true, ..Default::default() }).unwrap().whole);
+    assert!(!s.find_path(from, goal, &Walker { dry: true, ..Default::default() }).unwrap().whole);
 }
 
 #[test]

@@ -42,12 +42,15 @@ pub struct Handling {
     pub gizmo: f32,
     /// Сколько ячеек снаружи загружать в каждую сторону: 2 — квадрат 5 на 5.
     pub near: i32,
+    /// На каком расстоянии от середины встаёт камера в только что открытой ячейке: «Default Cell Distance» в CK. 0 — по размеру места.
+    #[serde(default)]
+    pub open: f32,
     /// Человек уже выбрал управление или закрыл вопрос.
     pub asked: bool,
 }
 impl Default for Handling {
     fn default() -> Handling {
-        Handling { style: Style::Modern, keys: Style::Modern, look: 1.0, speed: 1.0, smooth: true, invert: false, mirror: false, fov: 57.0, hint: true, zoom: 1.0, pan: 1.0, turn: 1.0, step: 1.0, gizmo: 1.0, near: fk_core::stage::AROUND, asked: false }
+        Handling { style: Style::Modern, keys: Style::Modern, look: 1.0, speed: 1.0, smooth: true, invert: false, mirror: false, fov: 57.0, hint: true, zoom: 1.0, pan: 1.0, turn: 1.0, step: 1.0, gizmo: 1.0, near: fk_core::stage::AROUND, open: 0.0, asked: false }
     }
 }
 impl Handling {
@@ -64,6 +67,7 @@ impl Handling {
         for v in [&mut h.zoom, &mut h.pan, &mut h.turn] { fix(v, 0.1, 10.0, 1.0) }
         fix(&mut h.step, 0.1, 1024.0, 1.0);
         fix(&mut h.gizmo, 0.4, 3.0, 1.0);
+        fix(&mut h.open, 0.0, 50_000.0, 0.0);
         h.near = h.near.clamp(0, 4);
         h
     }
@@ -322,6 +326,10 @@ impl Editor {
             }
             ui.label(t!("Шаг стрелок без сетки"));
             named(ui.add(egui::DragValue::new(&mut h.step).range(0.1..=1024.0).max_decimals(1)), t!("Шаг стрелок без сетки"));
+            ui.end_row();
+            ui.label(t!("Камера в открытой ячейке"));
+            let far = egui::DragValue::new(&mut h.open).range(0.0..=50_000.0).speed(8.0).max_decimals(0).custom_formatter(|v, _| if v < 1.0 { t!("по размеру места").into() } else { format!("{v:.0}") });
+            named(ui.add(far), t!("Камера в открытой ячейке")).on_hover_text(t!("Расстояние от камеры до середины ячейки, когда её открыли. 0 — подбирается само. В CK это Default Cell Distance, там стоит 256"));
             ui.end_row();
             ui.label(t!("Ячеек вокруг камеры"));
             let name = |n: i32| format!("{0} × {0}", n * 2 + 1);

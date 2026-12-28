@@ -79,7 +79,7 @@ fn check(a: &Args) -> Result<bool> {
     println!("{}", tf!("Проверка: ошибок {}, предупреждений {}, сведений {}", n(Severity::Error), n(Severity::Warn), n(Severity::Info)));
     Ok(n(Severity::Error) == 0)
 }
-pub const REPORTS: [&str; 14] = ["navmeshes", "rooms", "water", "missing", "cells", "test-cells", "plugins", "stale", "sizes", "spare", "tones", "locks", "spawns", "conditions"];
+pub const REPORTS: [&str; 15] = ["census", "navmeshes", "rooms", "water", "missing", "cells", "test-cells", "plugins", "stale", "sizes", "spare", "tones", "locks", "spawns", "conditions"];
 fn report(a: &Args) -> Result<bool> {
     let what = a.word(2, &REPORTS.join(", "))?;
     ensure!(REPORTS.contains(&what), tf!("нет отчёта {what}; есть {}", REPORTS.join(", ")));
@@ -98,8 +98,9 @@ fn report(a: &Args) -> Result<bool> {
         "sizes" => census::sizes(&m.s, &assets(), scope),
         "spare" => census::spare(&m.s, &m.data, &m.names)?,
         "navmeshes" => m.s.nav_audit(scope),
+        "census" => m.s.census(scope),
         "rooms" => m.s.room_faults(scope),
-        "water" => m.s.water_faults(scope),
+        "water" => census::water(&m.s, &assets(), scope),
         "locks" => m.s.locks(scope),
         "test-cells" => census::cells(&m.s, &assets(), scope, a.on("--interiors"), &Default::default()),
         "tones" => m.s.tones(scope),
@@ -225,6 +226,17 @@ fn esl(a: &Args) -> Result<bool> {
     Ok(true)
 }
 
+/// Списки локаций у всего плагина: при сохранении они обновляются только там, где что-то меняли.
+fn locations(a: &Args) -> Result<bool> {
+    let mut m = open(a)?;
+    let n = m.s.tend_locations(true)?;
+    if n == 0 { println!("{}", t!("Списки локаций уже в порядке")); return Ok(true) }
+    let b = m.s.save(&spare(), false)?;
+    println!("{}", tf!("Списки локаций пересобраны, изменено записей: {n}"));
+    if let Some(b) = b { println!("{}", tf!("Прежний плагин — в {}", b.display())) }
+    Ok(true)
+}
+
 /// `None` — такой команды нет.
 pub fn run(name: &str, a: &Args) -> Option<Result<bool>> {
     Some(match name {
@@ -236,6 +248,7 @@ pub fn run(name: &str, a: &Args) -> Option<Result<bool>> {
         "seq" => seq(a),
         "texts" => texts(a),
         "esl" => esl(a),
+        "locations" => locations(a),
         "world" => crate::wide::run(a),
         _ => return None,
     })

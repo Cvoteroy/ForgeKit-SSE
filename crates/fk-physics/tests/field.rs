@@ -107,6 +107,16 @@ fn islands_covers_marks_and_parts() {
     s.edit_navs(&[main], "укрытие", |_, d| { fk_core::cover::set(&mut d.faces[0], 0, 8, 0); Ok(()) }).unwrap();
     assert_eq!((s.clear_covers(&keys, false).unwrap(), s.clear_covers(&keys, false).unwrap()), (1, 0));
     assert!(s.nav(main).unwrap().cover.is_empty());
+    // «Только найденные» — по пометке у самого укрытия, а не у навмеша: соседнее, поставленное руками, остаётся.
+    s.edit_navs(&[main], "укрытие", |_, d| {
+        fk_core::cover::set(&mut d.faces[0], 0, 8, 0);
+        fk_core::cover::set(&mut d.faces[1], 1, 6, 0);
+        d.faces[1].cover |= fk_core::cover::FOUND;
+        Ok(())
+    }).unwrap();
+    assert_eq!((s.clear_covers(&keys, true).unwrap(), s.clear_covers(&keys, true).unwrap()), (1, 0));
+    assert_eq!(s.nav(main).unwrap().tris.iter().map(|t| t.cover != 0).collect::<Vec<_>>(), [true, false]);
+    assert_eq!(s.clear_covers(&keys, false).unwrap(), 1);
     // Выбранный треугольник становится отдельным навмешем, а переход по разрезу остаётся.
     let new = s.part_nav(main, &[1]).unwrap();
     assert_eq!((s.nav(main).unwrap().tris.len(), s.nav(new).unwrap().tris.len()), (1, 1));

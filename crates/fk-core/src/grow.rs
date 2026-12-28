@@ -65,6 +65,16 @@ pub struct Recipe {
     pub islands: bool,
     /// Брать зависимые объекты (Enable Parent) такими, какие они в начале игры; иначе — по их собственному флажку.
     pub start: bool,
+    /// Строить ли и по земле, а не только по предметам: «Include Landscape» в CK.
+    pub land: bool,
+    /// Шаг разбора по высоте, «Cell Height» в CK. 0 — половина клетки.
+    pub tall: f32,
+    /// Область меньше квадрата с такой стороной сливается с соседней: «Region Merge Size».
+    pub merge: f32,
+    /// Сторона по краю не длиннее этого: «Edge Max Length». 0 — какая выйдет.
+    pub long: f32,
+    /// Через сколько сверять поверхность с полом: «Detail Mesh Sample Dist». 0 — восемь клеток.
+    pub sample: f32,
 }
 /// Размеры подобраны дважды: по навмешам игры и по узким местам (`cargo run --example tears`): с этими проход шириной 64 и
 /// крутая лестница под низким потолком не рвутся ни под каким углом.
@@ -73,10 +83,14 @@ impl Recipe {
     pub fn outside(self) -> Recipe {
         Recipe { cell: self.cell * 2.5, ..self }
     }
+    /// Размеры, с которых начинает окно «Recast Navmesh Generation» в CK. Щели CK не закрывает, а край отходит на 1,3 клетки.
+    pub fn ck() -> Recipe {
+        Recipe { radius: 32.0, height: 128.0, climb: 32.0, slope: 45.0, cell: 8.0, drift: 1.3 * 8.0, crack: 0.0, ..Default::default() }
+    }
 }
 impl Default for Recipe {
     fn default() -> Recipe {
-        Recipe { radius: 16.0, height: 100.0, climb: 36.0, crack: 24.0, slope: 50.0, cell: 8.0, drift: 14.0, level: 12.0, least: 128.0 * 128.0, ledge: true, simple: true, islands: false, start: true }
+        Recipe { radius: 16.0, height: 100.0, climb: 36.0, crack: 24.0, slope: 50.0, cell: 8.0, drift: 14.0, level: 12.0, least: 128.0 * 128.0, ledge: true, simple: true, islands: false, start: true, land: true, tall: 0.0, merge: 320.0, long: 0.0, sample: 0.0 }
     }
 }
 /// Что получилось.
@@ -123,7 +137,7 @@ pub fn columns(t: &Terrain, r: &Recipe, square: Option<(i32, i32)>) -> Result<Co
         // Огромное помещение разбираем грубее: иначе не хватит ни памяти, ни терпения.
         cell = cell.max(((hi[0] - lo[0]) * (hi[1] - lo[1]) / MOST).sqrt());
     }
-    let tall = (cell / 2.0).max((hi[2] - lo[2]) / 60_000.0);
+    let tall = if r.tall > 0.0 { r.tall.max(0.5) } else { cell / 2.0 }.max((hi[2] - lo[2]) / 60_000.0);
     // Ниже пола и выше потолка нужно место, чтобы было где стоять.
     (lo[2], hi[2]) = (lo[2] - tall * 2.0, hi[2] + r.height + tall * 2.0);
     let near = |k: &[u32; 3]| {
@@ -272,7 +286,7 @@ fn bad(e: &dyn std::fmt::Display) -> anyhow::Error {
 fn mesh(mut c: Columns, t: &Terrain, r: &Recipe, square: Option<(i32, i32)>, home: Home) -> Result<Grown> {
     let one = c.cell * c.cell;
     let cells = |area: f32| (area / one).clamp(0.0, 60_000.0) as u16;
-    let merge = cells(320.0 * 320.0);
+    let merge = cells(r.merge * r.merge);
     crumbs(&mut c, cells(r.least.min(64.0 * 64.0)) as usize);
     c.open.build_distance_field();
     c.open.build_regions(c.border, 0, merge).map_err(|e| bad(&e))?;
@@ -294,6 +308,10 @@ fn mesh(mut c: Columns, t: &Terrain, r: &Recipe, square: Option<(i32, i32)>, hom
     let (parts, dropped) = sift(&mut d, t, r, square);
     if r.simple {
         crate::trim::simplify(&mut d, None, &crate::trim::Slack { level: r.level, drift: r.drift });
+    }
+    // После упрощения: оно спрямило бы разрезанное обратно.
+    if r.long > 0.0 {
+        crate::navtidy::run(&mut d, crate::navtidy::Pass::Long, &crate::navtidy::Tidy { long: r.long.max(32.0), ..Default::default() }, &crate::trim::Slack { level: r.level, drift: r.drift }, None)?;
     }
     ensure!(!d.faces.is_empty(), t!("нашлись только места, до которых не дойти от дверей и NPC. Включите «Оставлять отдельные куски»"));
     ensure!(d.faces.len() < 32_767, tf!("получилось {} треугольников, а навмеш вмещает 32 766: возьмите клетку покрупнее", d.faces.len()));
@@ -402,7 +420,7 @@ fn polygons(c: &Columns, t: &Terrain, r: &Recipe, square: Option<(i32, i32)>, ho
         bail!(t!("места, где человек может пройти, здесь не нашлось"));
     }
     let polys = rings.into_polygon_mesh(6).map_err(|e| bad(&e))?;
-    let fine = DetailNavmesh::new(&polys, &c.open, (cell * 8.0).max(64.0), r.level.max(tall)).map_err(|e| bad(&e))?;
+    let fine = DetailNavmesh::new(&polys, &c.open, if r.sample > 0.0 { r.sample.max(cell) } else { (cell * 8.0).max(64.0) }, r.level.max(tall)).map_err(|e| bad(&e))?;
     let mut soup: Vec<[V3; 3]> = vec![];
     for m in &fine.meshes {
         let at = |i: u8| { let v = fine.vertices[m.base_vertex_index as usize + i as usize]; [v.x, -v.z, v.y] };
@@ -662,6 +680,25 @@ mod tests {
         }
         t.seeds.push([100.0, 100.0, 0.0]);
         t
+    }
+    /// Остальные числа окна «Recast Navmesh Generation»: по умолчанию ничего не меняют, а заданные — действуют.
+    #[test]
+    fn every_recast_number_works() {
+        let t = room();
+        let go = |r: Recipe| grow(&t, &r, None, Home::Cell(None)).unwrap().draft;
+        let base = Recipe::default();
+        let plain = go(base);
+        let longest = |d: &Draft| d.rim().into_iter().map(|(f, e)| { let c = d.corners(f); let (a, b) = (c[e], c[(e + 1) % 3]); (b[0] - a[0]).hypot(b[1] - a[1]) }).fold(0.0, f32::max);
+        assert!(longest(&plain) > 700.0, "комната 1000×800 обведена длинными сторонами: {}", longest(&plain));
+        let cut = go(Recipe { long: 256.0, ..base });
+        assert!(longest(&cut) <= 256.5 && cut.faces.len() > plain.faces.len(), "{}", longest(&cut));
+        // Пол тот же самый, меняется только разбиение.
+        assert!((total(&cut) - total(&plain)).abs() < 1.0);
+        for r in [Recipe { tall: 2.0, ..base }, Recipe { tall: 8.0, ..base }, Recipe { merge: 0.0, ..base }, Recipe { merge: 2000.0, ..base }, Recipe { sample: 32.0, ..base }] {
+            let d = go(r);
+            sound(&d);
+            assert!((total(&d) / total(&plain) - 1.0).abs() < 0.03, "{r:?}: {} и {}", total(&d), total(&plain));
+        }
     }
     fn total(d: &Draft) -> f32 { (0..d.faces.len()).map(|f| area(d, f)).sum() }
     /// Треугольники смотрят вверх, стороны общие не больше чем у двух, а щелей посреди навмеша нет.

@@ -54,6 +54,13 @@ fn nothing_russian_is_left_in_the_english_window() {
     assert_eq!(fk_core::env::language(), fk_lang::Lang::English, "выбор записан");
 
     let mut s = Session::load(&data, &[], ActiveSpec::New { name: "English.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+    // Таблица английского окна открывается не пустой: раздел в ней задан именем из схемы, а не переводом.
+    s.create(*b"WEAP", "MySword").unwrap();
+    assert_eq!(fk_lang::lang(), fk_lang::Lang::English);
+    let mut e = Editor::new(s.fork().s);
+    e.refresh_view();
+    assert_eq!(e.view.len(), 1);
+    s.undo().unwrap();
     fk_lang::set(fk_lang::Lang::Russian);
     let weapon = s.create(*b"WEAP", "MySword").unwrap();
     let quest = s.create(*b"QUST", "MyQuest").unwrap();

@@ -37,6 +37,7 @@ fn steps(h: &mut Harness<'static, fk_app::App>, n: usize) {
 fn editor(s: Session) -> Editor {
     let mut e = Editor::new(s);
     e.dock = fk_app::Dock::in_memory();
+    e.kinds = Default::default();
     e.preview.start = Some(Box::new(|| Err("в этом тесте не нужен".into())));
     e
 }
@@ -46,6 +47,16 @@ fn settle(h: &mut Harness<'static, fk_app::App>) {
     steps(h, 1);
     while ed(h).busy() {
         assert!(t.elapsed().as_secs() < 20, "работа в фоне не закончилась");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        steps(h, 1);
+    }
+    steps(h, 2);
+}
+/// Дождаться, пока таблица покажет столько строк: поиск идёт в другом потоке.
+fn rows(h: &mut Harness<'static, fk_app::App>, n: usize) {
+    let t = std::time::Instant::now();
+    while ed(h).view.len() != n {
+        assert!(t.elapsed().as_secs() < 20, "в таблице {} строк, а не {n}", ed(h).view.len());
         std::thread::sleep(std::time::Duration::from_millis(5));
         steps(h, 1);
     }
@@ -416,7 +427,8 @@ fn unsaved_work_survives_a_crash() {
     click(&mut h, "Восстановить");
     let w = std::time::Instant::now();
     while !matches!(h.state().screen, Screen::Edit(_)) {
-        assert!(w.elapsed().as_secs() < 20);
+        // Что на экране вместо редактора: без этого по ошибке не понять, что случилось.
+        assert!(w.elapsed().as_secs() < 20, "восстановление не закончилось: {:?}", h.query_all_by_label_contains("").map(|n| format!("{n:?}")).collect::<Vec<_>>());
         std::thread::sleep(std::time::Duration::from_millis(10));
         steps(&mut h, 1);
     }
@@ -515,7 +527,7 @@ impl fk_app::preview::Painter for Fake {
         match w.path.as_str() {
             "плохая.nif" => Err("Модель повреждена".into()),
             "упала.nif" => panic!("проверка: сбой при разборе модели"),
-            _ => Ok(fk_app::preview::Info { home: fk_render::camera::Camera { target: [0.0; 3], distance: 10.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 3.0 }, source: "Skyrim - Meshes0.bsa".into(), shapes: 3, triangles: 120, notes: vec!["Текстура a.dds: файла нет".into()], motions: if w.actor.is_some() { vec!["mt_idle.hkx".into(), "mt_run.hkx".into(), "sit.hkx".into()] } else { vec![] }.into(), playing: w.actor.as_ref().map(|_| (w.motion.clone().unwrap_or("mt_idle.hkx".into()), 2.0)).filter(|p| !p.0.is_empty()), live: w.fall || w.path == "огонь.nif", solid: if w.path == "щит.nif" { "тел 1, масса 9".into() } else { String::new() }, falls: w.path == "щит.nif", mimics: if w.actor.is_some() { vec!["Aah".into(), "DialogueHappy".into(), "BlinkLeft".into()] } else { vec![] }.into(), face: None, nodes: vec!["NPC Head [Head]".into(), "NPC Pelvis [Pelv]".into()].into(), flat: Default::default() }),
+            _ => Ok(fk_app::preview::Info { levels: None, begun: w.event.as_ref().map_or(vec![], |e| vec![format!("{}.hkx", e.1.to_lowercase())]).into(), marks: vec![(0.4, "HitFrame".to_string())].into(), home: fk_render::camera::Camera { target: [0.0; 3], distance: 10.0, yaw: 0.0, pitch: 0.0, fov: 0.8, radius: 3.0 }, source: "Skyrim - Meshes0.bsa".into(), shapes: 3, triangles: 120, notes: vec!["Текстура a.dds: файла нет".into()], motions: if w.actor.is_some() { vec!["mt_idle.hkx".into(), "mt_run.hkx".into(), "sit.hkx".into()] } else { vec![] }.into(), playing: w.actor.as_ref().map(|_| (w.motion.clone().unwrap_or("mt_idle.hkx".into()), 2.0)).filter(|p| !p.0.is_empty()), live: w.fall || w.path == "огонь.nif", solid: if w.path == "щит.nif" { "тел 1, масса 9".into() } else { String::new() }, falls: w.path == "щит.nif", mimics: if w.actor.is_some() { vec!["Aah".into(), "DialogueHappy".into(), "BlinkLeft".into()] } else { vec![] }.into(), face: None, nodes: vec!["NPC Head [Head]".into(), "NPC Pelvis [Pelv]".into()].into(), flat: Default::default(), way: w.camera.then(|| std::sync::Arc::new(fk_model::way::Way { name: "Base".into(), long: 2.0, keys: [[0.0, -200.0, 90.0], [200.0, 0.0, 90.0]].map(|t| fk_model::nif::Transform { t, ..Default::default() }).into() })) }),
         }
     }
     fn frame(&mut self, l: &fk_app::preview::Look) -> Result<Vec<u8>, String> {
@@ -726,6 +738,46 @@ fn preview_shows_the_whole_npc() {
     click(&mut h, "Кость NPC Head [Head]");
     assert_eq!(ed(&mut h).preview.marks, ["NPC Head [Head]"]);
     assert!(h.query_by_label("Кость Потерянная").is_some());
+    // Запись анимации: показано движение, которое начинает её событие, на расе с таким же графом поведения.
+    let frame = |f: &str| text(&format!("Actors\\Test\\Character Assets\\{f}.nif"));
+    let e = ed(&mut h);
+    e.s.edit(race, &[EOp::Set("MaleSkeletalModel".into(), frame("skeleton")), EOp::Set("FemaleSkeletalModel".into(), frame("skeleton_female"))]).unwrap();
+    let wave = e.s.create(*b"IDLE", "UiWave").unwrap();
+    e.s.edit(wave, &[EOp::Set("FileName".into(), text("Actors\\Test\\Behaviors\\Master.hkx")), EOp::Set("AnimationEvent".into(), text("MT_Run"))]).unwrap();
+    e.open(wave);
+    info(&mut h, &|e| matches!(&e.preview.info, Some(Ok(i)) if i.begun.as_slice() == ["mt_run.hkx"]));
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Событие MT_Run:").is_some());
+    click(&mut h, "mt_run.hkx");
+    info(&mut h, &|e| name(e).as_deref() == Some("mt_run.hkx") && e.preview.play);
+    // Другой NPC той же расы.
+    click(&mut h, "На ком…");
+    assert!(ed(&mut h).picker.is_some());
+    steps(&mut h, 3);
+    h.query_all_by_label_contains("Bjorn").last().unwrap().click();
+    steps(&mut h, 2);
+    click(&mut h, "Выбрать");
+    info(&mut h, &|e| e.preview.stand_in == Some(npc) && e.picker.is_none());
+    let female = || calls.lock().unwrap().last().is_some_and(|c| c.ends_with("NPC ж"));
+    info(&mut h, &|_| female());
+    // Существо другого вида это движение показать не может: снова раса с нужным графом.
+    ed(&mut h).s.edit(wave, &[EOp::Set("FileName".into(), text("Actors\\Other\\Behaviors\\Master.hkx"))]).unwrap();
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Нет события или нет расы с таким графом поведения").is_some());
+    ed(&mut h).s.undo();
+    // Окно выбора: запись, на которой остановились, видна ещё до выбора, а после отмены возвращается открытая.
+    let n = calls.lock().unwrap().len();
+    ed(&mut h).open(npc);
+    wait(&mut h, n + 1);
+    ed(&mut h).open(wave);
+    info(&mut h, &|e| matches!(&e.preview.info, Some(Ok(i)) if !i.begun.is_empty()));
+    menu(&mut h, "Игра", "Лицо и мимика");
+    steps(&mut h, 3);
+    assert!(ed(&mut h).picker.is_some() && ed(&mut h).preview.peek.is_none(), "пока ничего не отмечено, видна открытая запись");
+    h.query_all_by_label_contains("Bjorn").last().unwrap().click();
+    info(&mut h, &|e| e.preview.peek == Some(npc) && matches!(&e.preview.info, Some(Ok(i)) if i.begun.is_empty()));
+    click(&mut h, "Отмена");
+    info(&mut h, &|e| e.preview.peek.is_none() && matches!(&e.preview.info, Some(Ok(i)) if !i.begun.is_empty()));
     let c = calls.lock().unwrap();
     assert!(c[0].starts_with("скелет.nif") && c[0].ends_with("NPC м") && c[1].starts_with("скелет_ж.nif") && c[1].ends_with("NPC ж"), "{c:?}");
 }
@@ -822,6 +874,19 @@ fn a_mod_is_packed_from_the_menu() {
     done(&mut h);
     assert!(h.query_by_label("Не найдено файлов: 1").is_some());
     assert_eq!(ed(&mut h).pack.on, [true; 4]);
+    // Список в файл и обратно. Лишний файл из папки Data добавляется, пропавший назван.
+    let whole = ed(&mut h).give_list();
+    assert!(whole.contains("Data\\\\meshes\\\\my\\\\sword.nif") && whole.matches(".nif").count() == 3);
+    put("meshes/my/shield.nif", b"nif");
+    ed(&mut h).take_list("[\"Data\\\\Meshes\\\\My\\\\Shield.nif\", \"meshes/my/sword.nif\", \"Data\\\\nowhere.nif\"]");
+    let p = &ed(&mut h).pack;
+    let on: Vec<&str> = p.found.as_ref().unwrap().list.iter().zip(&p.on).filter(|x| *x.1).map(|x| x.0.path.as_str()).collect();
+    assert_eq!(on, ["meshes\\my\\sword.nif", "meshes\\my\\shield.nif"]);
+    assert!(p.said.as_ref().is_some_and(|s| s.1 && s.0.contains("nowhere.nif")));
+    ed(&mut h).take_list(&whole);
+    assert_eq!((ed(&mut h).pack.on.clone(), ed(&mut h).pack.said.as_ref().unwrap().1), (vec![true, true, true, true, false], false));
+    // Строка с ответом сдвинула список на экране.
+    steps(&mut h, 2);
     // Старый файл из архива больше не нужен: галочку снимают.
     h.get_by_label("Взять meshes\\my\\old.nif").click();
     steps(&mut h, 2);
@@ -949,7 +1014,7 @@ fn distant_land_is_made_for_a_new_world() {
     };
     put("meshes/lod/wall_lod.nif", &head::slab());
     let mut s = Session::load(d, &[], ActiveSpec::New { name: "Island.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
-    let path = |p: &str| { let mut b = p.as_bytes().to_vec(); b.resize(260, 0); EVal::Val(Val::Bytes(b)) };
+    let path = |p: &str| EVal::Val(Val::Str(p.into()));
     let wall = s.create(*b"STAT", "Wall").unwrap();
     let _ = s.edit(wall, &[EOp::Add("DistantLOD".into())]);
     s.edit(wall, &[EOp::Set("DistantLOD.Level0".into(), path("LOD\\Wall_LOD.nif")), EOp::Set("DistantLOD.Level1".into(), path("LOD\\Lost_LOD.nif"))]).unwrap();
@@ -1148,6 +1213,30 @@ fn code_is_completed_while_typing() {
     ed(&mut h).open_script("Mine", Some(4));
     steps(&mut h, 4);
     let i = ed(&mut h).code.docs.iter().position(|d| d.name == "Mine").unwrap();
+    // Файл поправили в другой программе: нетронутый здесь скрипт перечитывается сам.
+    let file = dir.join("Mine.psc");
+    let was = std::fs::read_to_string(&file).unwrap();
+    let write = |t: &str, ahead: u64| {
+        std::fs::write(&file, t).unwrap();
+        // Время файла точнее секунды бывает не везде.
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(ahead)).unwrap();
+    };
+    let wait = |h: &mut Harness<'static, fk_app::App>, f: &dyn Fn(&mut Editor) -> bool| { let t = std::time::Instant::now(); while !f(ed(h)) { assert!(t.elapsed().as_secs() < 20, "правка снаружи не замечена"); std::thread::sleep(std::time::Duration::from_millis(20)); steps(h, 1); } };
+    write(&format!("{was}; снаружи\n"), 10);
+    wait(&mut h, &|e| e.code.docs[i].text.contains("; снаружи"));
+    assert!(!ed(&mut h).code.dirty());
+    write(&was, 20);
+    wait(&mut h, &|e| !e.code.docs[i].text.contains("; снаружи"));
+    // Свои несохранённые правки чужими не затираются.
+    ed(&mut h).code.docs[i].text.push_str("; моё\n");
+    write(&format!("{was}; снаружи\n"), 30);
+    wait(&mut h, &|e| e.msg.as_ref().is_some_and(|m| m.1 && m.0.contains("Mine.psc")));
+    assert!(ed(&mut h).code.docs[i].text.ends_with("; моё\n"));
+    write(&was, 40);
+    let clean = ed(&mut h).code.docs[i].text.replace("; моё\n", "");
+    ed(&mut h).code.docs[i].text = clean;
+    ed(&mut h).open_script("Mine", Some(4));
+    steps(&mut h, 4);
     // Курсор стоит в начале четвёртой строки.
     let field = h.get_by_label("Код Papyrus");
     field.type_text("who.Kn");
@@ -1220,6 +1309,17 @@ fn voice_pane_lists_lines_and_files() {
     // На сервере сборки звуковой карты нет: тогда об этом должно быть сказано, а не тишина без объяснений.
     let now = ed(&mut h).audio().now();
     if fk_app::sound::speakers() == 0 { assert!(!heard && now.error.is_some(), "{now:?}") } else { assert!(heard, "{now:?}") }
+    // Кто скажет это таким голосом — поимённо.
+    click(&mut h, "Кто говорит голосом FemaleNord");
+    assert!(h.query_all_by_label_contains("NPC с голосом FemaleNord: 1").count() == 1 && h.query_all_by_label_contains("Anna [NPC_:").count() > 0);
+    h.key_press(eframe::egui::Key::Escape);
+    steps(&mut h, 2);
+    // У второй реплики говорящий не назван: голос выбирают сами.
+    click(&mut h, "Не твоё дело");
+    assert_eq!(h.query_all_by_label("Прослушать FemaleNord").count(), 0);
+    choose(&mut h, "+ Другой голос", "FemaleNord");
+    assert_eq!(h.query_all_by_label("Прослушать FemaleNord").count(), 1);
+    click(&mut h, "Меня зовут Анна");
     // Отборы: без озвучки остаётся только вторая реплика, без эмоции — только первая.
     click(&mut h, "Без озвучки");
     assert!(h.query_by_label("Меня зовут Анна").is_none() || h.query_all_by_label("Меня зовут Анна").count() == 1, "в списке её быть не должно, внизу она выбрана");
@@ -1430,6 +1530,17 @@ fn an_empty_voice_pane_says_what_to_do() {
     assert!(h.query_by_label_contains("Щёлкните реплику").is_some());
     click(&mut h, "Меня зовут Анна");
     assert!(h.query_by_label_contains("Щёлкните реплику").is_none() && h.query_by_label("● Записать").is_some());
+    // Кнопки под итогом идут подряд, ни одна не выталкивает остальные вниз.
+    let wide = h.ctx.content_rect().size();
+    for x in [500.0, 700.0, 900.0, 1100.0] {
+        h.set_size(egui::vec2(x, 900.0));
+        steps(&mut h, 4);
+        let y = ["Записи из папки…", "Губы всем", "Выгрузить…"].map(|n| h.get_by_label(n).rect());
+        // В конце строки кнопка не сжимается в столбик букв: ей место на следующей.
+        assert!(y.iter().all(|r| r.height() < 30.0) && y[2].top() - y[0].top() < 60.0, "ширина {x}: {y:?}");
+    }
+    h.set_size(wide);
+    steps(&mut h, 4);
     assert!(h.query_by_label_contains("новая запись заменит").is_none(), "реплика своя");
     // Отбор, под который ничего не подходит.
     ed(&mut h).voice.q = "такого текста нет".into();
@@ -1473,13 +1584,15 @@ fn a_chest_shows_what_drops_from_it() {
     for (i, (k, lv)) in [(a, 1), (b, 30)].into_iter().enumerate() { s.edit(l, &[EOp::Add("Entries".into()), int(&format!("Entries[{i}].Entry.Level"), lv), form(&format!("Entries[{i}].Entry.Item"), k), int(&format!("Entries[{i}].Entry.Count"), 1)]).unwrap(); }
     s.edit(l, &[int("Flags", 1), int("ChanceNone", 40)]).unwrap();
     let c = s.create(*b"CONT", "UiChest").unwrap();
-    s.edit(c, &[EOp::Add("Items".into()), form("Items[0].Item.Item", l), int("Items[0].Item.Count", 2)]).unwrap();
+    s.edit(c, &[EOp::Add("Items".into()), form("Items[0].Item.Item", l), int("Items[0].Item.Count", 2), EOp::Set("Data.Weight".into(), EVal::Val(Val::F32(200.0)))]).unwrap();
+    s.edit(a, &[int("Game.Value", 50), EOp::Set("Game.Weight".into(), EVal::Val(Val::F32(9.0)))]).unwrap();
     ed(&mut h).open(c);
     steps(&mut h, 3);
     click(&mut h, "Что выпадет");
     steps(&mut h, 10);
     // На двадцатом уровне доступен один меч: два одинаковых с вероятностью 60%.
     assert!(h.query_by_label("60%").is_some() && h.query_by_label("1,20").is_some() && h.query_by_label("Ничего не выпадет: 40%").is_some());
+    assert!(h.query_by_label_contains("в среднем 10.8 и 60 · вмещает 200").is_some(), "два меча с шансом 60%: 1,2 · 9 и 1,2 · 50");
     ed(&mut h).loot.level = 40;
     steps(&mut h, 3);
     assert_eq!(h.query_all_by_label("30%").count(), 2);
@@ -1582,6 +1695,25 @@ fn a_perk_tree_is_drawn_and_edited_with_the_mouse() {
     let four = ed(&mut h).s.resolve("PerkFour").unwrap();
     assert_eq!((t[4].perk, t[4].at(), t[2].links.clone()), (Some(four), [1.0, 3.0], vec![4]));
     click(&mut h, "Перк: PerkTwo");
+    // Другой перк в том же узле: место и линии прежние.
+    let was = tree(&mut h)[2].clone();
+    let other = ed(&mut h).s.create(*b"PERK", "PerkSpare").unwrap();
+    steps(&mut h, 2);
+    click(&mut h, "Другой перк…");
+    // Окно выбора встаёт на место не с первого кадра.
+    steps(&mut h, 5);
+    h.query_all_by_label_contains("PerkSpare").last().unwrap().click();
+    steps(&mut h, 2);
+    click(&mut h, "Выбрать");
+    let now = tree(&mut h)[2].clone();
+    assert_eq!(now, fk_core::stars::Star { perk: Some(other), ..was });
+    ed(&mut h).s.undo();
+    steps(&mut h, 2);
+    click(&mut h, "Навык: UiSkill");
+    assert!(ed(&mut h).picker.as_ref().is_some_and(|p| p.sigs == [*b"AVIF"]));
+    click(&mut h, "Отмена");
+    ed(&mut h).s.undo();
+    steps(&mut h, 2);
     click(&mut h, "Убрать из дерева");
     let t = tree(&mut h);
     assert!(t.len() == 4 && t[1].links.is_empty());
@@ -1606,6 +1738,13 @@ fn idles_are_ordered_by_dragging() {
     let a = h.get_by_label("Ветвь: IdleA").rect();
     drag(&mut h, c.center(), a.center_top() + eframe::egui::vec2(0.0, 2.0));
     assert_eq!(line(&mut h, act), [v[2], v[0], v[1]]);
+    // Копия встаёт сразу за оригиналом, и порядок остаётся ясным.
+    click(&mut h, "Ветвь: IdleA");
+    click(&mut h, "Дублировать");
+    let twin = ed(&mut h).s.resolve("IdleACopy01").unwrap();
+    assert_eq!((line(&mut h, act), ed(&mut h).s.grove(*b"IDLE").odd.len()), (vec![v[2], v[0], twin, v[1]], 0));
+    ed(&mut h).s.undo();
+    steps(&mut h, 2);
     // На середину строки — внутрь неё.
     let (b, a) = (at(&h, "Ветвь: IdleB"), at(&h, "Ветвь: IdleA"));
     drag(&mut h, b, a);
@@ -1956,4 +2095,974 @@ fn a_tree_is_seen_even_if_its_root_is_far_away() {
     let t = ed(&mut h).s.stars(skill).unwrap();
     let at = t.last().unwrap().at();
     assert!(t.len() == 40 && at.iter().all(|x| (-1.0..12.0).contains(x)), "{at:?}");
+}
+
+/// Кадр камеры: галочка ставит вид на путь камеры, время ведёт её по нему, взгляд всё время на человеке. Запись не меняется.
+#[test]
+fn a_camera_shot_is_seen_from_the_camera() {
+    let (_t, mut h) = harness();
+    ed(&mut h).preview.start = Some(Box::new(move || Ok(Box::new(Fake(Default::default())))));
+    let k = ed(&mut h).s.create(*b"CAMS", "Shot").unwrap();
+    ed(&mut h).s.edit(k, &[EOp::Add("Model".into()), EOp::Set("Model".into(), EVal::Val(Val::Str("cam.nif".into())))]).unwrap();
+    ed(&mut h).open(k);
+    let rev = ed(&mut h).s.revision;
+    let wait = |h: &mut Harness<'static, fk_app::App>, f: &dyn Fn(&mut Editor) -> bool| {
+        let t = std::time::Instant::now();
+        while !f(ed(h)) { steps(h, 1); assert!(t.elapsed().as_secs() < 20, "просмотр не ответил"); std::thread::sleep(std::time::Duration::from_millis(4)) }
+        steps(h, 2);
+    };
+    wait(&mut h, &|e| matches!(&e.preview.info, Some(Ok(i)) if i.way.is_some()) && e.preview.cam.is_some());
+    assert_eq!(ed(&mut h).preview.cam.unwrap().distance, 10.0, "сначала вид на путь со стороны");
+    click(&mut h, "Из самой камеры");
+    wait(&mut h, &|e| e.preview.time > 0.2);
+    ed(&mut h).preview.play = false;
+    let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 0.5);
+    for (time, at) in [(0.0, [0.0, -200.0, 90.0]), (1.0, [100.0, -100.0, 90.0]), (2.0, [200.0, 0.0, 90.0])] {
+        ed(&mut h).preview.time = time;
+        steps(&mut h, 2);
+        let c = ed(&mut h).preview.cam.unwrap();
+        assert!(near(c.eye(), at) && c.target == [0.0, 0.0, 90.0], "{time}: {:?}", c.eye());
+    }
+    click(&mut h, "Из самой камеры");
+    wait(&mut h, &|e| e.preview.cam.is_some_and(|c| c.distance == 10.0));
+    assert_eq!(ed(&mut h).s.revision, rev);
+}
+
+/// Меню «⋮» у элемента списка: порядок, копия, вставка в другую запись. В CK это правая кнопка в списке условий.
+#[test]
+fn list_items_have_a_menu() {
+    let (_t, mut h) = harness();
+    steps(&mut h, 2);
+    let e = ed(&mut h);
+    let words: Vec<Key> = ["WordA", "WordB", "WordC"].iter().map(|n| e.s.create(*b"KYWD", n).unwrap()).collect();
+    let (a, b) = (e.s.resolve("AlphaSword").unwrap(), e.s.resolve("BetaSword").unwrap());
+    for w in &words { e.s.bulk_list(&[a], "Keywords", *w, true).unwrap(); }
+    let of = |h: &mut Harness<'static, fk_app::App>, k: Key| -> Vec<String> {
+        let e = ed(h);
+        let (p, d) = e.s.decode_winner(k).unwrap();
+        fk_core::tree::find(&d.nodes, "Keywords").map_or(vec![], |n| n.children.iter().filter_map(|c| if let Some(Val::Form(f)) = c.val() { e.s.global(p, *f).map(|k| e.s.row(k).unwrap().edid.to_string()) } else { None }).collect())
+    };
+    ed(&mut h).open(a);
+    steps(&mut h, 3);
+    click(&mut h, "Действия с элементом 1");
+    click(&mut h, "В конец");
+    assert_eq!(of(&mut h, a), ["WordB", "WordC", "WordA"]);
+    click(&mut h, "Действия с элементом 3");
+    click(&mut h, "Выше");
+    assert_eq!(of(&mut h, a), ["WordB", "WordA", "WordC"]);
+    click(&mut h, "Действия с элементом 1");
+    click(&mut h, "Копировать весь список (3)");
+    assert_eq!(ed(&mut h).clips.len(), 3);
+    ed(&mut h).open(b);
+    let kw = ed(&mut h).s.resolve("UiKeyword").unwrap();
+    ed(&mut h).s.bulk_list(&[b], "Keywords", kw, true).unwrap();
+    steps(&mut h, 3);
+    click(&mut h, "Вставить (3)");
+    assert_eq!(of(&mut h, b), ["UiKeyword", "WordB", "WordA", "WordC"]);
+    ed(&mut h).s.undo();
+    assert_eq!(of(&mut h, b), ["UiKeyword"], "вставка отменяется одним разом");
+    // Несколько записей сразу из окна выбора.
+    let n = words.clone();
+    let mut p = fk_app::Picker::new(fk_app::Target::List(b, "Keywords".into(), 1, String::new()), &[*b"KYWD"]);
+    p.more = n;
+    ed(&mut h).picker = Some(p);
+    steps(&mut h, 3);
+    click(&mut h, "Добавить отмеченные (3)");
+    assert_eq!(of(&mut h, b), ["UiKeyword", "WordA", "WordB", "WordC"]);
+}
+
+/// Пустой раздел, а за ним длинный: список открывается с начала. Предложенное имя выделено, и набранное его заменяет.
+#[test]
+fn lists_open_at_the_top_and_suggested_names_are_replaced() {
+    let (_t, mut h) = harness();
+    for i in 0..200 { ed(&mut h).s.create(*b"MISC", &format!("Thing{i:03}")).unwrap(); }
+    steps(&mut h, 2);
+    let armor = h.query_all_by_label_contains("Броня").next().unwrap();
+    armor.click();
+    // Список считается в фоне, до готовности на экране остаётся прежний.
+    let wait = |h: &mut Harness<'static, fk_app::App>, what: &str, f: &dyn Fn(&mut Harness<'static, fk_app::App>) -> bool| {
+        let t = std::time::Instant::now();
+        while !f(h) { assert!(t.elapsed().as_secs() < 20, "не дождались: {what}"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(h, 1); }
+    };
+    wait(&mut h, "пустой раздел", &|h| ed(h).view.is_empty());
+    h.query_all_by_label_contains("Разное").next().unwrap().click();
+    wait(&mut h, "длинный раздел", &|h| ed(h).view.len() == 200);
+    steps(&mut h, 20);
+    assert!(h.query_by_label("Thing000").is_some() && h.query_by_label("Thing199").is_none());
+
+    // Имя квеста набрано, следом открыто окно ветки: курсор не должен остаться в середине нового имени.
+    click(&mut h, "Квест");
+    click(&mut h, "+ Квест");
+    h.input_mut().events.push(egui::Event::Text("UiQuest".into()));
+    steps(&mut h, 2);
+    h.key_press(egui::Key::Enter);
+    steps(&mut h, 3);
+    let q = ed(&mut h).s.resolve("UiQuest").unwrap();
+    click(&mut h, "Диалоги (0)");
+    click(&mut h, "+ Ветка");
+    h.input_mut().events.push(egui::Event::Text("UiTalk".into()));
+    steps(&mut h, 2);
+    h.key_press(egui::Key::Enter);
+    steps(&mut h, 3);
+    let e = ed(&mut h);
+    assert!(e.s.resolve("UiTalk").is_ok(), "{:?}", e.s.rows.iter().filter(|r| r.sig == *b"DLBR").map(|r| r.edid.to_string()).collect::<Vec<_>>());
+    let _ = q;
+}
+
+/// Выбрали модель: CK сразу пишет список её текстур и границы, если их ещё нет.
+#[test]
+fn choosing_a_model_fills_what_ck_fills() {
+    let (t, mut h) = harness();
+    let dir = t.path().join("Meshes/My");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Slab.nif"), head::slab()).unwrap();
+    steps(&mut h, 2);
+    let k = ed(&mut h).s.create(*b"MISC", "UiSlab").unwrap();
+    ed(&mut h).s.edit(k, &[EOp::Add("Model".into())]).unwrap();
+    ed(&mut h).open(k);
+    ed(&mut h).choose_file(k, "Model", "");
+    let t0 = std::time::Instant::now();
+    while h.query_by_label("my\\slab.nif").is_none() { assert!(t0.elapsed().as_secs() < 20); std::thread::sleep(std::time::Duration::from_millis(5)); steps(&mut h, 1); }
+    click(&mut h, "my\\slab.nif");
+    click(&mut h, "Выбрать");
+    let e = ed(&mut h);
+    let (_, d) = e.s.decode_winner(k).unwrap();
+    let val = |p: &str| fk_core::tree::find(&d.nodes, p).unwrap().val().cloned();
+    assert_eq!(val("Model"), Some(Val::Str("my\\slab.nif".into())));
+    assert!(matches!(val("ModelInfo"), Some(Val::Bytes(b)) if fk_model::modt::Info::read(&b).is_some_and(|i| !i.textures.is_empty())));
+    let b = fk_model::modt::bounds(&head::slab()).unwrap().unwrap();
+    for (i, x) in ["X", "Y", "Z"].iter().enumerate() { for n in 0..2 { assert_eq!(val(&format!("Bounds.{x}{}", n + 1)), Some(Val::Int(b[n][i] as i64))) } }
+    assert!(b[1][0] != 0);
+    e.s.undo().unwrap();
+    let (_, d) = e.s.decode_winner(k).unwrap();
+    assert_eq!(fk_core::tree::find(&d.nodes, "Bounds.X2").unwrap().val(), Some(&Val::Int(0)), "отмена одна на всё");
+    // То же, если путь набрать в поле: данные появляются, когда из поля вышли, а отмена всё равно одна.
+    let field = |h: &mut Harness<'static, fk_app::App>, p: &str| fk_core::tree::find(&ed(h).s.decode_winner(k).unwrap().1.nodes, p).unwrap().val().cloned();
+    ed(&mut h).files.forget();
+    steps(&mut h, 2);
+    // Так же подписан и заголовок поля.
+    use egui_kittest::kittest::NodeT;
+    let input = |h: &Harness<'static, fk_app::App>| h.query_all_by_label("Модель").find(|n| n.accesskit_node().role() == eframe::egui::accesskit::Role::TextInput).unwrap().rect().center();
+    let p = input(&h);
+    drag(&mut h, p, p);
+    h.event(eframe::egui::Event::Text("My/Slab.nif".into()));
+    steps(&mut h, 2);
+    assert_eq!((field(&mut h, "Model"), field(&mut h, "Bounds.X2")), (Some(Val::Str("My/Slab.nif".into())), Some(Val::Int(0))), "пока печатают, ничего не заполняется");
+    h.key_press(eframe::egui::Key::Enter);
+    let t0 = std::time::Instant::now();
+    while field(&mut h, "Bounds.X2") == Some(Val::Int(0)) { assert!(t0.elapsed().as_secs() < 20, "габариты не появились"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(&mut h, 1); }
+    assert!(matches!(field(&mut h, "ModelInfo"), Some(Val::Bytes(b)) if !b.is_empty()));
+    ed(&mut h).s.undo().unwrap();
+    assert_eq!((field(&mut h, "Model"), field(&mut h, "Bounds.X2")), (Some(Val::Str(String::new())), Some(Val::Int(0))), "отмена убирает и путь, и заполненное");
+}
+
+/// Кнопка «…» у пути: список файлов папки Data, картинка рядом, в поле — путь от папки текстур.
+#[test]
+fn a_file_is_chosen_from_the_data_folder() {
+    let (t, mut h) = harness();
+    let dir = t.path().join("Textures/Icons");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (n, c) in [("Red.dds", [200, 10, 10, 255]), ("Blue.dds", [10, 10, 200, 255])] { std::fs::write(dir.join(n), fk_model::dds::write(vec![c; 64], 8, 1, false)).unwrap(); }
+    steps(&mut h, 2);
+    let k = ed(&mut h).s.create(*b"MISC", "UiCup").unwrap();
+    ed(&mut h).s.edit(k, &[EOp::Add("Icon".into()), EOp::Set("Icon".into(), EVal::Val(Val::Str("Icons\\Blue.dds".into())))]).unwrap();
+    ed(&mut h).open(k);
+    let wait = |h: &mut Harness<'static, fk_app::App>, what: &str, f: &dyn Fn(&mut Harness<'static, fk_app::App>) -> bool| {
+        let t = std::time::Instant::now();
+        while !f(h) { assert!(t.elapsed().as_secs() < 20, "не дождались: {what}"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(h, 1); }
+    };
+    wait(&mut h, "картинка у поля", &|h| matches!(ed(h).files.thumb("textures\\icons\\blue.dds"), Some(fk_app::files::Thumb::Got(_, [8, 8]))));
+    h.query_all_by_label_contains("Выбрать файл: ").next().unwrap();
+    ed(&mut h).choose_file(k, "Icon", "Icons\\Blue.dds");
+    wait(&mut h, "список файлов", &|h| h.query_by_label("icons\\red.dds").is_some());
+    assert!(ed(&mut h).files.open());
+    click(&mut h, "icons\\red.dds");
+    click(&mut h, "Выбрать");
+    assert!(!ed(&mut h).files.open());
+    let (_, d) = ed(&mut h).s.decode_winner(k).unwrap();
+    assert_eq!(fk_core::tree::find(&d.nodes, "Icon").unwrap().val().unwrap(), &Val::Str("icons\\red.dds".into()));
+}
+
+/// Карточки над полями: дальние модели по имени, текстуры форм, текст магии, свет и удары.
+#[test]
+fn cards_do_what_the_buttons_of_ck_windows_do() {
+    let (t, mut h) = harness();
+    let put = |p: &str| { let f = t.path().join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, head::slab()).unwrap(); };
+    for p in ["meshes/my/cup.nif", "meshes/lod/my/cup_lod_0.nif", "meshes/lod/my/cup_lod_2.nif"] { put(p) }
+    steps(&mut h, 2);
+    let text = |v: &str| EVal::Val(Val::Str(v.into()));
+    let wait = |h: &mut Harness<'static, fk_app::App>, what: &str, f: &dyn Fn(&mut Harness<'static, fk_app::App>) -> bool| {
+        let t = std::time::Instant::now();
+        while !f(h) { assert!(t.elapsed().as_secs() < 20, "не дождались: {what}"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(h, 1); }
+    };
+    let cup = ed(&mut h).s.create(*b"STAT", "UiCup").unwrap();
+    ed(&mut h).s.edit(cup, &[EOp::Set("Model".into(), text("My\\Cup.nif"))]).unwrap();
+    ed(&mut h).open(cup);
+    steps(&mut h, 3);
+    click(&mut h, "Подобрать");
+    wait(&mut h, "дальние модели", &|h| ed(h).s.far_of(cup)[0] == "lod\\my\\cup_lod_0.nif");
+    assert_eq!(ed(&mut h).s.far_of(cup)[1..3], ["lod\\my\\cup_lod_2.nif", "lod\\my\\cup_lod_2.nif"]);
+    assert!(ed(&mut h).s.active.records[&cup].h.flags & 1 << 15 != 0, "флаг «Has Distant LOD»");
+    // Подпись рядом сменилась, и кнопка сдвинулась: щёлкаем по новому месту.
+    steps(&mut h, 2);
+    click(&mut h, "Нулевую — на все");
+    assert_eq!(ed(&mut h).s.far_of(cup)[2], "lod\\my\\cup_lod_0.nif");
+    // Форма модели получает другой набор текстур.
+    click(&mut h, "Текстуры форм модели");
+    wait(&mut h, "формы", &|h| h.query_by_label("Текстуры формы Slab").is_some());
+    let set = ed(&mut h).s.create(*b"TXST", "UiSet").unwrap();
+    click(&mut h, "Текстуры формы Slab");
+    ed(&mut h).picker.as_mut().expect("окно выбора").q = "UiSet".into();
+    steps(&mut h, 2);
+    h.key_press(eframe::egui::Key::Enter);
+    steps(&mut h, 3);
+    assert_eq!(ed(&mut h).s.swaps(cup, "ModelTextures"), [("Slab".to_string(), 0, Some(set))]);
+    // Текст магии: числа подставлены, скрытый эффект назван.
+    let e = ed(&mut h);
+    let (hurt, dark) = (e.s.create(*b"MGEF", "UiHurt").unwrap(), e.s.create(*b"MGEF", "UiDark").unwrap());
+    e.s.edit(hurt, &[EOp::Set("Description".into(), text("Урон <mag> в течение <dur> с."))]).unwrap();
+    e.s.edit(dark, &[EOp::Set("Data.Flags".into(), EVal::Val(Val::Int(1 << 15)))]).unwrap();
+    let sp = e.s.create(*b"SPEL", "UiSpell").unwrap();
+    for (i, m) in [hurt, dark].into_iter().enumerate() { e.s.edit(sp, &[EOp::Add("Effects".into()), EOp::Set(format!("Effects[{i}].Effect"), EVal::Form(Some(m))), EOp::Set(format!("Effects[{i}].Data.Magnitude"), EVal::Val(Val::F32(12.0))), EOp::Set(format!("Effects[{i}].Data.Duration"), EVal::Val(Val::Int(5)))]).unwrap(); }
+    e.open(sp);
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Урон 12 в течение 5 с.").is_some() && h.query_by_label("[UiDark: скрыт]").is_some());
+    // Метки музыки заменяют прежние.
+    let m = ed(&mut h).s.create(*b"MUST", "UiTrack").unwrap();
+    assert_eq!((ed(&mut h).set_cues(m, &[1.0, 2.5]).unwrap(), ed(&mut h).set_cues(m, &[3.0]).unwrap(), ed(&mut h).set_cues(m, &[]).unwrap()), (2, 1, 0));
+    let (_, d) = ed(&mut h).s.decode_winner(m).unwrap();
+    assert_eq!(fk_core::tree::find(&d.nodes, "CuePoints").unwrap().children.iter().map(|c| c.val().unwrap().clone()).collect::<Vec<_>>(), [Val::F32(3.0)]);
+    // У остальных записей кнопки на месте.
+    for (sig, label) in [(b"IPDS", "Дополнить из набора…"), (b"LGTM", "Взять свет из ячейки…"), (b"MUST", "Метки из файла .wav…")] {
+        let k = ed(&mut h).s.create(*sig, &format!("UiCard{}", fk_core::sig_str(*sig))).unwrap();
+        ed(&mut h).open(k);
+        steps(&mut h, 3);
+        assert!(h.query_by_label(label).is_some(), "{label}");
+    }
+}
+
+/// Открытая программа, в которой ничего не происходит, не должна рисовать кадр за кадром.
+#[test]
+fn nothing_is_redrawn_while_nothing_happens() {
+    let (_t, mut h) = harness();
+    settle(&mut h);
+    h.run_steps(30);
+    let asks = (0..20).filter(|_| { h.step(); h.output().viewport_output.values().any(|v| v.repaint_delay < std::time::Duration::from_millis(100)) }).count();
+    assert_eq!(asks, 0, "{:?}", h.ctx.repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>());
+}
+
+/// Раскрыть список с этой подписью и выбрать строку.
+fn choose(h: &mut Harness<'static, fk_app::App>, list: &str, item: &str) {
+    h.query_all_by_label(list).last().unwrap_or_else(|| panic!("нет списка «{list}»")).click();
+    steps(h, 3);
+    h.query_all_by_label(item).last().unwrap_or_else(|| panic!("в списке «{list}» нет «{item}»")).click();
+    steps(h, 3);
+}
+
+/// Алиас заполняется одним из способов CK, а номера алиасов, стадий и участников события показаны именами.
+#[test]
+fn an_alias_is_filled_the_way_ck_offers() {
+    use fk_core::alias::{fill_of, Fill};
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let q = e.s.create(*b"QUST", "FillQuest").unwrap();
+    let text = |p: &str, t: &str| EOp::Set(p.into(), EVal::Val(Val::Str(t.into())));
+    let num = |p: &str, v: i64| EOp::Set(p.into(), EVal::Val(Val::Int(v)));
+    e.s.edit(q, &[EOp::Add("ReferenceAlias".into()), text("ReferenceAlias[0].AliasName", "Hero"), EOp::Add("ReferenceAlias".into()), text("ReferenceAlias[1].AliasName", "Villain"),
+        EOp::Add("LocationAlias".into()), text("LocationAlias[0].AliasName", "Cave")]).unwrap();
+    e.open_quest(q);
+    steps(&mut h, 2);
+    click(&mut h, "Алиасы");
+    let fill = |h: &mut Harness<'static, fk_app::App>, at: &str| {
+        let (_, d) = ed(h).s.decode_winner(q).unwrap();
+        fill_of(fk_core::tree::find(&d.nodes, at).unwrap(), at.starts_with("Loc"))
+    };
+    assert_eq!(fill(&mut h, "ReferenceAlias[0]"), Fill::Empty);
+    choose(&mut h, "Как заполняется", "Уникальный NPC");
+    assert_eq!(fill(&mut h, "ReferenceAlias[0]"), Fill::Unique);
+    // Предмет создаётся у другого алиаса, а не у самого себя.
+    choose(&mut h, "Как заполняется", "Создать предмет или NPC");
+    assert_eq!((fill(&mut h, "ReferenceAlias[0]"), ed(&mut h).s.int_at(q, "ReferenceAlias[0].Alias3.Alias")), (Fill::Create, Some(1)));
+    assert_eq!(h.query_all_by_label("Алиас").last().unwrap().value().as_deref(), Some("Villain"), "в поле имя, а не номер");
+    // «Найти подходящее» без условий в записи не видно, но выбранное не сбрасывается.
+    choose(&mut h, "Как заполняется", "Найти подходящее");
+    assert_eq!(fill(&mut h, "ReferenceAlias[0]"), Fill::Empty);
+    assert!(h.query_all_by_label("Участник события").count() > 0 && h.query_all_by_label("у квеста не выбрано событие").count() == 1);
+    choose(&mut h, "Связан с алиасом", "Villain");
+    assert_eq!((ed(&mut h).s.int_at(q, "ReferenceAlias[0].Alias4"), ed(&mut h).s.int_at(q, "ReferenceAlias[0].NearType")), (Some(1), Some(0)));
+    // Событие квеста — и участник становится доступен. Само событие в алиасе то же, что у квеста.
+    let script = u32::from_le_bytes(*b"SCPT") as i64;
+    ed(&mut h).s.edit(q, &[num("Event", script)]).unwrap();
+    steps(&mut h, 3);
+    choose(&mut h, "Участник события", "Location 1");
+    assert_eq!((ed(&mut h).s.int_at(q, "ReferenceAlias[0].Event"), ed(&mut h).s.int_at(q, "ReferenceAlias[0].Data")), (Some(script), Some(0x314C)));
+    // Условие называет алиас и стадию по имени.
+    let e = ed(&mut h);
+    let func = |n: &str| fk_core::schema::schema().cond_funcs.iter().find(|f| f.name == n).unwrap().id as i64;
+    e.s.edit(q, &[EOp::Add("Stages".into()), num("Stages[0].StageIndex.StageIndex", 30), EOp::Add("Stages[0].LogEntries".into()), text("Stages[0].LogEntries[0].LogEntry", "Meet the villain"),
+        EOp::Add("ReferenceAlias[0].MatchConditions".into()), num("ReferenceAlias[0].MatchConditions[0].Condition.Function", func("GetStageDone")),
+        EOp::Set("ReferenceAlias[0].MatchConditions[0].Condition.Param1".into(), EVal::Form(Some(q))), num("ReferenceAlias[0].MatchConditions[0].Condition.Param2", 30)]).unwrap();
+    steps(&mut h, 3);
+    assert!(h.query_all_by_label_contains("30 · Meet the villain").count() > 0);
+}
+
+/// Менеджер сюжетов: узлы создаются, переставляются мышью и кнопками, квесты внутри узла — по порядку.
+#[test]
+fn story_nodes_are_ordered_and_moved_with_the_mouse() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let ev = e.s.create(*b"SMEN", "UiEvent").unwrap();
+    let other = e.s.create(*b"SMEN", "UiOther").unwrap();
+    let branch = e.s.new_story_node(*b"SMBN", "UiBranch", ev).unwrap();
+    let [a, b] = ["NodeA", "NodeB"].map(|n| e.s.new_story_node(*b"SMQN", n, branch).unwrap());
+    let quests: Vec<Key> = ["StoryOne", "StoryTwo"].iter().map(|n| e.s.create(*b"QUST", n).unwrap()).collect();
+    for (i, q) in quests.iter().enumerate() { e.s.edit(a, &[EOp::Add("Quests".into()), EOp::Set(format!("Quests[{i}].Quest"), EVal::Form(Some(*q)))]).unwrap(); }
+    steps(&mut h, 2);
+    click(&mut h, "Менеджер сюжетов");
+    steps(&mut h, 2);
+    let line = |h: &mut Harness<'static, fk_app::App>, up: Key| ed(h).s.grove(*b"SMEN").of(Some(up)).to_vec();
+    click(&mut h, "Раскрыть всё");
+    assert!(h.query_all_by_label("Ветвь: StoryTwo").count() == 1, "квесты видны внутри узла");
+    // Узел квестов на середину другого: внутрь он не ложится, только рядом.
+    let (x, y) = (at(&h, "Ветвь: NodeB"), h.get_by_label("Ветвь: NodeA").rect().center_top() + eframe::egui::vec2(0.0, 3.0));
+    drag(&mut h, x, y);
+    assert_eq!(line(&mut h, branch), [b, a]);
+    let (x, y) = (at(&h, "Ветвь: UiBranch"), at(&h, "Ветвь: UiOther"));
+    drag(&mut h, x, y);
+    assert_eq!((line(&mut h, ev), line(&mut h, other)), (vec![], vec![branch]));
+    // Свойства и порядок квестов — рядом с деревом.
+    click(&mut h, "Раскрыть всё");
+    click(&mut h, "Ветвь: NodeA");
+    click(&mut h, "Раньше: StoryTwo");
+    assert_eq!(ed(&mut h).s.story_quests(a), [quests[1], quests[0]]);
+    click(&mut h, "▲");
+    assert_eq!(line(&mut h, branch), [a, b]);
+    click(&mut h, "Свернуть всё");
+    assert_eq!(h.query_all_by_label("Ветвь: NodeA").count(), 0);
+    // Поиск находит узел по его квесту и раскрывает ветви до него.
+    h.get_by_label("Найти в дереве").click();
+    h.run_steps(2);
+    h.get_by_label("Найти в дереве").type_text("storyone");
+    steps(&mut h, 3);
+    assert_eq!((h.query_all_by_label("Ветвь: NodeA").count(), h.query_all_by_label("Ветвь: NodeB").count()), (1, 0));
+}
+
+/// Кнопки «Quest Data» CK: сборка всех скриптов квеста, его код одним списком и выгрузка реплик.
+#[test]
+fn a_quest_is_built_listed_and_exported_as_a_whole() {
+    use fk_core::fragments::Slot;
+    let (t, mut h) = harness();
+    let src = t.path().join("Source/Scripts");
+    std::fs::create_dir_all(&src).unwrap();
+    for (n, x) in [("Form", "ScriptName Form Hidden\n"), ("Quest", "ScriptName Quest extends Form Hidden\nBool Function SetStage(Int aiStage) native\n"), ("TopicInfo", "ScriptName TopicInfo extends Form Hidden\n"), ("Actor", "ScriptName Actor extends ObjectReference Hidden\n"), ("ObjectReference", "ScriptName ObjectReference extends Form Hidden\n")] {
+        std::fs::write(src.join(format!("{n}.psc")), x).unwrap();
+    }
+    steps(&mut h, 3);
+    click(&mut h, "Скрипты");
+    click(&mut h, "Обновить");
+    settle(&mut h);
+    let e = ed(&mut h);
+    let q = e.s.create(*b"QUST", "WholeQuest").unwrap();
+    let topic = e.s.new_topic(q, "WholeTopic", None).unwrap();
+    let info = e.s.ordered_infos(topic)[0];
+    e.s.edit(info, &[EOp::Set("Responses[0].ResponseText".into(), EVal::Val(Val::Str("Hello there".into())))]).unwrap();
+    e.s.edit(q, &[EOp::Add("Stages".into()), EOp::Set("Stages[0].StageIndex.StageIndex".into(), EVal::Val(Val::Int(40))), EOp::Add("Stages[0].LogEntries".into())]).unwrap();
+    let body = |s: &str, t: &str, f: &str| format!(";BEGIN FRAGMENT CODE - Do not edit anything between this and the end comment\n;NEXT FRAGMENT INDEX 1\nScriptname {s} Extends {t} Hidden\n\n;BEGIN FRAGMENT Fragment_0\nFunction Fragment_0({})\n;BEGIN CODE\n{f}\n;END CODE\nEndFunction\n;END FRAGMENT\n\n;END FRAGMENT CODE - Do not edit anything between this and the begin comment\n", if t == "Quest" { "" } else { "ObjectReference akSpeakerRef" });
+    for (k, slot, name, text) in [(q, Slot::Stage(40, 0), "QF_Whole", "SetStage(50)"), (info, Slot::End, "TIF_Whole", "Quest q")] {
+        std::fs::write(src.join(format!("{name}.psc")), body(name, if k == q { "Quest" } else { "TopicInfo" }, text)).unwrap();
+        ed(&mut h).s.set_fragment(k, slot, name, Some("Fragment_0")).unwrap();
+    }
+    ed(&mut h).open_quest(q);
+    steps(&mut h, 2);
+    click(&mut h, "Данные");
+    assert!(h.query_all_by_label_contains("Ответов: 1").count() == 1);
+    // Реплики квеста уходят таблицей: заголовок и одна строка.
+    let to = t.path().join("whole.txt");
+    ed(&mut h).export_quest(q, false, to.clone());
+    settle(&mut h);
+    for _ in 0..200 { if to.is_file() { break } std::thread::sleep(std::time::Duration::from_millis(10)); steps(&mut h, 1); }
+    let table = std::fs::read_to_string(&to).unwrap();
+    assert!(table.lines().count() == 2 && table.contains("Hello there"), "{table}");
+    click(&mut h, "Скрипты квеста");
+    for _ in 0..200 { if h.query_all_by_label("TIF_Whole").count() > 0 { break } std::thread::sleep(std::time::Duration::from_millis(10)); steps(&mut h, 1); }
+    // Код виден сразу, без открытия каждой стадии и реплики.
+    assert!(h.query_all_by_label("SetStage(50)").count() == 1 && h.query_all_by_label("Quest q").count() == 1);
+    h.query_all_by_label("Найти в коде").last().unwrap().click();
+    h.run_steps(2);
+    h.query_all_by_label("Найти в коде").last().unwrap().type_text("setstage");
+    steps(&mut h, 3);
+    assert_eq!((h.query_all_by_label("SetStage(50)").count(), h.query_all_by_label("Quest q").count()), (1, 0));
+    click(&mut h, "Данные");
+    click(&mut h, "Собрать скрипты квеста");
+    for _ in 0..400 { if t.path().join("Scripts/TIF_Whole.pex").is_file() && t.path().join("Scripts/QF_Whole.pex").is_file() { break } std::thread::sleep(std::time::Duration::from_millis(10)); steps(&mut h, 1); }
+    assert!(t.path().join("Scripts/TIF_Whole.pex").is_file() && t.path().join("Scripts/QF_Whole.pex").is_file(), "{:?}", ed(&mut h).manager.said);
+}
+
+/// Окно условий под графом: словами, вместе с предками, и «что если функция вернёт столько-то».
+#[test]
+fn what_if_answers_dim_responses() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let q = e.s.create(*b"QUST", "AskQuest").unwrap();
+    let first = e.s.new_topic(q, "AskFirst", None).unwrap();
+    let second = e.s.new_topic(q, "AskSecond", None).unwrap();
+    let lone = e.s.new_topic(q, "AskLone", None).unwrap();
+    let [a, b] = [first, second].map(|t| e.s.ordered_infos(t)[0]);
+    e.s.link_topic(a, second, true).unwrap();
+    let guild = e.s.create(*b"FACT", "AskGuild").unwrap();
+    let func = fk_core::schema::schema().cond_funcs.iter().find(|f| f.name == "GetInFaction").unwrap().id as i64;
+    e.s.edit(b, &[EOp::Add("Conditions".into()), EOp::Set("Conditions[0].Condition.Function".into(), EVal::Val(Val::Int(func))), EOp::Set("Conditions[0].Condition.Param1".into(), EVal::Form(Some(guild))), EOp::Set("Conditions[0].Condition.Value".into(), EVal::Val(Val::F32(1.0)))]).unwrap();
+    e.open_quest(q);
+    steps(&mut h, 2);
+    h.query_all_by_label_contains("Диалоги (").next().unwrap().click();
+    steps(&mut h, 3);
+    let topics = |h: &mut Harness<'static, fk_app::App>| h.query_all_by_label_contains("Тема: ").count();
+    assert_eq!(topics(&mut h), 3);
+    // Вокруг выбранной темы остаётся только её разговор.
+    click(&mut h, "Тема: AskFirst");
+    click(&mut h, "Вокруг темы");
+    assert_eq!(topics(&mut h), 2);
+    click(&mut h, "Вокруг темы");
+    click(&mut h, "Условия");
+    settle(&mut h);
+    let line = "GetInFaction(AskGuild) = 1";
+    assert_eq!(h.query_all_by_label_contains(line).count(), 0, "у выбранной темы условий нет");
+    // Панель стоит на месте: от кадра к кадру не растёт.
+    let p = at(&h, "И продолжений");
+    h.run_steps(5);
+    assert_eq!(at(&h, "И продолжений"), p);
+    click(&mut h, "И продолжений");
+    assert_eq!(h.query_all_by_label_contains(line).count(), 1);
+    // Не член гильдии — реплика гаснет; член — звучит.
+    click(&mut h, "Допустить: GetInFaction(AskGuild)");
+    assert!(ed(&mut h).qw.graph.mute.1.is_empty());
+    *ed(&mut h).qw.graph.forced.values_mut().next().unwrap() = 0.0;
+    steps(&mut h, 3);
+    assert_eq!(ed(&mut h).qw.graph.mute.1.keys().copied().collect::<Vec<_>>(), [b]);
+    click(&mut h, "Без пустых");
+    assert_eq!(topics(&mut h), 2, "тема, где говорить нечего, спрятана");
+    click(&mut h, "Забыть предположения");
+    assert!(ed(&mut h).qw.graph.mute.1.is_empty() && topics(&mut h) == 3);
+    let _ = lone;
+}
+
+/// Отбор тем при выборе связи — три галочки окна CK «Select topic».
+#[test]
+fn topics_are_picked_with_the_filters_of_ck() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let q = e.s.create(*b"QUST", "PickQuest").unwrap();
+    let other = e.s.create(*b"QUST", "PickOther").unwrap();
+    let (branch, start) = e.s.new_branch(q, "PickBranch").unwrap();
+    e.s.edit(branch, &[EOp::Set("Flags".into(), EVal::Val(Val::Int(1)))]).unwrap();
+    let reply = e.s.new_topic(q, "PickReply", Some(branch)).unwrap();
+    let hello = e.s.new_topic(q, "PickHello", None).unwrap();
+    e.s.edit(hello, &[EOp::Set("Data.Category".into(), EVal::Val(Val::Int(3)))]).unwrap();
+    e.s.new_topic(other, "PickFar", None).unwrap();
+    let info = e.s.ordered_infos(reply)[0];
+    e.open_quest(info);
+    e.open(info);
+    steps(&mut h, 3);
+    click(&mut h, "+ Связь");
+    let name = ed(&mut h).s.row(start).unwrap().edid.to_string();
+    // В окне выбора имя темы стоит само по себе, в графе — после слова «Тема».
+    let seen = |h: &mut Harness<'static, fk_app::App>| -> Vec<bool> { [name.as_str(), "PickReply", "PickHello", "PickFar"].iter().map(|n| h.query_all_by_label(n).count() > 0).collect() };
+    assert_eq!(seen(&mut h), [true; 4]);
+    click(&mut h, "Этот квест");
+    assert_eq!(seen(&mut h)[1..], [true, true, false]);
+    click(&mut h, "Этот вид диалога");
+    assert_eq!(seen(&mut h)[1..], [true, false, false]);
+    click(&mut h, "Начала веток");
+    assert_eq!(seen(&mut h), [true, false, false, false]);
+}
+
+/// Сцена: таблица «что прерывает», сразу всем, и сами слова на полосках.
+#[test]
+fn a_scene_shows_words_and_sets_behaviour_for_everyone() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let q = e.s.create(*b"QUST", "ActQuest").unwrap();
+    let text = |p: &str, t: &str| EOp::Set(p.into(), EVal::Val(Val::Str(t.into())));
+    let num = |p: &str, v: i64| EOp::Set(p.into(), EVal::Val(Val::Int(v)));
+    e.s.edit(q, &[EOp::Add("ReferenceAlias".into()), text("ReferenceAlias[0].AliasName", "Hero"), EOp::Add("ReferenceAlias".into()), text("ReferenceAlias[1].AliasName", "Villain")]).unwrap();
+    let sc = e.s.new_scene(q, "ActScene").unwrap();
+    let base = e.s.quest_parts(q, None).scenes.len();
+    assert_eq!(base, 1);
+    let topic = e.s.new_topic(q, "ActTopic", None).unwrap();
+    let info = e.s.ordered_infos(topic)[0];
+    e.s.edit(info, &[text("Responses[0].ResponseText", "Prepare yourself")]).unwrap();
+    e.s.edit(sc, &[EOp::Add("Actors".into()), num("Actors[0].ActorID", 0), EOp::Add("Actors".into()), num("Actors[1].ActorID", 1)]).unwrap();
+    if e.s.int_at(sc, "Phases[0].EditorWidth").is_none() { e.s.edit(sc, &[EOp::Add("Phases".into())]).unwrap(); }
+    e.s.add_action(sc, 0, 0, 0).unwrap();
+    e.s.edit(sc, &[EOp::Set("Actions[0].Topic".into(), EVal::Form(Some(topic)))]).unwrap();
+    e.open_quest(sc);
+    steps(&mut h, 3);
+    assert_eq!(ed(&mut h).s.int_at(sc, "Actors[0].BehaviourFlags"), Some(26), "как у новых актёров в CK");
+    choose(&mut h, "Бой: Villain", "пауза");
+    assert_eq!((ed(&mut h).s.int_at(sc, "Actors[0].BehaviourFlags"), ed(&mut h).s.int_at(sc, "Actors[1].BehaviourFlags")), (Some(26), Some(22)));
+    choose(&mut h, "Видит бой: всем", "конец");
+    assert_eq!((ed(&mut h).s.int_at(sc, "Actors[0].BehaviourFlags"), ed(&mut h).s.int_at(sc, "Actors[1].BehaviourFlags")), (Some(154), Some(150)));
+    click(&mut h, "Необязателен: Hero");
+    assert_eq!(ed(&mut h).s.int_at(sc, "Actors[0].Flags"), Some(2));
+    click(&mut h, "Весь текст");
+    assert_eq!(ed(&mut h).s.int_at(sc, "Flags").unwrap_or(0) & 4, 4);
+    assert!(h.query_all_by_label_contains("Prepare yourself").count() > 0);
+}
+
+/// Папки внутри типа и «только изменённые» — дерево и галочка окна Object Window.
+#[test]
+fn types_open_into_folders() {
+    let t = tempfile::tempdir().unwrap();
+    isolate();
+    // Мастер с тремя записями и активный плагин, где правлена одна.
+    let text = |p: &str, v: &str| EOp::Set(p.into(), EVal::Val(Val::Str(v.into())));
+    let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "Base.esm".into(), light: false, version: 1.7 }, "russian").unwrap();
+    for (n, m) in [("WallA", "Architecture\\Whiterun\\WallA.nif"), ("WallB", "Architecture\\Riften\\WallB.nif"), ("Barrel", "Clutter\\Barrel.nif")] {
+        let k = s.create(*b"WEAP", n).unwrap();
+        s.edit(k, &[text("Model", m)]).unwrap();
+    }
+    s.save(&t.path().join("backups"), true).unwrap();
+    let mut s = Session::load(t.path(), &["Base.esm".to_string()], ActiveSpec::New { name: "Mine.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let a = s.resolve("WallA").unwrap();
+    s.edit(a, &[EOp::Set("Game.Damage".into(), EVal::Val(Val::Int(5)))]).unwrap();
+    let mut app = fk_app::App::new(Some(t.path().display().to_string()), None, None);
+    app.screen = Screen::Edit(Box::new(editor(s)));
+    let mut h = Harness::builder().with_size([1500.0, 1400.0]).with_accessibility_check(false).build_ui_state(|ui, a: &mut fk_app::App| a.draw(ui), app);
+    steps(&mut h, 3);
+    ed(&mut h).scope = fk_app::Scope::Sig(*b"WEAP");
+    rows(&mut h, 3);
+    // Стрелка рядом с типом раскрывает папки, щелчок по папке оставляет её записи.
+    let label = fk_core::schema::schema().get(*b"WEAP").unwrap().label;
+    let row = h.query_all_by_label_contains(label).next().unwrap_or_else(|| panic!("нет типа «{label}» в дереве")).rect();
+    let tip = eframe::egui::pos2(row.left() - 10.0, row.center().y);
+    h.hover_at(tip); h.run_steps(1); h.drag_at(tip); h.run_steps(1); h.drop_at(tip); steps(&mut h, 4);
+    h.query_all_by_label_contains("Clutter").next().expect("папки не раскрылись").click();
+    rows(&mut h, 1);
+    h.query_all_by_label_contains("Architecture").next().unwrap().click();
+    rows(&mut h, 2);
+    click(&mut h, "только изменённые");
+    rows(&mut h, 1);
+    let e = ed(&mut h);
+    assert_eq!(e.view.iter().map(|&i| e.s.rows[i as usize].key).collect::<Vec<_>>(), [a]);
+    click(&mut h, "только изменённые");
+    h.query_all_by_label_contains("architecture ✕").next().unwrap().click();
+    settle(&mut h);
+    assert_eq!(ed(&mut h).view.len(), 3);
+}
+
+/// Настройки вида в «Просмотре» доходят до рисования: каркас, ветер, пол, свет, толчок, картинка фона.
+#[test]
+fn view_settings_reach_the_painter() {
+    use eframe::egui::{self, vec2, PointerButton};
+    use fk_app::preview::{Info, Look, Painter, Style, Want};
+    struct Eye(std::sync::Arc<std::sync::Mutex<Vec<Look>>>, std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Painter for Eye {
+        fn load(&mut self, w: &Want) -> Result<Info, String> {
+            self.1.lock().unwrap().push(w.level);
+            let home = fk_render::camera::Camera { target: [0.0; 3], distance: 100.0, yaw: 0.0, pitch: 0.2, fov: 0.8, radius: 30.0 };
+            Ok(Info { solid: "ящик".into(), falls: true, live: true, shapes: 1, levels: Some([12, 8, 6]), ..fk_app::preview::blank(home) })
+        }
+        fn frame(&mut self, l: &Look) -> Result<Vec<u8>, String> {
+            self.0.lock().unwrap().push(l.clone());
+            Ok(vec![90; (l.size.0 * l.size.1 * 4) as usize])
+        }
+    }
+    let (t, mut h) = harness();
+    std::fs::create_dir_all(t.path().join("textures/sky")).unwrap();
+    std::fs::write(t.path().join("textures/sky/dawn.dds"), b"dds").unwrap();
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<Look>>> = Default::default();
+    let details: std::sync::Arc<std::sync::Mutex<Vec<u8>>> = Default::default();
+    let (s, d) = (seen.clone(), details.clone());
+    ed(&mut h).preview.start = Some(Box::new(move || Ok(Box::new(Eye(s, d)))));
+    let k = ed(&mut h).s.resolve("AlphaSword").unwrap();
+    ed(&mut h).s.edit(k, &[EOp::Set("Model".into(), EVal::Val(Val::Str("sword.nif".into())))]).unwrap();
+    ed(&mut h).open(k);
+    // Дождаться кадра, который отвечает условию.
+    let until = |h: &mut Harness<'static, fk_app::App>, what: &str, f: &dyn Fn(&Look) -> bool| {
+        let t = std::time::Instant::now();
+        while !seen.lock().unwrap().last().is_some_and(f) { assert!(t.elapsed().as_secs() < 20, "{what}: {:?}", seen.lock().unwrap().last()); std::thread::sleep(std::time::Duration::from_millis(5)); steps(h, 1); }
+    };
+    until(&mut h, "первый кадр", &|l| l.style == Style::Solid && l.sun.is_none() && l.wind[0] == 0.0 && l.scene.is_none());
+    // Щелчки в меню «Вид» самой панели просмотра: такое же имя есть и у меню программы.
+    let menu = |h: &mut Harness<'static, fk_app::App>| { h.query_all_by_label("Вид").last().unwrap().click(); steps(h, 3); };
+    menu(&mut h);
+    click(&mut h, "Каркас");
+    until(&mut h, "каркас", &|l| l.style == Style::Wire);
+    // Уровень детализации, встроенный в модель: просьба перечитать доходит до того, кто рисует.
+    if h.query_by_label("издали (6)").is_none() { menu(&mut h) }
+    click(&mut h, "издали (6)");
+    let t0 = std::time::Instant::now();
+    while details.lock().unwrap().last() != Some(&2) { assert!(t0.elapsed().as_secs() < 20, "уровень не дошёл"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(&mut h, 1) }
+    let p = &mut ed(&mut h).preview;
+    (p.wind, p.floor, p.level) = ([0.5, 90.0], true, -12.0);
+    until(&mut h, "ветер и пол", &|l| l.wind[0] == 0.5 && (l.wind[1] - std::f32::consts::FRAC_PI_2).abs() < 1e-3 && l.floor && l.level == -12.0);
+    // Картинка фона выбирается в том же окне, что и файлы записей.
+    menu(&mut h);
+    if h.query_by_label("Картинка фона").is_none() { menu(&mut h) }
+    click(&mut h, "Картинка фона");
+    let t0 = std::time::Instant::now();
+    while h.query_all_by_label_contains("dawn.dds").count() == 0 { assert!(t0.elapsed().as_secs() < 20, "нет списка картинок"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(&mut h, 1); }
+    h.query_all_by_label_contains("dawn.dds").next().unwrap().click();
+    steps(&mut h, 2);
+    click(&mut h, "Выбрать");
+    until(&mut h, "картинка фона", &|l| l.scene.as_deref() == Some("textures\\sky\\dawn.dds"));
+    // Ctrl и мышь поворачивают свет, а камера стоит.
+    let cam = seen.lock().unwrap().last().unwrap().cam;
+    let at = h.get_by_label("Просмотр модели").rect().center();
+    let ctrl = egui::Modifiers::COMMAND;
+    h.event(egui::Event::PointerMoved(at));
+    steps(&mut h, 1);
+    h.event_modifiers(egui::Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: ctrl }, ctrl);
+    steps(&mut h, 1);
+    h.event_modifiers(egui::Event::PointerMoved(at + vec2(60.0, -20.0)), ctrl);
+    steps(&mut h, 1);
+    h.event_modifiers(egui::Event::PointerButton { pos: at + vec2(60.0, -20.0), button: PointerButton::Primary, pressed: false, modifiers: ctrl }, ctrl);
+    until(&mut h, "свет", &|l| l.sun.is_some());
+    assert_eq!(seen.lock().unwrap().last().unwrap().cam, cam);
+    // Толчок падающей модели летит от камеры к середине.
+    click(&mut h, "Падение");
+    click(&mut h, "Толкнуть");
+    until(&mut h, "толчок", &|l| l.kicks.len() == 1);
+    let k = seen.lock().unwrap().last().unwrap().kicks[0];
+    assert!((0..3).all(|i| (k.from[i] + k.way[i] - cam.target[i]).abs() < 0.1) && k.speed == 6.0, "{k:?}");
+    click(&mut h, "Без толчков");
+    until(&mut h, "без толчков", &|l| l.kicks.is_empty());
+}
+
+/// Esc закрывает окно, которое впереди, затем предыдущее. Из поля ввода сначала выходит, а щелчок мимо окон отдаёт клавишу миру.
+#[test]
+fn esc_closes_the_window_in_front() {
+    use eframe::egui::Key as K;
+    let (_t, mut h) = harness();
+    steps(&mut h, 3);
+    // Щелчок в точку экрана.
+    let poke = |h: &mut Harness<'static, fk_app::App>, p: eframe::egui::Pos2| drag(h, p, p);
+    let esc = |h: &mut Harness<'static, fk_app::App>| { h.key_press(K::Escape); steps(h, 3) };
+    menu(&mut h, "Игра", "Погода…");
+    menu(&mut h, "Игра", "Объекты по умолчанию…");
+    let open = |h: &mut Harness<'static, fk_app::App>| (ed(h).skies.open, ed(h).basics.open);
+    assert_eq!(open(&mut h), (true, true));
+    // Ввод в поле: первое нажатие выходит из него, окно на месте.
+    let field = at(&h, "Назначение или запись");
+    poke(&mut h, field);
+    assert!(h.ctx.egui_wants_keyboard_input(), "поле не взяло ввод");
+    esc(&mut h);
+    assert!(open(&mut h) == (true, true) && !h.ctx.egui_wants_keyboard_input(), "первое нажатие только выходит из поля");
+    esc(&mut h);
+    assert_eq!(open(&mut h), (true, false), "закрылось последнее открытое");
+    // Меню поверх окна закрывается первым.
+    click(&mut h, "Игра");
+    esc(&mut h);
+    assert_eq!(open(&mut h), (true, false));
+    // Щелчок мимо окон: клавиша не его.
+    poke(&mut h, eframe::egui::pos2(1495.0, 895.0));
+    steps(&mut h, 2);
+    esc(&mut h);
+    assert_eq!(open(&mut h), (true, false), "окно закрылось, хотя щёлкнули мимо него");
+    // Щелчок по окну возвращает его вперёд.
+    let title = h.query_all_by_label("Погода").map(|n| n.rect().center()).max_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+    poke(&mut h, title);
+    steps(&mut h, 2);
+    esc(&mut h);
+    assert_eq!(open(&mut h), (false, false));
+}
+
+/// Перед удалением видно, кто пользуется записью; щелчок ведёт к нему и ничего не удаляет.
+#[test]
+fn deletion_names_those_who_use_the_record() {
+    let (_t, mut h) = harness();
+    let e = ed(&mut h);
+    let gem = e.s.create(*b"MISC", "UiGem").unwrap();
+    let box_ = e.s.create(*b"CONT", "UiBox").unwrap();
+    e.s.edit(box_, &[EOp::Add("Items".into()), EOp::Set("Items[0].Item.Item".into(), EVal::Form(Some(gem)))]).unwrap();
+    // Среди удаляемых список и сундук, который им пользуется: он уходит вместе и в счёт не идёт.
+    for (pick, users) in [(vec![gem], 1), (vec![gem, box_], 0)] {
+        ed(&mut h).sel = pick.into_iter().collect();
+        ed(&mut h).current = Some(gem);
+        steps(&mut h, 2);
+        h.key_press(eframe::egui::Key::Delete);
+        steps(&mut h, 3);
+        assert!(h.query_by_label("Удалить из плагина?").is_some());
+        assert_eq!(h.query_all_by_label_contains("→ UiGem").count(), users);
+        if users == 0 { click(&mut h, "Отмена") } else {
+            h.query_all_by_label_contains("→ UiGem").next().unwrap().click();
+            steps(&mut h, 3);
+            assert_eq!(ed(&mut h).current, Some(box_));
+        }
+        assert!(h.query_by_label("Удалить из плагина?").is_none() && ed(&mut h).s.exists(gem));
+    }
+}
+
+/// «Object Window Layout»: вид записей можно спрятать, покрасить и сохранить всё это под именем.
+#[test]
+fn the_record_list_is_laid_out_to_taste() {
+    let (_t, mut h) = harness();
+    steps(&mut h, 3);
+    let shown = |h: &Harness<'static, fk_app::App>| h.query_all_by_label_contains("Оружие").count();
+    let before = shown(&h);
+    assert!(before > 0);
+    menu(&mut h, "Вид", "Цвета и видимость…");
+    let open = shown(&h);
+    click(&mut h, "Скрыть: Оружие");
+    // В самом окне настроек строка осталась, из списка слева вид ушёл.
+    assert_eq!(shown(&h), open - before + 1, "к строке окна прибавилась кнопка «Как обычно»");
+    let e = ed(&mut h);
+    let paint = fk_app::kinds::Kind { color: Some([10, 200, 30]), hidden: false };
+    let mut k = e.kinds.clone();
+    k.set(*b"ARMO", paint);
+    e.kinds = k;
+    let field = at(&h, "Имя шаблона");
+    drag(&mut h, field, field);
+    h.event(eframe::egui::Event::Text("Мой".into()));
+    steps(&mut h, 2);
+    click(&mut h, "Сохранить шаблон");
+    choose(&mut h, "Шаблон", "обычный");
+    assert_eq!((ed(&mut h).kinds.of(*b"WEAP").hidden, ed(&mut h).kinds.color(*b"ARMO")), (false, None));
+    choose(&mut h, "Шаблон", "Мой");
+    assert!(ed(&mut h).kinds.of(*b"WEAP").hidden && ed(&mut h).kinds.of(*b"ARMO") == paint);
+    click(&mut h, "Как обычно: Оружие");
+    assert!(!ed(&mut h).kinds.of(*b"WEAP").hidden);
+    h.key_press(eframe::egui::Key::Escape);
+    steps(&mut h, 3);
+    assert_eq!(shown(&h), before, "окно закрыто, вид снова в списке");
+}
+
+/// «Collision Layer Search»: слой ищут по тому, с чем он сталкивается и с чем нет.
+#[test]
+fn a_collision_layer_is_found_by_what_it_hits() {
+    let (_t, mut h) = harness();
+    let s = &mut ed(&mut h).s;
+    let v = ["LayFloor", "LayActor", "LayGhost"].map(|n| s.create(*b"COLL", n).unwrap());
+    // Актёр сталкивается с полом и с собой, призрак — только с полом.
+    for (k, hits) in [(v[1], vec![v[0], v[1]]), (v[2], vec![v[0]])] {
+        for (i, to) in hits.into_iter().enumerate() { s.edit(k, &[EOp::Add("CollidesWith".into()), EOp::Set(format!("CollidesWith[{i}]"), EVal::Form(Some(to)))]).unwrap(); }
+    }
+    ed(&mut h).open(v[0]);
+    steps(&mut h, 3);
+    click(&mut h, "Найти слой по столкновениям");
+    click(&mut h, "LayFloor: да");
+    assert!(h.query_by_label("Подходят: 2").is_some());
+    click(&mut h, "LayActor: нет");
+    assert!(h.query_by_label("Подходят: 1").is_some());
+    h.query_all_by_label("LayGhost").last().unwrap().click();
+    steps(&mut h, 3);
+    assert_eq!(ed(&mut h).current, Some(v[2]));
+    // Второй щелчок по той же пометке снимает её.
+    click(&mut h, "LayActor: нет");
+    assert!(h.query_by_label("Подходят: 2").is_some());
+}
+
+/// Всплывающие меню окон диалога, сцены и квеста: перенос реплики, общая реплика, вставка фазы, копия действия и алиаса.
+#[test]
+fn conversations_are_rearranged_from_the_menus() {
+    let (_t, mut h) = harness();
+    let word = |p: &str, v: &str| EOp::Set(p.into(), EVal::Val(Val::Str(v.into())));
+    let s = &mut ed(&mut h).s;
+    let (one, two) = (s.create(*b"QUST", "UiOne").unwrap(), s.create(*b"QUST", "UiTwo").unwrap());
+    s.edit(one, &[EOp::Add("ReferenceAlias".into()), word("ReferenceAlias[0].AliasName", "Hero")]).unwrap();
+    let (a, b) = (s.new_topic(one, "UiTopicA", None).unwrap(), s.new_topic(two, "UiTopicB", None).unwrap());
+    let line = s.children(a)[0];
+    s.edit(line, &[word("Responses[0].ResponseText", "Привет")]).unwrap();
+    let sc = s.new_scene(one, "UiScene").unwrap();
+    s.edit(sc, &[EOp::Add("Actors".into()), EOp::Set("Actors[0].ActorID".into(), EVal::Val(Val::Int(0)))]).unwrap();
+    s.add_action(sc, 2, 0, 0).unwrap();
+    s.seal();
+    let pick = |h: &mut Harness<'static, fk_app::App>, item: &str, what: &str| {
+        click(h, "Перенести и скопировать");
+        click(h, item);
+        h.query_all_by_label_contains(what).last().unwrap_or_else(|| panic!("нет «{what}»")).click();
+        steps(h, 2);
+        click(h, "Выбрать");
+        steps(h, 2);
+    };
+    ed(&mut h).open(line);
+    steps(&mut h, 3);
+    pick(&mut h, "Реплику — в другую тему…", "UiTopicB");
+    let e = ed(&mut h);
+    assert_eq!((e.s.parent(line).unwrap().0, e.s.children(a).len(), e.s.children(b).len(), e.current), (b, 0, 2, Some(line)));
+    assert!(e.msg.as_ref().is_some_and(|m| !m.1 && m.0.contains("Записей: 1")));
+    click(&mut h, "Перенести и скопировать");
+    click(&mut h, "Сделать общей репликой");
+    assert!(ed(&mut h).s.form_of(line, "SharedInfo").is_some());
+    // Тема уходит в другой квест прямо из своей карточки.
+    ed(&mut h).open(b);
+    steps(&mut h, 3);
+    pick(&mut h, "В другой квест…", "UiOne");
+    assert_eq!(ed(&mut h).s.quest_of(b), Some(one));
+    // Сцена: фаза перед первой, действие копируется и вставляется.
+    ed(&mut h).open_quest(sc);
+    steps(&mut h, 4);
+    h.query_all_by_label_contains("Фаза 1").next().unwrap().click();
+    steps(&mut h, 2);
+    click(&mut h, "+ Фаза перед 1");
+    let at = |h: &mut Harness<'static, fk_app::App>, p: &str| ed(h).s.int_at(sc, p);
+    assert_eq!((at(&mut h, "Actions[0].StartPhase"), at(&mut h, "Actions[0].EndPhase")), (Some(1), Some(1)));
+    h.query_all_by_label_contains("Действие 1:").next().unwrap().click();
+    steps(&mut h, 2);
+    click(&mut h, "Копировать действие");
+    click(&mut h, "Вставить действие");
+    assert_eq!((at(&mut h, "Actions[1].Type"), at(&mut h, "Actions[1].Index"), at(&mut h, "Actions[1].StartPhase")), (Some(2), Some(2), Some(1)));
+    // Алиас: копия под своим номером и порядок.
+    ed(&mut h).open_quest(one);
+    steps(&mut h, 3);
+    h.query_all_by_label("Алиасы").next().unwrap().click();
+    steps(&mut h, 3);
+    click(&mut h, "Дублировать");
+    assert_eq!(ed(&mut h).s.aliases(one), [(0, "Hero".to_string(), false), (1, "HeroCopy01".to_string(), false)]);
+    click(&mut h, "Выше");
+    assert_eq!(ed(&mut h).s.text_at(one, "ReferenceAlias[0].AliasName"), "HeroCopy01");
+}
+
+/// Список замечаний и список ошибок скрипта копируются: их пересылают и ищут по ним.
+#[test]
+fn lists_of_mistakes_are_copied() {
+    isolate();
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("Source/Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Broken.psc"), "ScriptName Broken\n\nFunction Go()\n\tInt i = Nothing()\nEndFunction\n").unwrap();
+    let s = Session::load(t.path(), &[], ActiveSpec::New { name: "Lists.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let mut app = fk_app::App::new(Some(t.path().display().to_string()), None, None);
+    app.screen = Screen::Edit(Box::new(editor(s)));
+    let mut h = Harness::builder().with_size([1500.0, 900.0]).with_accessibility_check(false).build_ui_state(|ui, a: &mut fk_app::App| a.draw(ui), app);
+    let copied = |h: &mut Harness<'static, fk_app::App>, f: &mut dyn FnMut(&mut Harness<'static, fk_app::App>)| {
+        f(h);
+        h.run_steps(1);
+        h.output().platform_output.commands.iter().find_map(|c| if let eframe::egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None })
+    };
+    // Ссылка в никуда — ошибка проверки.
+    let e = ed(&mut h);
+    let gem = e.s.create(*b"MISC", "UiGem").unwrap();
+    let list = e.s.create(*b"FLST", "UiList").unwrap();
+    e.s.edit(list, &[EOp::Add("Forms".into()), EOp::Set("Forms[0]".into(), EVal::Form(Some(gem)))]).unwrap();
+    e.s.remove(&[gem]).unwrap();
+    h.key_press(eframe::egui::Key::F5);
+    let t0 = std::time::Instant::now();
+    while h.query_by_label("Копировать список").is_none() { assert!(t0.elapsed().as_secs() < 20, "проверка не закончилась"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(&mut h, 1); }
+    let text = copied(&mut h, &mut |h| h.get_by_label("Копировать список").click()).expect("ничего не скопировано");
+    assert!(text.lines().any(|l| l.starts_with("Ошибка\tUiList [FLST:")), "{text}");
+    steps(&mut h, 2);
+    ed(&mut h).open_script("Broken", None);
+    steps(&mut h, 40);
+    let t0 = std::time::Instant::now();
+    while ed(&mut h).code.docs.iter().all(|d| d.diags.is_empty()) { assert!(t0.elapsed().as_secs() < 20, "ошибок нет"); std::thread::sleep(std::time::Duration::from_millis(20)); steps(&mut h, 1); }
+    steps(&mut h, 2);
+    let text = copied(&mut h, &mut |h| h.query_all_by_label("Копировать список").last().unwrap().click()).expect("ничего не скопировано");
+    assert!(text.starts_with("Broken.psc(4,"), "{text}");
+}
+
+/// «Add Script Property»: новое свойство попадает в исходник, в .pex и в запись; незаданные видны вместе со значением из скрипта.
+#[test]
+fn a_new_property_goes_to_the_source_and_the_record() {
+    isolate();
+    let t = tempfile::tempdir().unwrap();
+    let dir = t.path().join("Source/Scripts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(t.path().join("Scripts")).unwrap();
+    for (n, x) in [("Form", "ScriptName Form Hidden\n"), ("Quest", "ScriptName Quest extends Form Hidden\n"), ("Mine", "ScriptName Mine extends Quest\nInt Property Speed = 9 Auto\nFloat Property Rest = 2.5 Auto\n")] { std::fs::write(dir.join(format!("{n}.psc")), x).unwrap() }
+    let names: Vec<String> = ["Form", "Quest", "Mine"].iter().map(|n| n.to_string()).collect();
+    for b in fk_core::scripts::build_all(t.path(), None, &[], &names, &|| true) { std::fs::write(t.path().join(format!("Scripts/{}.pex", b.name)), b.pex.unwrap()).unwrap() }
+    let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "Prop.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let glob = s.create(*b"ACTI", "Scripted").unwrap();
+    s.edit(glob, &[EOp::AddScript("Scripts".into(), "Mine".into())]).unwrap();
+    let mut app = fk_app::App::new(Some(t.path().display().to_string()), None, None);
+    app.screen = Screen::Edit(Box::new(editor(s)));
+    let mut h = Harness::builder().with_size([1500.0, 1400.0]).with_accessibility_check(false).build_ui_state(|ui, a: &mut fk_app::App| a.draw(ui), app);
+    steps(&mut h, 3);
+    ed(&mut h).open(glob);
+    let t0 = std::time::Instant::now();
+    while h.query_by_label("Не заданы: 2").is_none() { assert!(t0.elapsed().as_secs() < 20, "свойства скрипта не показаны"); std::thread::sleep(std::time::Duration::from_millis(5)); steps(&mut h, 1); }
+    h.get_by_label("Не заданы: 2").click();
+    steps(&mut h, 12);
+    assert!(h.query_by_label("Int = 9").is_some() && h.query_by_label("Float = 2.5").is_some());
+    // «Задать»: своё значение начинается со значения скрипта, а не с нуля.
+    h.get_by_label("Задать: Speed").click();
+    steps(&mut h, 4);
+    let value = |h: &mut Harness<'static, fk_app::App>, n: &str| { let (_, d) = ed(h).s.decode_winner(glob).unwrap(); fk_core::tree::find(&d.nodes, "Scripts.Script[0]").unwrap().children.iter().find(|c| c.label == n).and_then(|c| c.val().cloned()) };
+    assert_eq!(value(&mut h, "Speed"), Some(Val::Int(9)));
+    h.get_by_label("+ Свойство").click();
+    steps(&mut h, 6);
+    h.get_by_label("Новое свойство в самом скрипте").click();
+    steps(&mut h, 12);
+    for (field, text) in [("Тип нового свойства", "Int"), ("Имя нового свойства", "Turns"), ("Начальное значение", "12"), ("Описание нового свойства", "Сколько раз")] {
+        h.get_by_label(field).click();
+        steps(&mut h, 2);
+        h.get_by_label(field).type_text(text);
+        steps(&mut h, 2);
+    }
+    h.get_by_label("Conditional").click();
+    steps(&mut h, 2);
+    h.get_by_label("Добавить в скрипт").click();
+    steps(&mut h, 4);
+    assert!(ed(&mut h).script.is_none(), "{:?}", ed(&mut h).script.as_ref().and_then(|d| d.note.clone()));
+    let text = std::fs::read_to_string(dir.join("Mine.psc")).unwrap();
+    assert!(text.starts_with("ScriptName Mine extends Quest Conditional\r\n") && text.ends_with("Int Property Turns = 12 Auto Conditional\r\n{Сколько раз}\r\n"), "{text}");
+    let made = fk_core::pex::parse(&std::fs::read(t.path().join("Scripts/Mine.pex")).unwrap()).unwrap();
+    assert_eq!(made.props.last().map(|p| (p.name.as_str(), p.default_text())), Some(("Turns", "12".into())));
+    assert_eq!(value(&mut h, "Turns"), Some(Val::Int(12)));
+}
+
+/// «Play» описания звука: случайный файл записи, её громкость и петля; «Presets» и «Play» помещения (Reverb Settings).
+#[test]
+fn a_sound_descriptor_is_auditioned_and_a_room_is_tried() {
+    use fk_model::sound::Pcm;
+    isolate();
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(t.path().join("Sound/fx")).unwrap();
+    for i in 0..3 { std::fs::write(t.path().join(format!("Sound/fx/hit{i}.wav")), Pcm { rate: 22_050, channels: 1, data: (0..11_025).map(|n| ((n % 100) * 100) as i16).collect() }.wav()).unwrap() }
+    let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "Snd.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let k = s.create(*b"SNDR", "HitSound").unwrap();
+    let ops: Vec<EOp> = (0..3).flat_map(|i| [EOp::Add("Sounds".into()), EOp::Set(format!("Sounds[{i}]"), EVal::Val(Val::Str(format!("fx\\hit{i}.wav"))))]).chain([
+        EOp::Set("Values2.StaticAttenuationDb".into(), EVal::Val(Val::Div(12.0))), EOp::Set("Values2.FrequencyShift".into(), EVal::Val(Val::Int(20))), EOp::Set("Values.Looping".into(), EVal::Val(Val::Int(8)))]).collect();
+    s.edit(k, &ops).unwrap();
+    let old = s.create(*b"SOUN", "OldHit").unwrap();
+    let room = s.create(*b"REVB", "MyCave").unwrap();
+    let mut app = fk_app::App::new(Some(t.path().display().to_string()), None, None);
+    app.screen = Screen::Edit(Box::new(editor(s)));
+    let mut h = Harness::builder().with_size([1500.0, 900.0]).with_accessibility_check(false).build_ui_state(|ui, a: &mut fk_app::App| a.draw(ui), app);
+    steps(&mut h, 3);
+    let wait = |h: &mut Harness<'static, fk_app::App>, what: &str, f: &dyn Fn(&fk_app::sound::Now) -> bool| {
+        let t0 = std::time::Instant::now();
+        while !f(&ed(h).audio().now()) { assert!(t0.elapsed().as_secs() < 20, "{what}: {:?}", ed(h).audio().now()); std::thread::sleep(std::time::Duration::from_millis(5)); steps(h, 1); }
+    };
+    ed(&mut h).open(k);
+    steps(&mut h, 3);
+    let mut heard = std::collections::HashSet::new();
+    for _ in 0..40 {
+        click(&mut h, "Проиграть");
+        wait(&mut h, "звук не пошёл", &|n| n.len > 0.0);
+        let n = ed(&mut h).audio().now();
+        // Полсекунды, на пятую часть быстрее, повторяется минуту.
+        assert!((n.len - 60.0).abs() < 0.5, "{n:?}");
+        steps(&mut h, 2);
+        assert!(h.query_all_by_label_contains("громкость -12.0 дБ · частота +20% · петля").count() == 1);
+        heard.insert(n.what.unwrap());
+        click(&mut h, "Стоп");
+        wait(&mut h, "звук не остановился", &|n| n.what.is_none());
+        if heard.len() == 3 { break }
+    }
+    assert_eq!(heard.len(), 3, "звучат все файлы записи: {heard:?}");
+    // Старая запись SOUN ведёт к описанию, и играет оно, а не голый файл.
+    let e = ed(&mut h);
+    let at = e.s.decode_winner(old).unwrap().1.nodes.iter().find(|n| matches!(n.val(), Some(Val::Form(_)))).map(|n| n.key.to_string()).unwrap_or("SoundDescriptor".into());
+    e.s.edit(old, &[EOp::Set(at, EVal::Form(Some(k)))]).unwrap();
+    e.audition(old, None);
+    wait(&mut h, "SOUN", &|n| n.len > 50.0);
+    // Помещение: готовый набор одним шагом, и звук в нём длиннее на хвост.
+    let e = ed(&mut h);
+    e.s.edit(k, &[EOp::Set("Values.Looping".into(), EVal::Val(Val::Int(0)))]).unwrap();
+    let steps0 = e.s.history().count();
+    let cave = fk_model::echo::presets().into_iter().find(|p| p.0 == "Cave").unwrap();
+    e.take_preset(room, &cave).unwrap();
+    assert_eq!(e.s.history().count(), steps0 + 1);
+    let r = e.room(room);
+    assert_eq!((r.decay, r.high, r.hf, r.room, r.early, r.late, r.early_at, r.late_at), (2.91, 1.3, 5000.0, -10.0, -6.0, -3.0, 0.015, 0.022));
+    e.audition(k, Some(r));
+    wait(&mut h, "помещение", &|n| n.len > 0.0 && n.what.is_some());
+    let n = ed(&mut h).audio().now();
+    assert!((n.len - (0.5 / 1.2 + 2.91 + 0.037)).abs() < 0.05, "{n:?}");
+    ed(&mut h).open(room);
+    steps(&mut h, 3);
+    click(&mut h, "Щелчок");
+    wait(&mut h, "щелчок", &|n| n.what.as_deref() == Some("reverb test") && n.len > 2.9);
 }

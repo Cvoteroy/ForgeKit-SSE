@@ -98,6 +98,8 @@ impl Editor {
             self.say(t, !scripts.ok);
             return self.saved_all(scripts.ok);
         }
+        // Списки локаций CK тоже приводит в порядок при сохранении. Если не вышло, сам мод от этого не пропадёт.
+        if let Err(e) = self.s.tend_locations(false) { fk_core::log::warn(tf!("Списки локаций: {e:#}")) }
         let snap = self.s.snapshot();
         let dir = env::config_dir().join("backups");
         self.work.saving = Some((Job::spawn(&self.work.ctx, move || snap.save(&dir, force)), scripts));
@@ -157,9 +159,16 @@ impl Editor {
         ));
     }
 
+    /// Поиск вместе с выбранной папкой и галочкой «только изменённые».
+    fn whole_query(&self) -> String {
+        let mut q = self.query.clone();
+        if let Some(f) = &self.folder { q += &format!(" folder:\"{f}\""); }
+        if self.edited { q += " is:edited"; }
+        q
+    }
     /// Список таблицы. Прежний остаётся на экране, пока считается новый.
     pub fn refresh_view(&mut self) {
-        let key: ViewKey = (self.query.clone(), self.scope, self.s.revision, self.sort, self.s.rows.len());
+        let key: ViewKey = (self.whole_query(), self.scope, self.s.revision, self.sort, self.s.rows.len());
         if let Some((k, job)) = self.work.finding.take() {
             match job.poll() {
                 Poll::Ready(v) => self.set_view(k, v),
@@ -203,7 +212,7 @@ impl Editor {
             if let Some(i) = self.view.iter().position(|&i| self.s.rows[i as usize].key == k) {
                 self.scroll_to = Some(i);
                 self.show = None;
-            } else if self.view_key.as_ref().is_some_and(|v| v.2 == self.s.revision && v.0 == self.query && v.1 == self.scope) {
+            } else if self.view_key.as_ref().is_some_and(|v| v.2 == self.s.revision && v.0 == self.whole_query() && v.1 == self.scope) {
                 self.show = None;
             }
         }

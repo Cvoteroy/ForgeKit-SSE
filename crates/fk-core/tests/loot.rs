@@ -83,6 +83,15 @@ fn nested_lists_and_counts_agree_with_real_throws() {
     close(odds(&l, ring), (1.0 - 0.75 * 0.75f64.powi(3), 0.25 * 2.0 * 3.0 * 2.0), 1e-9);
     assert_eq!(l.nothing, 0.0);
     for k in [gold, gem, ring] { close(thrown(&s, chest, 5, k), odds(&l, k), 0.04); }
+    // Вес и цена: в среднем — по шансам, в примере — ровно то, что в нём лежит.
+    let num = |p: &str, v: f32| EOp::Set(p.into(), EVal::Val(Val::F32(v)));
+    for (k, v, w) in [(gold, 1, 0.0), (gem, 100, 0.5), (ring, 40, 0.25)] { s.edit(k, &[int("Data.Value", v), num("Data.Weight", w)]).unwrap(); }
+    let l = s.loot(chest, 5, 1).0.remove(0);
+    let [one, mean] = s.burden(&l);
+    let (gems, rings) = (0.25 * 3.0 * 2.0, 0.25 * 2.0 * 3.0 * 2.0);
+    close((mean.value, mean.weight), (7.0 + gems * 100.0 + rings * 40.0, gems * 0.5 + rings * 0.25), 1e-6);
+    let count = |k: Key| l.sample.iter().filter(|x| x.0 == k).map(|x| x.1 as f64).sum::<f64>();
+    close((one.value, one.weight), (count(gold) + count(gem) * 100.0 + count(ring) * 40.0, count(gem) * 0.5 + count(ring) * 0.25), 1e-6);
 }
 
 #[test]
@@ -218,6 +227,19 @@ fn body_tone_follows_the_face() {
         k
     };
     let (a, plain) = (npc("Alva", &[(3, [9, 9, 9, 0], 1.0), (7, [227, 127, 27, 0], 0.5)]), npc("Plain", &[(3, [9, 9, 9, 0], 1.0)]));
+    // У нового NPC тон ровный серый, как в CK; у сделанных другими программами его может не быть совсем.
+    assert_eq!(s.tone(a).map(|t| (t.have, t.want)), Some((Some([127; 3]), [177, 127, 77])));
+    // Вырезаем поле из самого файла и открываем его снова.
+    s.save(&_t.path().join("bak"), false).unwrap();
+    let file = _t.path().join("Loot.esp");
+    let mut b = std::fs::read(&file).unwrap();
+    let at = b.windows(5).position(|w| w == b"Alva\0").unwrap() - 6;
+    let (head, cut) = (at - 24, at + b[at..].windows(4).position(|w| w == b"QNAM").unwrap());
+    let group = b[..head].windows(12).rposition(|w| w.starts_with(b"GRUP") && w.ends_with(b"NPC_")).unwrap();
+    b.drain(cut..cut + 18);
+    for i in [head + 4, group + 4] { let n = u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) - 18; b[i..i + 4].copy_from_slice(&n.to_le_bytes()); }
+    std::fs::write(&file, b).unwrap();
+    let mut s = Session::load(_t.path(), &["Loot.esp".into()], ActiveSpec::Existing("Loot.esp".into()), "russian").unwrap();
     assert_eq!(s.tone(a).map(|t| (t.have, t.want)), Some((None, [177, 127, 77])));
     assert!(s.tone(plain).is_none(), "слоя тона нет — трогать нечего");
     assert_eq!(s.tones(Scope::Mine).lines.iter().map(|l| l.key).collect::<Vec<_>>(), [Some(a)]);

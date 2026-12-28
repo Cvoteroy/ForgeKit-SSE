@@ -143,6 +143,15 @@ impl Tail {
         Ok(())
     }
 
+    /// Скрипты алиаса готовыми байтами: копия другого алиаса.
+    pub(crate) fn push_alias(&mut self, block: &[u8]) -> Result<()> {
+        ensure!(self.aliases.len() >= 2, t!("блок алиасов повреждён"));
+        let n = u16at(&self.aliases, 0);
+        self.aliases[..2].copy_from_slice(&n.checked_add(1).context(t!("слишком много алиасов"))?.to_le_bytes());
+        self.aliases.extend(block);
+        Ok(())
+    }
+
     fn write(&self, sig: Sig) -> Result<Vec<u8>> {
         if self.entries.is_empty() && self.ver.is_none() {
             return Ok(vec![]);

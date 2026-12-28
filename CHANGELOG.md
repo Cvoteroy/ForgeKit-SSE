@@ -1,5 +1,146 @@
 # Changelog
 
+## 0.12.0-alpha.5 — quests, right-click menus and the remaining windows
+
+The windows for quests, dialogue, scenes and the story manager, all the right-click menus and the keys of the *View* menu were compared with the Creation Kit; what was missing was added. There was no game in this check either.
+
+**New: quests and dialogue**
+- Stages, aliases, scene phases and actors, faction ranks and 14 more kinds of condition parameters are chosen by name instead of a number. Conditions are written out in words.
+- *How it is filled*: the fill type of an alias, as in the windows of the Creation Kit. Changing it removes the fields of the old type.
+- Dialogue graph: the conditions of the chosen line with those around it, *Suppose that* to try different answers, *Around the topic*, a counter of characters.
+- Right-click menus: move or copy lines to another topic, a topic to another branch, a branch, scene or package to another quest. Alias numbers follow the names of the aliases, and aliases the new quest does not have are listed.
+- Shared lines, a phase inserted before another, copies of scene actions, of aliases with their scripts, of stages and objectives.
+- Whole quest: compile all of its scripts, export its dialogue or scenes, all of its code in one list.
+- Story manager: drag nodes, change their order, search, properties next to the tree.
+- Package procedure tree: a step with everything inside it is copied and pasted, also into another template.
+
+**New: scripts and sound**
+- *New property in the script itself*, right from the record: type, array, initial value, description, *Hidden* and *Conditional*. The line is added to the source, the script is compiled and the property is set.
+- Properties a record does not set are listed with the value from the script. A new one starts with that value and not with zero.
+- *In another program* opens a script in your own editor and reads it again when it is saved there.
+- *Play* on a sound descriptor: a random file with its volume, pitch, variance and loop. Reverb records have the usual set of ready-made rooms and a test sound. The reverb algorithm is our own, so the game sounds similar, not identical.
+- Voice: who will say a line with this voice, recording with a voice the conditions do not name. Replacing the voice of another plugin's line asks first.
+
+**New: world and navmesh**
+- Navmesh: triangle properties, cover of an edge, go to a triangle by number, next warning. The path test knows the height and radius of the body and places that cost more. The keys follow the Creation Kit: `O` preferred, `M` merge, `E` cover, `C` camera; water moved to `Shift+O`.
+- *Texture use* of a cell: which textures cover each quarter and how much, replace or remove one (`Shift+I` in the land mode).
+- *World → Rebuild location lists* and `forgekit-cli locations` for mods made earlier.
+- With the keys of the Creation Kit: sky `6`, fog `Ctrl+5`, trees `Alt+T`, light icons `Ctrl+I`, sound icons `S`, occlusion planes `U`, Havok `Alt+H`, picking `/`. In that set the world window opens with `Ctrl+Shift+5`.
+
+**New: records and windows**
+- The table has folders inside every type of record and *changed only*, as the Object Window does. Types can get a colour or be hidden, and such views are saved as templates.
+- Preview: wireframe and points, wind, a picture as the background, floor height, a push for a falling body, the levels of detail built into a model. An idle record finds its animation through the behavior graph by itself.
+- Collision layers: which layers collide with some and not with others. Perk tree: another perk or skill in the same node. *Duplicate* in the trees of animations, camera paths and the story manager.
+- Archive: the list of files is saved and loaded as `.achlist`.
+- Deleting lists the records that use what you delete. *What drops* shows weight and price. Weather chances that do not add up to 100 are pointed out and corrected with a button.
+- Lists of mistakes can be copied. Esc closes the window in front.
+
+**Fixed**
+- Text can be copied between items of a localized plugin: every copy gets its own string number.
+- Two lines following the same line could change places after saving.
+- Destruction stages keep their numbers in order after moving and copying.
+- Object layers survive a change of the ObjectID.
+- Copies in the trees of animations and camera paths stand right after the original.
+- A model path typed by hand fills the bounds and the list of textures.
+- An empty name in the batch edit no longer finds a random record.
+- An export without a single line is no longer reported as a success.
+
+## 0.12.0-alpha.4 — tried the way a modder works (test build)
+
+Eight mods were made from start to finish with the functions of the editor and read back by two other programs: a smithy, a dungeon, a quest with voices and scripts, a companion with a face, an island, a set of effects, a patch over other mods and a workbench. Then the program itself was used by mouse and keyboard. There was no game in this check: nothing here proves how a mod behaves in Skyrim. Details: `docs/PRACTICE.md` (in Russian).
+
+**New**
+- Locations: the lists of special, persistent, disabled and enable-parent objects and of cells in the location record are kept on every save, as the Creation Kit does. Before, they were not written at all, and the game could not find such objects through the location. Only things touched in this session are changed.
+- Choosing a model with the *…* button also fills the list of its textures and the object bounds, if there were none.
+
+**Fixed while making the mods**
+- Portals: a portal between two rooms that overlap is linked to the right ones.
+- Doors: the arrival marker is placed on the side where the floor and the things of the room are. It was behind the wall for more than half of the real doors we checked (15 of 26, now 3).
+- New records get every field the Creation Kit always writes: equip slot of weapons and spells, sound values, scenes, dialogue branches, story manager nodes, relationships, aliases that create an item, skin tone of an NPC.
+- New records no longer start with a value that does not exist: blend modes of effect shaders, sky blur of an image space, type of a music track, addon nodes, locks, region data, perk functions. Some tools could not read such a plugin.
+- A new race had two records of body slots.
+- A duplicated location no longer takes the lists of the original with it.
+- *Activate parents*: the flag before the list is written; without it the list was not read.
+- Topics of a scene get the kind the game expects in scenes.
+- Packages: a procedure added in the plain list turned into an empty branch.
+
+**Fixed while using the program**
+- English window: the table was empty until a category was chosen.
+- A long list could open at its end after an empty category. Arrow keys in a record picker with nothing found had the same cause.
+- Suggested names are selected, so typing replaces them. Text used to be put into the middle of the name.
+- Fourteen windows opened over the menu.
+- In a narrow panel the fields and the hint of the dialogue graph were cut off.
+- Cells are found by coordinates typed as the list shows them: *0, 0*.
+- Notes of the world window no longer name an empty file when a texture set has no normal map.
+- *No water height* is shown as 3.4e38 and not as 39 digits.
+
+**Fixed in the second look at 0.12** (98 real navmeshes, 10,050 lists)
+- Lists: *Paste* looked only at the name of the list. An effect of a spell could be pasted into a perk, a condition into the tabs of a perk, an item of a chest into an outfit, and the record was broken. The make of the items is compared now.
+- Lists: an item with text pasted from an ordinary plugin into a localized one turned the text into a random string number. It is refused now.
+- Lists: the *⋮* menu is gone where the place is a number: body and head parts, body slots, phonemes, movement types and tint masks of a race, the perk tree, responses, cloud layers, screen effects by time, lists of textures of a model.
+- Navmesh passes: *Weld close points* could merge or move the points on the border of an exterior cell, and the neighbor cell no longer matched. Seen on 6 real navmeshes with a larger distance.
+- Navmesh passes: a pass that finds nothing leaves the mesh as it was.
+- Statics: distant models set by a field of the record or by the *…* button did not raise the *Has Distant LOD* flag, and the game would not use them.
+- Races: an attack added from the behavior graph could overwrite the event of another one when some attack had no event.
+- Rain: roofs at the edge of the area around the camera could be missed. The hint said that roofs do not stop the rain, though they do.
+- Wine and Proton: since 0.12 nothing was drawn, neither the world window nor the preview: the new glow shader used a function Wine does not have.
+- *Check → Spelling* says what is missing instead of a bare error number.
+- Tests build and pass on Linux too.
+
+## 0.12.0-alpha.3 — inside the windows (test build)
+
+292 windows of the Creation Kit were compared with ForgeKit field by field and button by button. Quests, dialogue and scenes were left out on purpose.
+
+**New**
+- Any list in a record: the *⋮* menu moves, duplicates, copies and pastes items, also between records. Conditions can be copied from a recipe to a spell.
+- The record picker marks several records with Ctrl+click and adds them at once.
+- Every field with a file path has a *…* button: files of the Data folder and of the archives with a search and a picture or the model in the preview. Textures show a small picture next to the path.
+- Statics: distant models can be edited at last, and *Auto-populate* finds them by name.
+- *Textures of the model's shapes*: shapes are listed by name, each can get another texture set.
+- Spells, enchantments, potions and scrolls: *How the player reads it*, with the numbers in place.
+- Lighting templates take the light from a cell; impact data sets are filled from another set; a region takes the objects of another one; music tracks take cue points from a `.wav`.
+- Races: attacks known to the behavior graph but not set for the race.
+- Footstep sets are edited by kind of movement.
+- Preview: background color, floor grid, motion speed, events of a motion, the model of a loading screen.
+- Several palettes that can be saved to a file and merged. *Check → Objects by cell*. The drop table can be copied.
+
+**Fixed**
+- Footstep sets: a step added to the list shifted all the following steps to another kind of movement.
+- Collision layers, linked rooms and water currents: the counter did not follow the list.
+- The name offered for a new plugin was already taken after the first start.
+
+## 0.12.0-alpha.2 — the last unknown commands of the Creation Kit (test build)
+
+What these commands do was read from the Creation Kit itself, without running it, and checked against the files of the game.
+
+**New**
+- *Voice → Lips for all*: lip files for every line shown, only where they are missing or all again. This is *Facial Animation…* of the Creation Kit.
+- Navmesh, *Build → Mesh passes…*: weld vertices, connect stairs, remove steep and overlapping triangles, collapse short edges, split long ones, even out triangles, with the sizes of the Creation Kit.
+- Navmesh generation: *Build on the landscape too*, the smallest piece, and a button with the sizes of the Creation Kit.
+- *Remove found covers* keeps the covers placed by hand. The search does not replace them either.
+- *Rooms and portals* uses the tolerance of the Creation Kit, *Water seams* also checks the water models.
+- Navmesh tests: *Run away* works without an enemy, *What is visible* leads to a place with a view, *Closest point* leads an NPC there.
+- Moon phases in the *Weather* menu. *Settings → Camera in an opened cell*.
+
+**Fixed**
+- Splitting an edge of a navmesh keeps the covers of both triangles on their sides.
+
+## 0.12.0-alpha.1 — the rest of the Creation Kit (test build)
+
+**New**
+- World window: snow, moss, ash and ice from directional materials (`MATO`) on rocks and buildings, drawn by the game's own shaders.
+- World window: rain and snow of the chosen weather, stopped by roofs; moons at night; optional glow of bright places with the threshold and strength from the image space.
+- World window: banners and lanterns sway, NPCs breathe. Right click an object → *Motion*: open a door, pull a lever, show any animation of an NPC. Nothing is written to the plugin.
+- Camera shots: the view from the camera itself.
+- Layers have a colour and can lie inside each other.
+- Merged statics: a distant model made of the distant models of the parts, navmesh settings, and rebuilding when a part gets a new model.
+- *Check → Spelling*: the texts of your plugin against the dictionary of Windows. Names used by the game are not mistakes.
+- *Show → Region borders*. The *Closest point* navmesh test starts from any place you click.
+
+**Fixed**
+- Models of a cell could stop loading while everything on screen was moving.
+- Body parts: the skeleton now falls when you tick *Fall*. Before, the time ran but the bones stood still.
+
 ## 0.11.0-alpha.2 — visual editors
 
 **Changed after comparing with the game files**

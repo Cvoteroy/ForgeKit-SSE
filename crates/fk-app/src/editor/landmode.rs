@@ -64,10 +64,17 @@ pub struct LandMode {
     textures: Option<(u64, Vec<(Key, String)>)>,
     filter: String,
     under: Option<V3>,
+    /// Окно «Текстуры ячейки»: клетка, на какую ревизию посчитано и доли четвертей.
+    pub uses: Option<Uses>,
+}
+type Shares = [Vec<(Option<Key>, f32)>; 4];
+pub struct Uses {
+    pub grid: (i32, i32),
+    ready: Option<(u64, Shares)>,
 }
 impl Default for LandMode {
     fn default() -> LandMode {
-        LandMode { job: Job::Height, radius: 640.0, falloff: 0.7, power: 0.5, most: 1.0, texture: None, color: [255; 3], stroke: None, fresh: None, saved_at: None, textures: None, filter: String::new(), under: None }
+        LandMode { job: Job::Height, radius: 640.0, falloff: 0.7, power: 0.5, most: 1.0, texture: None, color: [255; 3], stroke: None, fresh: None, saved_at: None, textures: None, filter: String::new(), under: None, uses: None }
     }
 }
 /// Кисть касается земли не чаще: иначе скорость зависела бы от видеокарты.
@@ -193,6 +200,9 @@ impl Editor {
                 });
             }).response.on_hover_text(tf!("Красит правая кнопка мыши, в современном управлении — Shift+левая. Взять текстуру под указателем{key}"));
             l.texture = pick;
+            if ui.selectable_label(l.uses.is_some(), t!("Текстуры ячейки")).on_hover_text(tf!("Какими текстурами закрыта каждая четверть. Клавиша показывает ячейку под указателем{}. В CK: Texture Use", keys.aside(Cmd::BrushUse))).clicked() {
+                l.uses = if l.uses.is_some() { None } else { Some(Uses { grid: g, ready: None }) };
+            }
             ui.label(t!("до"));
             let mut m = l.most * 100.0;
             named(ui.add(egui::DragValue::new(&mut m).range(1.0..=100.0).suffix(" %")), t!("Предел доли текстуры")).on_hover_text(t!("Плотнее этого мазок не красит"));
@@ -319,10 +329,62 @@ impl Editor {
                 }
             }
         }
+        if hit(Cmd::BrushUse) {
+            if let Some((_, g)) = self.land_world() {
+                let grid = self.world.soil.under.map_or(g, |p| Spot { pos: p, ..Default::default() }.grid());
+                self.world.soil.uses = Some(Uses { grid, ready: None });
+            }
+        }
         if hit(Cmd::Borders) { self.world.borders ^= true }
         if hit(Cmd::Light) { self.world.lit ^= true }
         if hit(Cmd::Wire) { self.world.wire ^= true }
         let turn = |c: &mut Camera| (c.yaw, c.pitch) = (0.0, 1.55);
         if let (true, Some(c)) = (hit(Cmd::Top), &mut self.world.cam) { turn(c) }
+    }
+    /// «Texture Use» из CK: чем закрыта каждая четверть ячейки. Слой можно убрать, заменить или взять кистью.
+    pub(super) fn uses_window(&mut self, ctx: &egui::Context) {
+        let Some((world, _)) = self.land_world().filter(|_| self.world.tool == Tool::Land) else { return };
+        let Some(mut u) = self.world.soil.uses.take() else { return };
+        let rev = self.s.revision;
+        if u.ready.as_ref().is_none_or(|r| r.0 != rev) {
+            let g = self.s.open_ground(world, &[u.grid]);
+            u.ready = Some((rev, std::array::from_fn(|q| g.shares(u.grid, q))));
+        }
+        let all = &u.ready.as_ref().unwrap().1;
+        let name = |k: Option<Key>| k.map_or(t!("земля по умолчанию").to_string(), |k| self.s.row(k).map_or_else(|| self.s.describe(k), |r| r.edid.to_string()));
+        let (mut open, mut take, mut set, mut swap) = (true, None, None, None);
+        crate::windows::window(ctx, tf!("Текстуры ячейки {}, {}", u.grid.0, u.grid.1), egui::Id::unique("texture use"), &mut open).collapsible(false).resizable(false).default_width(560.0).default_pos(ctx.content_rect().left_top() + egui::vec2(60.0, 120.0)).show(ctx, |ui| {
+            if all.iter().all(|q| q.is_empty()) { ui.weak(t!("В этой ячейке земли нет")); return }
+            // Как на карте: север вверху.
+            egui::Grid::new("quads").num_columns(2).spacing([18.0, 10.0]).show(ui, |ui| for (n, (q, side)) in [(2, t!("Северо-запад")), (3, t!("Северо-восток")), (0, t!("Юго-запад")), (1, t!("Юго-восток"))].into_iter().enumerate() {
+                ui.vertical(|ui| {
+                    ui.set_min_width(260.0);
+                    let v = &all[q];
+                    ui.strong(tf!("{side}: {} из {}", v.len(), fk_core::ground::COATS + 1)).on_hover_text(t!("Больше шести текстур на четверть шейдер игры не смешивает"));
+                    for (i, (k, part)) in v.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let share = format!("{:.0}%", part * 100.0);
+                            ui.add_sized([38.0, 18.0], egui::Label::new(share));
+                            if ui.selectable_label(self.world.soil.texture == *k, name(*k)).on_hover_text(if i == 0 { t!("Основа: видна там, где нет слоёв. Щелчок берёт текстуру кистью") } else { t!("Щелчок берёт текстуру кистью") }).clicked() { take = Some(*k) }
+                            if named(ui.small_button("…"), &tf!("Заменить: {side} {}", i + 1)).on_hover_text(t!("Заменить другой текстурой")).clicked() { swap = Some((q, i)) }
+                            if i > 0 && named(ui.small_button("✕"), &tf!("Убрать: {side} {}", i + 1)).on_hover_text(t!("Убрать слой: на его месте будет видна основа")).clicked() { set = Some((q, i, None)) }
+                        });
+                    }
+                });
+                if n % 2 == 1 { ui.end_row(); }
+            });
+        });
+        let grid = u.grid;
+        if open { self.world.soil.uses = Some(u) }
+        if let Some(k) = take { self.world.soil.texture = k }
+        if let Some((q, i)) = swap { self.picker = Some(Picker::new(Target::Soil(world, grid, q, i), &[*b"LTEX"])) }
+        if let Some((q, i, to)) = set { self.retexture(world, grid, q, i, to) }
+    }
+    pub(super) fn retexture(&mut self, world: Key, grid: (i32, i32), quad: usize, layer: usize, to: Option<Key>) {
+        let mut g = self.s.open_ground(world, &[grid]);
+        g.retexture(grid, quad, layer, to);
+        let r = self.s.save_ground(&g, &t!("Текстура").to_lowercase());
+        self.done(r, |_| None);
+        self.s.seal();
     }
 }

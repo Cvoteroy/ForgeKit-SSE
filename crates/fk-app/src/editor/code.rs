@@ -70,6 +70,9 @@ pub struct Code {
     ext: Option<(String, Receiver<Result<(bool, Vec<Diag>, String), String>>)>,
     frags: Option<(Key, u64, Vec<Entry>, String, Option<String>)>,
     pub assist: super::assist::Assist,
+    /// Время изменения файлов открытых скриптов и когда на них смотрели.
+    seen: HashMap<PathBuf, std::time::SystemTime>,
+    looked: Option<Instant>,
 }
 impl Code {
     pub fn dirty(&self) -> bool {
@@ -214,7 +217,35 @@ pub(super) fn write_backed(p: &std::path::Path, b: &[u8]) -> anyhow::Result<()> 
     fk_core::plugin::write_atomic(p, b)
 }
 
+/// Открыть файл той программой, которая назначена ему в системе.
+fn open_outside(p: &std::path::Path) -> std::io::Result<()> {
+    std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(p).spawn().map(drop)
+}
+
 impl Editor {
+    /// Скрипт могли изменить в другой программе: нетронутый здесь перечитывается, о споре говорится один раз.
+    pub(super) fn watch_docs(&mut self) {
+        if self.code.looked.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) { return }
+        self.code.looked = Some(Instant::now());
+        for i in 0..self.code.docs.len() {
+            let d = &self.code.docs[i];
+            let Some(now) = std::fs::metadata(&d.path).ok().and_then(|m| m.modified().ok()) else { continue };
+            let (path, name) = (d.path.clone(), d.name.clone());
+            if self.code.seen.insert(path.clone(), now).is_none_or(|t| t == now) { continue }
+            let Ok(b) = std::fs::read(&path) else { continue };
+            let text = unix(papyrus::decode_source(&b));
+            let d = &mut self.code.docs[i];
+            // Наша же запись: текст на диске тот же.
+            if d.saved.as_ref() == Some(&text) { continue }
+            if d.dirty() {
+                self.say(tf!("{name}.psc изменила другая программа, а здесь есть несохранённые правки: сохранение заменит её версию"), true);
+                continue;
+            }
+            (d.text, d.saved, d.checked) = (text.clone(), Some(text.clone()), "\0".into());
+            self.env().set_open(&name, &text);
+            self.say(tf!("{name}.psc изменён в другой программе и перечитан"), false);
+        }
+    }
     pub fn data(&self) -> PathBuf {
         self.s.plugin(self.s.active.idx).path.parent().map(|p| p.to_path_buf()).unwrap_or_default()
     }
@@ -339,6 +370,22 @@ impl Editor {
         self.scan_lib();
         Ok(true)
     }
+    /// «Add Script Property»: строка в исходник, сборка и то же свойство у записи.
+    pub(super) fn new_prop(&mut self, k: Key, d: &crate::dialogs::ScriptDlg, p: &fk_core::scripts::NewProp) -> anyhow::Result<()> {
+        use anyhow::Context;
+        let script = d.script.clone().unwrap_or_default();
+        let i = self.load_doc(&script).with_context(|| tf!("Исходника {script}.psc нет: добавить свойство некуда"))?;
+        let text = fk_core::scripts::with_property(&self.code.docs[i].text, p)?;
+        self.code.docs[i].text = text;
+        if !self.save_doc(i, true)? {
+            let m = self.code.docs[i].diags.iter().find(|m| !m.warn).map_or(String::new(), |m| format!("{}: {}", m.line, m.msg));
+            anyhow::bail!(tf!("Исходник записан, но не собран. Строка {m}"));
+        }
+        // Что получилось, берём из собранного файла, а не из набранного.
+        let pex = env::subdir(&self.data(), "Scripts").join(format!("{script}.pex"));
+        let made = fk_core::pex::parse(&std::fs::read(pex)?)?.props.into_iter().find(|x| x.name == p.name).context(t!("свойство не найдено"))?;
+        self.s.give_prop(k, &d.path, &made.name, made.code(), &made.init)
+    }
     /// Сохранить и собрать все изменённые скрипты; возвращает текст для строки состояния.
     pub(super) fn save_scripts(&mut self) -> Result<Option<String>, String> {
         let (mut ok, mut bad) = (0, vec![]);
@@ -374,6 +421,7 @@ impl Editor {
     }
 
     pub(super) fn scripts_ui(&mut self, ui: &mut Ui) {
+        self.watch_docs();
         self.env();
         if let Some((n, rx)) = &self.code.ext {
             if let Ok(r) = rx.try_recv() {
@@ -474,6 +522,14 @@ impl Editor {
             }
             if ui.button(t!("Где используется")).on_hover_text(t!("Записи, на которых висит скрипт, и исходники, где он назван")).clicked() { self.open_manager(manager::Page::Uses); self.find_script() }
             if ui.button(t!("Переименовать…")).clicked() { self.open_manager(manager::Page::Rename); self.find_script() }
+            let d = &self.code.docs[i];
+            if ui.add_enabled(d.path.is_file(), egui::Button::new(t!("В другой программе"))).on_hover_text(t!("Открыть исходник программой, которая стоит у вас для .psc. Сохранённое там перечитается само. В CK: Open in External Editor")).on_disabled_hover_text(t!("Файла ещё нет: сначала сохраните")).clicked() {
+                let p = d.path.clone();
+                match self.code.docs[i].dirty().then(|| self.save_doc(i, false)).transpose() {
+                    Ok(_) => if let Err(e) = open_outside(&p) { self.say(format!("{}: {e}", p.display()), true) },
+                    Err(e) => self.say(format!("{e:#}"), true),
+                }
+            }
             ui.separator();
             let r = ui.add(egui::TextEdit::singleline(&mut self.code.find).id(egui::Id::unique("codefind")).hint_text(t!("Найти в тексте")).desired_width(180.0));
             if std::mem::take(&mut self.focus_search) {
@@ -501,6 +557,9 @@ impl Editor {
             egui::Panel::bottom("diags").resizable(true).default_size(120.0).min_size(24.0).max_size(side(ui.available_height(), 120.0)).show(ui, |ui| {
                 let d = &mut self.code.docs[i];
                 egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    if !d.diags.is_empty() && ui.small_button(t!("Копировать список")).clicked() {
+                        ui.ctx().copy_text(d.diags.iter().map(|m| format!("{}.psc({},{}): {}", d.name, m.line, m.col, m.msg)).collect::<Vec<_>>().join("\r\n"));
+                    }
                     for m in &d.diags {
                         let t = format!("{}:{}  {}", m.line, m.col, m.msg);
                         if ui.add(egui::Label::new(RichText::new(t).color(if m.warn { ACCENT } else { ERR })).sense(egui::Sense::click())).clicked() {
@@ -574,6 +633,15 @@ impl Editor {
         let f = self.code.frags.as_ref().unwrap();
         (f.2.clone(), f.3.clone(), f.4.clone())
     }
+    /// Открыть скрипт на этой функции.
+    pub(super) fn show_function(&mut self, script: &str, func: &str) {
+        let line = self.load_doc(script).map(|i| {
+            let t = &self.code.docs[i].text;
+            let at = t.to_lowercase().find(&format!("function {}(", func.to_lowercase())).unwrap_or(0);
+            t[..at].matches('\n').count() as u32 + 1
+        });
+        self.open_script(script, line);
+    }
     /// Поле с кодом фрагмента: тем самым, который CK показывает в «Papyrus Fragment».
     pub(super) fn fragment_box(&mut self, ui: &mut Ui, k: Key, slot: Slot, label: &str) {
         let (all, _, err) = self.frag_entries(k);
@@ -596,12 +664,7 @@ impl Editor {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(label).strong());
                 ui.weak(format!("{} · {}", e.script, e.func));
-                if doc.is_some() && ui.small_button(t!("В редактор")).clicked() {
-                    let t = &self.code.docs[doc.unwrap()].text;
-                    let at = t.to_lowercase().find(&format!("function {}(", e.func.to_lowercase())).unwrap_or(0);
-                    let line = t[..at].matches('\n').count() as u32 + 1;
-                    self.open_script(&e.script, Some(line));
-                }
+                if doc.is_some() && ui.small_button(t!("В редактор")).clicked() { self.show_function(&e.script, &e.func) }
                 if ui.small_button("✕").on_hover_text(t!("Удалить фрагмент")).clicked() {
                     let r = self.s.set_fragment(k, slot, &e.script, None);
                     if self.done(r, |_| None).is_some() {

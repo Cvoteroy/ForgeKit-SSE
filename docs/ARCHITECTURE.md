@@ -1,6 +1,6 @@
 # Устройство ForgeKit
 
-Состояние на 0.11.0-alpha.1. Около 62 тысяч строк Rust вместе с окнами, без тестов и схемы; стенд сверки — ещё 9 тысяч.
+Состояние на 0.12.0-alpha.5. Около 62 тысяч строк Rust вместе с окнами, без тестов и схемы; стенд сверки — ещё 9 тысяч.
 
 ## Из чего состоит
 ```
@@ -67,7 +67,7 @@ tools/audit  стенд сверки с файлами игры, отдельн�
 | Файл плагина | `plugin`, `schema`, `tree`, `edit`, `strings`, `bsa`, `env` |
 | Сессия | `session`, `recovery`, `backups`, `log`, `query` |
 | Квесты и скрипты | `quest`, `fragments`, `procs`, `scripts`, `papyrus`, `papyrus_ast`, `papyrus_assist`, `pex`, `pexfile` |
-| Мир | `world`, `place`, `stage`, `sky`, `batch`, `hunt`, `rivals`, `shift`, `tops`, `sight`, `bigref`, `seams`, `pile` |
+| Мир | `world`, `place`, `realm` (списки в записях локаций), `stage`, `sky`, `batch`, `hunt`, `rivals`, `shift`, `tops`, `sight`, `bigref`, `seams`, `pile` |
 | Земля | `land`, `ground`, `relief`, `sow`, `strew`, `water` |
 | Навмеш | `nav`, `navmap`, `grow`, `trim`, `cover`, `navcheck`, `navpath`, `navtest`, `navmass`, `mold` |
 | Расчёты и отчёты | `calc`, `loot`, `reports`, `text`, `export`, `voice`, `tone` |

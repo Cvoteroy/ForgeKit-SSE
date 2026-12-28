@@ -54,6 +54,11 @@ impl Crops {
         }
     }
 }
+/// Добавить строки к списку: номера родителей у них сдвигаются.
+fn join(v: &mut Vec<Crop>, more: Vec<Crop>) {
+    let n = v.len();
+    v.extend(more.into_iter().map(|c| Crop { parent: c.parent.map(|p| p + n), ..c }));
+}
 /// Убрать строку вместе с детьми и поправить номера родителей.
 fn remove(v: &mut Vec<Crop>, i: usize) {
     let mut gone = vec![false; v.len()];
@@ -137,6 +142,17 @@ impl Editor {
         self.s.seal();
         self.s.set_plan(region, &p)
     }
+    /// «Copy Objects From Other Region»: добавить к списку объекты другого региона вместе с их настройками.
+    pub(super) fn region_from(&mut self, region: Key, from: Key) {
+        let other = self.s.plan(from).map(|p| p.crops).unwrap_or_default();
+        if other.is_empty() || region == from { return self.say(t!("У того региона нет списка объектов"), true) }
+        let mut p = self.s.plan(region).unwrap_or(Plan { priority: 50, ..Default::default() });
+        let n = other.len();
+        join(&mut p.crops, other);
+        self.s.seal();
+        let r = self.s.set_plan(region, &p);
+        self.done(r, |_| Some(tf!("Добавлено объектов: {n}")));
+    }
     /// Посчитать предпросмотр, если что-то изменилось.
     fn crops_tick(&mut self, region: Key) {
         let Some(area) = self.world.area else { return };
@@ -208,12 +224,12 @@ impl Editor {
         self.crops_tick(region);
         let mut plan = self.world.region.crops.plan.clone().unwrap_or(Plan { priority: 50, ..Default::default() });
         let was = plan.clone();
-        let (mut open, mut add, mut cut, mut go, mut dropped) = (true, None, None, false, None);
+        let (mut open, mut add, mut cut, mut go, mut dropped, mut from) = (true, None, None, false, None, false);
         let mut c = std::mem::take(&mut self.world.region.crops);
         c.cur = c.cur.min(plan.crops.len().saturating_sub(1));
         let names: Vec<String> = plan.crops.iter().map(|x| x.base.and_then(|b| self.s.row(b)).map_or(t!("записи нет").into(), |r| r.edid.to_string())).collect();
         let picked: Vec<Key> = self.selected().into_iter().filter(|k| self.s.sig_of(*k).is_some_and(Session::grows)).collect();
-        egui::Window::new(t!("Объекты региона")).open(&mut open).collapsible(true).default_width(520.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Объекты региона"), egui::Id::unique("crops"), &mut open).default_pos(below_menu(ctx)).collapsible(true).default_width(520.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(t!("Приоритет"));
                 named(ui.add(egui::DragValue::new(&mut plan.priority)), t!("Приоритет"));
@@ -240,6 +256,7 @@ impl Editor {
                 ui.vertical(|ui| {
                     ui.horizontal_wrapped(|ui| {
                         if ui.button(t!("Добавить…")).clicked() { add = Some(None) }
+                        if ui.button(t!("Из другого региона…")).on_hover_text(t!("Добавить объекты другого региона с их плотностью, склонами и разбросом. В CK — Copy Objects From Other Region")).clicked() { from = true }
                         if ui.add_enabled(!plan.crops.is_empty(), egui::Button::new(t!("Рядом с этим…"))).on_hover_text(t!("Растёт только вокруг выбранного объекта")).clicked() { add = Some(Some(c.cur)) }
                         if ui.add_enabled(!plan.crops.is_empty(), egui::Button::new(t!("Убрать"))).on_hover_text(t!("Вместе с теми, кто растёт рядом с ним")).clicked() { cut = Some(c.cur) }
                     });
@@ -251,7 +268,13 @@ impl Editor {
                             named(ui.add(egui::DragValue::new(v).range(lo..=hi).clamp_existing_to_range(false).suffix(end)), t);
                             ui.end_row();
                         }
-                        row(ui, t!("Радиус"), t!("Сколько места занимает объект: клетка — два радиуса"), &mut x.radius, 8, 8192, "");
+                        ui.label(t!("Радиус")).on_hover_text(t!("Сколько места занимает объект: клетка — два радиуса"));
+                        ui.horizontal(|ui| {
+                            named(ui.add(egui::DragValue::new(&mut x.radius).range(8..=8192).clamp_existing_to_range(false)), t!("Радиус"));
+                            let size = x.base.and_then(|b| self.s.half_width(b));
+                            if ui.add_enabled(size.is_some_and(|r| r != x.radius), egui::Button::new(t!("По размеру")).small()).on_hover_text(t!("Половина ширины объекта по габаритам его записи. В CK: Reset Radius To Size")).clicked() { x.radius = size.unwrap() }
+                        });
+                        ui.end_row();
                         row(ui, t!("Плотность"), t!("Вероятность объекта в клетке"), &mut x.density, 0.0, 100.0, " %");
                         if x.parent.is_some() { row(ui, t!("Полоса вокруг родителя"), t!("Насколько далеко от края родителя"), &mut x.band, 0, 16384, "") }
                         row(ui, t!("Кучность"), t!("Вероятность сдвинуться к такому же"), &mut x.cluster, 0, 100, " %");
@@ -337,6 +360,7 @@ impl Editor {
             let r = self.region_add(region, None, &k);
             self.done(r, |_| None);
         }
+        if from { self.picker = Some(Picker::new(Target::Copse(region), &[*b"REGN"])) }
         if let Some(up) = add { self.picker = Some(Picker::new(Target::Crop(region, up), &[*b"TREE", *b"FLOR", *b"STAT", *b"MSTT", *b"LTEX"])) }
         if go {
             let r = self.crops_plant();
@@ -348,6 +372,12 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_joined_list_keeps_its_parents() {
+        let mut v = vec![Crop::new(1, None), Crop::new(2, Some(0))];
+        join(&mut v, vec![Crop::new(3, None), Crop::new(4, Some(0))]);
+        assert_eq!(v.iter().map(|c| c.parent).collect::<Vec<_>>(), [None, Some(0), None, Some(2)]);
+    }
     #[test]
     fn removing_a_parent_takes_its_children() {
         let c = |p| Crop::new(1, p);

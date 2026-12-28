@@ -33,9 +33,20 @@ pub struct Palette {
     pub on: usize,
     /// Брать случайную запись из всех, а не выбранную.
     pub mix: bool,
+    /// Остальные палитры по именам и имя нынешней. Нынешняя — та, что в `list`.
+    pub others: std::collections::BTreeMap<String, Vec<Brush>>,
+    pub name: String,
+    /// Имя, которое сейчас вводят для новой.
+    fresh: String,
     loaded: bool,
     seed: u64,
     saved: String,
+}
+/// Файл палитр. До 0.12.0-alpha.3 в нём лежал один список без имени.
+#[derive(Serialize, Deserialize, Default)]
+struct Shelf {
+    now: String,
+    all: std::collections::BTreeMap<String, Vec<Brush>>,
 }
 
 fn file() -> std::path::PathBuf {
@@ -46,13 +57,43 @@ impl Palette {
     fn load(&mut self) {
         if !std::mem::replace(&mut self.loaded, true) {
             self.saved = std::fs::read_to_string(file()).unwrap_or_default();
-            if self.list.is_empty() {
-                self.list = ron::from_str(&self.saved).unwrap_or_default();
-            }
+            if self.list.is_empty() { self.take(&self.saved.clone()) }
         }
     }
+    /// Прочитать файл палитр: новый или прежний, с одним списком.
+    fn take(&mut self, text: &str) {
+        let mut s: Shelf = ron::from_str(text).unwrap_or_else(|_| Shelf { now: String::new(), all: [(String::new(), ron::from_str(text).unwrap_or_default())].into() });
+        self.list = s.all.remove(&s.now).unwrap_or_default();
+        (self.name, self.others, self.on) = (s.now, s.all, 0);
+    }
+    fn text(&self) -> Option<String> {
+        let mut all = self.others.clone();
+        all.insert(self.name.clone(), self.list.clone());
+        ron::to_string(&Shelf { now: self.name.clone(), all }).ok()
+    }
+    /// Перейти к другой палитре; незнакомое имя — новая пустая.
+    pub fn switch(&mut self, name: &str) {
+        if name == self.name { return }
+        let new = self.others.remove(name).unwrap_or_default();
+        let old = std::mem::replace(&mut self.list, new);
+        self.others.insert(std::mem::replace(&mut self.name, name.into()), old);
+        self.on = 0;
+    }
+    /// Добавить к нынешней кисти другой: повторы пропускаются. Возвращает, сколько добавлено.
+    pub fn merge(&mut self, more: &[Brush]) -> usize {
+        let n = self.list.len();
+        for b in more { if !self.list.iter().any(|x| x.edid.eq_ignore_ascii_case(&b.edid)) { self.list.push(b.clone()) } }
+        self.list.len() - n
+    }
+    /// Убрать нынешнюю и вернуться к первой из остальных.
+    pub fn discard(&mut self) {
+        let Some(next) = self.others.keys().next().cloned() else { self.list.clear(); return };
+        let old = self.name.clone();
+        self.switch(&next);
+        self.others.remove(&old);
+    }
     fn save(&mut self) {
-        let Ok(t) = ron::to_string(&self.list) else { return };
+        let Some(t) = self.text() else { return };
         if self.loaded && t != self.saved && std::fs::create_dir_all(env::config_dir()).and_then(|_| std::fs::write(file(), &t)).is_ok() {
             self.saved = t;
         }
@@ -102,7 +143,30 @@ impl Editor {
         let chosen: Vec<Key> = self.selected().into_iter().filter(|k| self.s.sig_of(*k).and_then(placed_as).is_some()).collect();
         let from_world: Vec<Key> = self.world.picked.iter().filter_map(|k| self.s.placed(*k)?.base).collect();
         let p = &mut self.palette;
-        egui::Window::new(t!("Палитра")).open(&mut open).default_size([360.0, 380.0]).show(ctx, |ui| {
+        let (mut to, mut note) = (None, None);
+        crate::windows::window(ctx, t!("Палитра"), egui::Id::unique("palette"), &mut open).default_pos(below_menu(ctx)).default_size([360.0, 380.0]).show(ctx, |ui| {
+            let title = |n: &str| if n.is_empty() { t!("без имени").to_string() } else { n.to_string() };
+            ui.horizontal(|ui| {
+                named(egui::ComboBox::from_id_salt("palettes").width(130.0).selected_text(title(&p.name)).show_ui(ui, |ui| {
+                    for n in p.others.keys() { if ui.selectable_label(false, title(n)).clicked() { to = Some(n.clone()) } }
+                }).response, t!("Какая палитра"));
+                named(ui.add(egui::TextEdit::singleline(&mut p.fresh).hint_text(t!("новая палитра")).desired_width(110.0)), t!("Имя новой палитры"));
+                let ok = !p.fresh.trim().is_empty() && p.fresh.trim() != p.name && !p.others.contains_key(p.fresh.trim());
+                if ui.add_enabled(ok, egui::Button::new(t!("Создать"))).clicked() { to = Some(std::mem::take(&mut p.fresh).trim().to_string()) }
+                ui.menu_button("⋮", |ui| {
+                    if ui.button(t!("Сохранить в файл…")).on_hover_text(t!("Чтобы отдать палитру другому. В CK — Save As")).clicked() {
+                        if let Some(f) = rfd::FileDialog::new().set_file_name(format!("{}.ron", title(&p.name))).add_filter(t!("Палитра"), &["ron"]).save_file() {
+                            note = Some(ron::to_string(&p.list).map_err(anyhow::Error::from).and_then(|t| Ok(std::fs::write(&f, t)?)).map(|_| tf!("Палитра сохранена: {}", f.display())));
+                        }
+                    }
+                    if ui.button(t!("Добавить из файла…")).on_hover_text(t!("Записи файла добавятся к этой палитре. В CK — Merge")).clicked() {
+                        if let Some(f) = rfd::FileDialog::new().add_filter(t!("Палитра"), &["ron"]).pick_file() {
+                            note = Some(std::fs::read_to_string(&f).map_err(anyhow::Error::from).and_then(|t| Ok(ron::from_str::<Vec<Brush>>(&t)?)).map(|v| tf!("Добавлено: {}", p.merge(&v))));
+                        }
+                    }
+                    if ui.button(t!("Удалить эту палитру")).clicked() { p.discard() }
+                }).response.on_hover_text(t!("Файлы и удаление"));
+            });
             ui.horizontal(|ui| {
                 let new = if chosen.is_empty() { &from_world } else { &chosen };
                 add = ui.add_enabled(!new.is_empty(), egui::Button::new(tf!("+ Добавить ({})", new.len()))).on_hover_text(t!("Записи, выбранные в таблице, или базовые объекты выбранного в окне мира")).clicked();
@@ -147,6 +211,8 @@ impl Editor {
                 ui.end_row();
             });
         });
+        if let Some(n) = to { self.palette.switch(&n) }
+        if let Some(r) = note { self.done(r, |t| Some(t.clone())); }
         self.palette.open = open;
         self.palette.paint &= open;
         if add {
@@ -157,7 +223,7 @@ impl Editor {
                 }
             }
         }
-        if ctx.input(|i| i.pointer.any_released()) || add {
+        if ctx.input(|i| i.pointer.any_released() || i.key_pressed(K::Enter)) || add {
             self.palette.save();
         }
     }
@@ -203,6 +269,18 @@ mod tests {
         seen.sort();
         seen.dedup();
         assert_eq!(seen, ["A", "B", "C"]);
+        // Палитр несколько; переход туда и обратно ничего не теряет, а повторы при слиянии пропускаются.
+        p.switch("Лес");
+        assert!(p.list.is_empty() && p.merge(&["B", "b", "D"].map(|e| Brush { edid: e.into(), ..Default::default() })) == 2);
+        let text = p.text().unwrap();
+        let mut q = Palette::default();
+        q.take(&text);
+        assert_eq!((q.name.as_str(), q.list.len(), q.others[""].len()), ("Лес", 2, 3));
+        q.discard();
+        assert_eq!((q.name.as_str(), q.list.len(), q.others.len()), ("", 3, 0));
+        // Прежний файл — один список без имени.
+        q.take("[(edid:\"X\"),(edid:\"Y\")]");
+        assert_eq!((q.name.as_str(), q.list.len()), ("", 2));
         // Файл, записанный раньше, читается и без новых полей.
         assert_eq!(ron::from_str::<Vec<Brush>>("[(edid:\"X\")]").unwrap()[0].scale, [1.0, 0.0]);
     }

@@ -231,7 +231,6 @@ impl Session {
                 let wait = delay[0] + (delay[1].max(delay[0]) - delay[0]) * t;
                 let mut v = vec![EOp::Add("ActivateParentRefs".into()), form(format!("ActivateParentRefs[{n}].Reference"), *by), EOp::Set(format!("ActivateParentRefs[{n}].Delay"), EVal::Val(Val::F32(wait)))];
                 if *only {
-                    if !self.has_field(k, "ParentActivateOnly") { v.push(EOp::Add("ParentActivateOnly".into())) }
                     v.push(int("ParentActivateOnly".into(), 1));
                 }
                 v

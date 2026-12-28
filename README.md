@@ -35,12 +35,12 @@ The same program builds a mod from a script: faces, distant land, `Seq`, BSA arc
 ![Where the alpha stands: what works now and what is not there yet](docs/images/status.png)
 
 - **Records:** 132 types, 110 of them can be created. Search by any field (`damage>=10 weight<5`, `kw:silver`, `is:conflict`), batch edit, comparison across plugins, “used by”, broken reference check, FormID change and compaction for ESL, localized plugins.
-- **Quests and dialogue:** stages, objectives, aliases, a dialogue graph, scenes on a timeline, AI packages with a procedure tree, story manager. `Seq` files are kept up to date.
+- **Quests and dialogue:** stages, objectives, aliases, a dialogue graph with conditions in words, scenes on a timeline, AI packages with a procedure tree, story manager. Lines, topics, branches, scenes and packages can be moved or copied to another quest. `Seq` files are kept up to date.
 - **Voice and text:** all lines with the voice files they need, recording, lip sync and `.fuz` packing (with the tools of the Creation Kit), find and replace in all texts, 22 exports, translation tables.
-- **Papyrus:** editor with errors as you type, completion, its own compiler, also for many scripts at once; auto-fill of properties, where a script is used, renaming; fragments are edited next to the stage, info, scene or package they belong to.
-- **World:** cells and worldspaces, placing, moving, snapping, gizmos, physics drop, copy and paste, doors, linked references, triggers, rooms and portals, object palette, layers, batch actions on many objects, find and replace across the whole game, merging statics into one model.
+- **Papyrus:** editor with errors as you type, completion, its own compiler, also for many scripts at once; auto-fill of properties, where a script is used, renaming, new properties right from the record; fragments are edited next to the stage, info, scene or package they belong to.
+- **World:** cells and worldspaces, placing, moving, snapping, gizmos, physics drop, copy and paste, doors, linked references, triggers, rooms and portals, object palette, layers, batch actions on many objects, find and replace across the whole game, merging statics into one model together with its distant version. Weather with rain, snow and moons, snow on top of rocks, moving banners and NPCs, any animation of a placed object.
 - **Balance:** exact chances of what drops from any list, chest or NPC, loot of an encounter zone, costs and NPC stats calculated as the Creation Kit does.
-- **Checks:** 15 reports, among them missing files, errors in cells, all loaded plugins, navmeshes, rooms and portals, water seams, model sizes, cell load, unused files in an archive, locks, actors by zone.
+- **Checks:** 17 reports, among them spelling, missing files, errors in cells, all loaded plugins, navmeshes, rooms and portals, water seams, model sizes, cell load, unused files in an archive, locks, actors by zone.
 - **Landscape and navmesh:** heights, textures, vertex colors; navmesh editing, generation from collision, cover, finalizing, path test and a self-check; regions with object generation.
 - **Large world:** heightmap editor with import and export, navmesh for a whole worldspace, moving and deleting cells, max heights, precomputed visibility, water flow, behaviour tests on the navmesh.
 - **Visual editors:** perk trees, idle animation and camera path trees, weather by time of day, screen effects on a timeline, default objects, race faces with expressions and phonemes, body parts.
@@ -49,7 +49,7 @@ The same program builds a mod from a script: faces, distant land, `Seq`, BSA arc
 
 ## What does not work yet
 
-Rain, snow and moons in the world window, the view from the camera of a camera shot, building ragdolls, uploading to Creations. Of the 152 menu commands of the Creation Kit that a modder needs, 146 are there completely and 5 partly. See [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
+Eye adaptation in the world window, severed limbs in the preview, uploading to Creations. All 151 menu commands of the Creation Kit that a modder needs are there, and its windows and right-click menus have been compared with ForgeKit, but nothing has been tested in the game yet. See [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 
 ## How your files are protected
 

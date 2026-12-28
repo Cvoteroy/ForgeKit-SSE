@@ -20,6 +20,8 @@ pub struct RegionMode {
     /// Точки новой области, которую сейчас обводят.
     pub fresh: Option<Vec<[f32; 2]>>,
     others: bool,
+    /// Показывать границы всех регионов и вне правки регионов.
+    pub lines: bool,
     pub crops: super::crops::Crops,
 }
 impl RegionMode {
@@ -36,21 +38,18 @@ impl RegionMode {
         }
         v
     }
-    pub fn overlay(&self, c: &Camera, height: f32, z: &dyn Fn(f32, f32) -> f32, out: &mut Strokes) {
-        let at = |p: [f32; 2]| -> V3 { [p[0], p[1], z(p[0], p[1]) + 24.0] };
-        // Длинная граница идёт по земле, поэтому делится на отрезки.
-        let mut line = |a: [f32; 2], b: [f32; 2], k: [f32; 4]| {
-            let n = ((((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() / 512.0).ceil() as usize).clamp(1, 200);
-            let p = |i: usize| at(std::array::from_fn(|j| a[j] + (b[j] - a[j]) * i as f32 / n as f32));
-            out.top_lines.extend((0..n).map(|i| ([p(i), p(i + 1)], k)));
-        };
-        if self.others {
-            for r in self.all.iter().filter(|r| Some(r.key) != self.current) {
-                for (_, v) in &r.areas {
-                    (0..v.len()).for_each(|i| line(v[i], v[(i + 1) % v.len()], [r.color[0], r.color[1], r.color[2], 0.5]));
-                }
+    /// Границы всех регионов, кроме одного, каждая цветом своей записи.
+    pub fn outlines(&self, but: Option<Key>, alpha: f32, z: &dyn Fn(f32, f32) -> f32, out: &mut Strokes) {
+        for r in self.all.iter().filter(|r| Some(r.key) != but) {
+            for (_, v) in &r.areas {
+                (0..v.len()).for_each(|i| border(v[i], v[(i + 1) % v.len()], [r.color[0], r.color[1], r.color[2], alpha], z, out));
             }
         }
+    }
+    pub fn overlay(&self, c: &Camera, height: f32, z: &dyn Fn(f32, f32) -> f32, out: &mut Strokes) {
+        let at = |p: [f32; 2]| -> V3 { [p[0], p[1], z(p[0], p[1]) + 24.0] };
+        if self.others { self.outlines(self.current, 0.5, z, out) }
+        let mut line = |a: [f32; 2], b: [f32; 2], k: [f32; 4]| border(a, b, k, z, out);
         let areas = self.areas();
         for (_, v) in &areas {
             (0..v.len()).for_each(|i| line(v[i], v[(i + 1) % v.len()], [1.0, 0.9, 0.2, 1.0]));
@@ -73,6 +72,12 @@ impl RegionMode {
         self.crops.draw(out);
     }
 }
+/// Сторона границы: длинная идёт по земле, поэтому делится на отрезки.
+fn border(a: [f32; 2], b: [f32; 2], k: [f32; 4], z: &dyn Fn(f32, f32) -> f32, out: &mut Strokes) {
+    let n = ((((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt() / 512.0).ceil() as usize).clamp(1, 200);
+    let p = |i: usize| -> V3 { let q: [f32; 2] = std::array::from_fn(|j| a[j] + (b[j] - a[j]) * i as f32 / n as f32); [q[0], q[1], z(q[0], q[1]) + 24.0] };
+    out.top_lines.extend((0..n).map(|i| ([p(i), p(i + 1)], k)));
+}
 /// Между какими точками вставить новую: сторона, к которой она ближе.
 pub fn nearest_side(v: &[[f32; 2]], p: [f32; 2]) -> usize {
     (0..v.len()).min_by(|a, b| {
@@ -87,23 +92,26 @@ pub fn nearest_side(v: &[[f32; 2]], p: [f32; 2]) -> usize {
 }
 
 impl Editor {
-    fn region_world(&self) -> Option<Key> {
+    pub(super) fn region_world(&self) -> Option<Key> {
         if let Some(Area::Outside(w, _)) = self.world.area { Some(w) } else { None }
+    }
+    /// Список регионов мира: перечитывается после правки.
+    pub(super) fn keep_regions(&mut self, world: Key) {
+        let stamp = Some((world, self.s.revision));
+        if self.world.region.stamp == stamp { return }
+        let mut v = self.s.regions(world);
+        v.sort_by_key(|r| r.name.to_lowercase());
+        let r = &mut self.world.region;
+        (r.all, r.stamp) = (v, stamp);
+        if r.region().is_none() { r.current = None }
+        if r.dot.is_some_and(|(a, i)| r.region().and_then(|r| r.areas.get(a)).is_none_or(|a| i >= a.1.len())) { r.dot = None }
     }
     pub(super) fn region_bar(&mut self, ui: &mut Ui) {
         let Some(world) = self.region_world() else {
             ui.weak(t!("Регионы есть только у миров. Откройте мир в панели «Ячейки»"));
             return;
         };
-        let stamp = Some((world, self.s.revision));
-        if self.world.region.stamp != stamp {
-            let mut v = self.s.regions(world);
-            v.sort_by_key(|r| r.name.to_lowercase());
-            let r = &mut self.world.region;
-            (r.all, r.stamp) = (v, stamp);
-            if r.region().is_none() { r.current = None }
-            if r.dot.is_some_and(|(a, i)| r.region().and_then(|r| r.areas.get(a)).is_none_or(|a| i >= a.1.len())) { r.dot = None }
-        }
+        self.keep_regions(world);
         let (mut open, mut card, mut finish, mut cut) = (None, None, false, false);
         let r = &mut self.world.region;
         ui.horizontal_wrapped(|ui| {

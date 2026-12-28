@@ -1,4 +1,4 @@
-//! Поиск по записям: слова, `type:WEAP`, `mod:имя`, `kw:слово`, `is:edited`, `damage>=10`.
+//! Поиск по записям: слова, `type:WEAP`, `mod:имя`, `kw:слово`, `folder:папка`, `is:edited`, `damage>=10`.
 use crate::schema::{schema, Ty};
 use crate::session::{Key, Session};
 use crate::tree::{self, Val};
@@ -21,6 +21,8 @@ enum Term {
     Type(Sig),
     Mod(String),
     Kw(String),
+    /// Папка типа вместе с вложенными.
+    Folder(String),
     Edited,
     New,
     Conflict,
@@ -57,7 +59,7 @@ impl Query {
             terms.push((neg, term));
         }
         // Дешёвые условия раньше разбора полей.
-        terms.sort_by_key(|(_, t)| matches!(t, Term::Field(..) | Term::Kw(_)));
+        terms.sort_by_key(|(_, t)| matches!(t, Term::Field(..) | Term::Kw(_) | Term::Folder(_)));
         Query { terms }
     }
     fn term(t: &str) -> Term {
@@ -78,6 +80,7 @@ impl Query {
                 }
                 "mod" | "мод" => return Term::Mod(v.into()),
                 "kw" | "кс" => return Term::Kw(v.into()),
+                "folder" | "папка" => return Term::Folder(v.trim_end_matches('\\').into()),
                 "is" => match v {
                     "edited" => return Term::Edited,
                     "new" => return Term::New,
@@ -115,6 +118,7 @@ impl Query {
             }
             Term::Type(x) => r.sig == *x,
             Term::Mod(m) => s.versions(r.key).iter().any(|&p| s.plugin(p).name.to_lowercase().contains(m.as_str())),
+            Term::Folder(w) => s.folder(r.key).is_some_and(|f| { let f = f.to_lowercase(); f.strip_prefix(w.as_str()).is_some_and(|x| x.is_empty() || x.starts_with('\\')) }),
             Term::Edited => r.active,
             Term::New => r.active && r.versions == 1,
             Term::Conflict => r.versions > 1,

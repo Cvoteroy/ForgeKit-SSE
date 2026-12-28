@@ -32,10 +32,12 @@ pub struct Grade {
     pub brightness: f32,
     pub contrast: f32,
     pub tint: [f32; 4],
+    /// Свечение ярких мест: с какой яркости и насколько сильное.
+    pub glow: [f32; 2],
 }
 impl Default for Grade {
     fn default() -> Grade {
-        Grade { saturation: 1.0, brightness: 1.0, contrast: 1.0, tint: [0.0, 1.0, 1.0, 1.0] }
+        Grade { saturation: 1.0, brightness: 1.0, contrast: 1.0, tint: [0.0, 1.0, 1.0, 1.0], glow: [1.0, 0.0] }
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +49,24 @@ pub struct Cloud {
     /// Сколько полотен текстуры проходит за секунду.
     pub speed: [f32; 2],
 }
+/// Осадки (`SPGD`): как падает и как выглядит одна частица.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fall {
+    /// Единиц в секунду вниз и градусов в секунду вокруг себя.
+    pub speed: f32,
+    pub spin: f32,
+    pub size: [f32; 2],
+    /// Разброс начального поворота, в градусах.
+    pub turn: f32,
+    pub tiles: [u32; 2],
+    pub snow: bool,
+    /// Сторона куба вокруг камеры, в котором летят частицы.
+    pub area: f32,
+    pub dense: f32,
+    pub texture: String,
+}
+/// Область для записей без её размера: в игре таких две, а у остальных чаще всего 740 (5 из 16). Что берёт сама игра, неизвестно — предположение.
+pub const FALL_AREA: f32 = 740.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Weather {
     pub key: Key,
@@ -60,6 +80,9 @@ pub struct Weather {
     /// Модели на небе: северное сияние, облачные гряды.
     pub statics: Vec<String>,
     grades: Four<Grade>,
+    pub fall: Option<Fall>,
+    /// Куда и с какой силой дует ветер: восток и север, длина от 0 до 1. Отсчёт направления от севера — предположение.
+    pub wind: [f32; 2],
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Climate {
@@ -70,10 +93,12 @@ pub struct Climate {
     pub stars: String,
     /// Погоды и их вероятность.
     pub weathers: Vec<(Key, u32)>,
+    /// Видны ли луны: большая и малая.
+    pub moons: [bool; 2],
 }
 impl Default for Climate {
     fn default() -> Climate {
-        Climate { times: [5.5, 10.0, 16.0, 20.5], sun: String::new(), glare: String::new(), stars: String::new(), weathers: vec![] }
+        Climate { times: [5.5, 10.0, 16.0, 20.5], sun: String::new(), glare: String::new(), stars: String::new(), weathers: vec![], moons: [false; 2] }
     }
 }
 /// Облака на этот час.
@@ -102,6 +127,8 @@ pub struct Air {
     pub to_sun: Rgb,
     /// Видно ли само солнце.
     pub day: bool,
+    /// Луны: направление и насколько видны.
+    pub moons: [(Rgb, f32); 2],
     pub clouds: Vec<Veil>,
     pub grade: Grade,
 }
@@ -152,6 +179,27 @@ impl Climate {
         (v.map(|x| x / l), day)
     }
 }
+/// Луна видна от 20 до 35 градусов над горизонтом всё лучше: `fMasserAngleFadeEnd` и `fMasserAngleFadeStart` в самой игре.
+const MOON_FADE: [f32; 2] = [20.0, 35.0];
+impl Climate {
+    /// Где луны в этот час. Игра хранит только размер, скорость и угол, на котором луна тает; путь по небу — предположение:
+    /// тот же, что у солнца, но ночью, а малая луна отстаёт от большой.
+    pub fn moons(&self, hour: f32) -> [(Rgb, f32); 2] {
+        let (up, down) = ((self.times[0] + self.times[1]) / 2.0 - 1.5, (self.times[2] + self.times[3]) / 2.0 + 1.5);
+        let long = 24.0 - down + up;
+        let k = (hour - down).rem_euclid(24.0) / long;
+        [(0.0, -0.35), (0.14, -0.62)].map(|(late, south)| {
+            let k = k - late;
+            if !(0.0..=1.0).contains(&k) { return ([0.0, 0.0, 1.0], 0.0) }
+            let (s, c) = (k * std::f32::consts::PI).sin_cos();
+            let v = [c, south, s];
+            let l = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let v = v.map(|x| x / l);
+            let high = v[2].asin().to_degrees();
+            (v, ((high - MOON_FADE[0]) / (MOON_FADE[1] - MOON_FADE[0])).clamp(0.0, 1.0))
+        })
+    }
+}
 impl Weather {
     /// Включённые слои облаков и их текстуры.
     pub fn layers(&self) -> Vec<(usize, String)> {
@@ -177,7 +225,8 @@ impl Weather {
             fog_range: fog,
             to_sun,
             day,
-            grade: { let g = |f: &dyn Fn(&Grade) -> f32| (0..4).map(|t| f(&self.grades[t]) * p[t]).sum::<f32>(); Grade { saturation: g(&|x| x.saturation), brightness: g(&|x| x.brightness), contrast: g(&|x| x.contrast), tint: std::array::from_fn(|i| g(&|x| x.tint[i])) } },
+            moons: { let m = c.moons(hour); std::array::from_fn(|i| (m[i].0, if c.moons[i] { m[i].1 } else { 0.0 })) },
+            grade: { let g = |f: &dyn Fn(&Grade) -> f32| (0..4).map(|t| f(&self.grades[t]) * p[t]).sum::<f32>(); Grade { saturation: g(&|x| x.saturation), brightness: g(&|x| x.brightness), contrast: g(&|x| x.contrast), glow: [g(&|x| x.glow[0]), g(&|x| x.glow[1])], tint: std::array::from_fn(|i| g(&|x| x.tint[i])) } },
             clouds: self.clouds.iter().map(|c| Veil { layer: c.layer, texture: c.texture.clone(), color: blend(&c.color), alpha: (0..4).map(|t| c.alpha[t] * p[t]).sum(), speed: c.speed }).filter(|c| c.alpha > 0.0).collect(),
         }
     }
@@ -189,6 +238,7 @@ impl Session {
         let mut names: Vec<(usize, String)> = vec![];
         let (mut colors, mut alphas, mut off, mut across, mut along, mut side, mut statics) = (vec![], vec![], 0u32, vec![], vec![], 0, vec![]);
         let mut looks = vec![];
+        let mut fall = 0;
         let four = |d: &[u8], at: usize| -> Four<Rgb> { std::array::from_fn(|i| rgb(d, at + i * 4)) };
         let (plugin, h) = self.peek(k, &mut |s, d| {
             match &s {
@@ -208,6 +258,12 @@ impl Session {
                 }
                 b"IMSP" if d.len() >= 16 => looks = (0..4).map(|i| u32at(d, i * 4)).collect(),
                 b"TNAM" if d.len() >= 4 => statics.push(u32at(d, 0)),
+                b"MNAM" if d.len() >= 4 => fall = u32at(d, 0),
+                b"DATA" if d.len() >= 19 => {
+                    // Направление записано долями круга, сила — от 0 до 255.
+                    let (sn, cs) = (d[17] as f32 / 256.0 * std::f32::consts::TAU).sin_cos();
+                    w.wind = [sn, cs].map(|x| x * d[0] as f32 / 255.0);
+                }
                 _ => {}
             }
             true
@@ -228,6 +284,7 @@ impl Session {
         for (g, f) in w.grades.iter_mut().zip(looks) {
             *g = self.global(plugin, f).and_then(|k| self.grade(k)).unwrap_or_default();
         }
+        w.fall = self.global(plugin, fall).and_then(|k| self.fall(k));
         for f in statics {
             let Some(k) = self.global(plugin, f) else { continue };
             self.peek(k, &mut |s, d| {
@@ -239,6 +296,24 @@ impl Session {
         }
         Some(w)
     }
+    /// Осадки записи `SPGD`.
+    pub fn fall(&self, k: Key) -> Option<Fall> {
+        let mut x: Option<Fall> = None;
+        let mut texture = String::new();
+        let (_, h) = self.peek(k, &mut |s, d| {
+            match &s {
+                b"DATA" if d.len() >= 40 => x = Some(Fall {
+                    speed: f(d, 0), spin: f(d, 4), size: [f(d, 8), f(d, 12)], turn: f(d, 24), tiles: [u32at(d, 28).clamp(1, 64), u32at(d, 32).clamp(1, 64)], snow: u32at(d, 36) != 0,
+                    // У двух старых записей игры размера области и густоты нет.
+                    area: if d.len() >= 44 && u32at(d, 40) > 0 { u32at(d, 40).min(100_000) as f32 } else { FALL_AREA }, dense: if d.len() >= 48 { f(d, 44) } else { 1.0 }, texture: String::new(),
+                }),
+                b"ICON" => texture = decode(cut(d)),
+                _ => {}
+            }
+            true
+        })?;
+        x.filter(|x| h.sig == *b"SPGD" && x.speed.is_finite() && x.dense.is_finite()).map(|x| Fall { texture, ..x })
+    }
     /// Цветокоррекция записи `IMGS`.
     pub fn grade(&self, k: Key) -> Option<Grade> {
         let mut g = Grade::default();
@@ -247,6 +322,10 @@ impl Session {
             let (film, tint) = match &s { b"CNAM" => (Some(0), None), b"TNAM" => (None, Some(0)), b"ENAM" => (Some(28), Some(40)), _ => (None, None) };
             if let Some(o) = film.filter(|o| d.len() >= o + 12) {
                 (g.saturation, g.brightness, g.contrast) = (f(d, o), f(d, o + 4), f(d, o + 8));
+            }
+            // Свечение: порог и сила стоят третьим и четвёртым, и в старой записи, и в новой.
+            if matches!(&s, b"HNAM" | b"ENAM") && d.len() >= 16 {
+                g.glow = [f(d, 8), f(d, 12)];
             }
             if let Some(o) = tint.filter(|o| d.len() >= o + 16) {
                 g.tint = std::array::from_fn(|i| f(d, o + i * 4));
@@ -303,7 +382,11 @@ impl Session {
         let mut list = vec![];
         let (plugin, h) = self.peek(k, &mut |s, d| {
             match &s {
-                b"TNAM" if d.len() >= 4 => c.times = std::array::from_fn(|i| d[i] as f32 / 6.0),
+                b"TNAM" if d.len() >= 4 => {
+                    c.times = std::array::from_fn(|i| d[i] as f32 / 6.0);
+                    // Два старших бита — луны: у климата Скайрима стоят оба, у миров без лун — ни одного.
+                    if let Some(m) = d.get(5) { c.moons = [m & 0x80 != 0, m & 0x40 != 0] }
+                }
                 b"FNAM" => c.sun = decode(cut(d)),
                 b"GNAM" => c.glare = decode(cut(d)),
                 b"MODL" => c.stars = decode(cut(d)),
@@ -416,6 +499,32 @@ pub fn inside(v: &[[f32; 2]], p: [f32; 2]) -> bool {
     on
 }
 
+/// Шансы погод, приведённые к сумме 100 с сохранением долей: остаток достаётся тем, у кого дробная часть больше.
+pub fn to_hundred(v: &[i64]) -> Vec<i64> {
+    let sum: i64 = v.iter().map(|x| x.max(&0)).sum();
+    if sum == 0 { return v.to_vec() }
+    let mut out: Vec<i64> = v.iter().map(|x| x.max(&0) * 100 / sum).collect();
+    let mut order: Vec<usize> = (0..v.len()).collect();
+    order.sort_by_key(|i| (std::cmp::Reverse(v[*i].max(0) * 100 % sum), *i));
+    for i in order.into_iter().take((100 - out.iter().sum::<i64>()) as usize) { out[i] += 1 }
+    out
+}
+impl Session {
+    /// Списки погод записи — климата или региона: путь, шансы и есть ли среди них заданные глобальной переменной.
+    pub fn chances(&self, k: Key) -> Vec<(String, Vec<i64>, bool)> {
+        let Ok((_, d)) = self.decode_winner(k) else { return vec![] };
+        let one = |path: String| {
+            let n = crate::tree::find(&d.nodes, &path)?;
+            let get = |c: &crate::tree::Node, key: &str| c.children.iter().find(|x| x.key == key).and_then(|x| x.val().cloned());
+            let v: Vec<i64> = n.children.iter().map(|c| match get(c, "Chance") { Some(crate::tree::Val::Int(i)) => i, _ => 0 }).collect();
+            let global = n.children.iter().any(|c| matches!(get(c, "Global"), Some(crate::tree::Val::Form(f)) if f != 0));
+            (!v.is_empty()).then_some((path, v, global))
+        };
+        let parts = crate::tree::find(&d.nodes, "RegionDataEntries").map_or(0, |n| n.children.len());
+        std::iter::once("WeatherTypes".to_string()).chain((0..parts).map(|i| format!("RegionDataEntries[{i}].WeatherTypes"))).filter_map(one).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,5 +555,48 @@ mod tests {
     fn a_point_is_found_in_a_region() {
         let l = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [5.0, 5.0], [0.0, 10.0]];
         assert!(inside(&l, [2.0, 2.0]) && inside(&l, [9.0, 8.0]) && !inside(&l, [5.0, 8.0]) && !inside(&l, [-1.0, 5.0]));
+    }
+    #[test]
+    fn rain_wind_and_glow_come_from_the_weather() {
+        use crate::session::{ActiveSpec, EOp, EVal};
+        use crate::tree::Val;
+        let t = tempfile::tempdir().unwrap();
+        let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "My.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+        let [w, r, g] = [(*b"WTHR", "Storm"), (*b"SPGD", "Rain"), (*b"IMGS", "Look")].map(|(sig, n)| s.create(sig, n).unwrap());
+        let (int, f) = (|p: &str, x: i64| EOp::Set(p.into(), EVal::Val(Val::Int(x))), |p: &str, x: f32| EOp::Set(p.into(), EVal::Val(Val::F32(x))));
+        s.edit(r, &[f("Data.GravityVelocity", 675.0), f("Data.ParticleSizeX", 0.35), f("Data.ParticleSizeY", 2.0), int("Data.BoxSize", 1300), f("Data.ParticleDensity", 2.0)]).unwrap();
+        assert_eq!(s.weather(w).unwrap().fall, None);
+        s.edit(w, &[EOp::Set("PrecipitationType".into(), EVal::Form(Some(r))), int("Data.WindSpeed", 255), int("Data.WindDirection", 64)]).unwrap();
+        let x = s.weather(w).unwrap();
+        let d = x.fall.clone().unwrap();
+        assert_eq!((d.speed, d.size, d.area, d.dense, d.snow, d.tiles), (675.0, [0.35, 2.0], 1300.0, 2.0, false, [1, 1]));
+        assert!((x.wind[0] - 1.0).abs() < 1e-3 && x.wind[1].abs() < 1e-3, "четверть круга от севера — восток: {:?}", x.wind);
+        // Ноль в размере области означает «не задан».
+        s.edit(r, &[int("Data.BoxSize", 0)]).unwrap();
+        assert_eq!(s.fall(r).unwrap().area, FALL_AREA);
+        assert_eq!(s.fall(g), None);
+        if s.grade(g).unwrap().glow == [1.0, 0.0] { let _ = s.edit(g, &[EOp::Add("HDR".into())]); }
+        s.edit(g, &[f("HDR.BloomThreshold", 0.55), f("HDR.BloomScale", 4.0)]).unwrap();
+        assert_eq!(s.grade(g).unwrap().glow, [0.55, 4.0]);
+    }
+    #[test]
+    fn moons_rise_at_night_and_melt_near_the_horizon() {
+        let c = Climate::default();
+        assert!(c.moons(13.0).iter().all(|m| m.1 == 0.0), "днём лун нет");
+        let deep = c.moons(1.0);
+        assert!(deep[0].1 == 1.0 && deep[0].0[2] > 0.8 && deep[1].1 > 0.0, "{deep:?}");
+        assert!(deep[0].0 != deep[1].0);
+        let rise = c.moons((c.times[2] + c.times[3]) / 2.0 + 1.6);
+        assert_eq!(rise[0].1, 0.0, "у горизонта луна тает");
+        // В климате без лун их нет и ночью.
+        assert_eq!(Weather::default().at(&c, 1.0).moons.map(|m| m.1), [0.0; 2]);
+    }
+    /// Доли сохраняются, сумма ровно 100, а нулевой шанс нулевым и остаётся.
+    #[test]
+    fn chances_come_to_a_hundred() {
+        for (v, want) in [(vec![50, 50], vec![50, 50]), (vec![1, 1, 1], vec![34, 33, 33]), (vec![90, 45, 0], vec![67, 33, 0]), (vec![7], vec![100]), (vec![0, 0], vec![0, 0])] {
+            assert_eq!(to_hundred(&v), want);
+        }
+        for n in 1..40i64 { assert_eq!(to_hundred(&(1..=n).collect::<Vec<_>>()).iter().sum::<i64>(), 100) }
     }
 }

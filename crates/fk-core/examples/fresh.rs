@@ -64,7 +64,7 @@ fn main() -> anyhow::Result<()> {
     let script = s.fragment_script(p)?;
     s.set_fragment(p, Slot::Perk(n), &script, Some("Fragment_0"))?;
     let b = s.tweak(walk, &Tweak::Branch(Some(0), "Random".into()))?;
-    let w = s.tweak(walk, &Tweak::Proc(Some(b), "Wait".into()))?;
+    let w = s.tweak(walk, &Tweak::Proc(Some(b), "Wait".into(), false))?;
     s.tweak(walk, &Tweak::Ends(w, true))?;
     s.tweak(walk, &Tweak::Repeat(b, true))?;
     // Комната со стеной посередине.

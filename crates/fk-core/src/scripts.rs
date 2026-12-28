@@ -109,6 +109,30 @@ impl Session {
         let i = refs.partition_point(|x| x.0.to_lowercase() < low);
         refs[i..].iter().take_while(|x| x.0.to_lowercase() == low).find(|x| !sigs.is_empty() && self.sig_of(x.1).is_some_and(fits)).map(|x| x.1)
     }
+    /// Свойства скрипта, которым запись своего значения не дала: действует то, что стоит в самом скрипте («Using Default Script
+    /// Value» в CK).
+    pub fn unset(lib: &Library, script: &str, have: &[&str]) -> Vec<Prop> {
+        lib.props(script).0.into_iter().filter(|p| !have.iter().any(|h| h.eq_ignore_ascii_case(&p.name))).collect()
+    }
+    /// Задать записи свойство. Начинает оно со значения из скрипта, а не с нуля: иначе само добавление уже меняло бы поведение.
+    pub fn give_prop(&mut self, k: Key, path: &str, name: &str, ty: u8, init: &crate::pexfile::V) -> Result<()> {
+        use crate::pexfile::V;
+        self.txn(tf!("{}: свойство {name}", self.describe(k)), None, |s| {
+            s.apply_ops(k, &[EOp::AddProp(path.into(), name.into(), ty)])?;
+            let (_, d) = s.decode_winner(k)?;
+            let n = tree::find(&d.nodes, path).context(t!("скрипт не найден"))?;
+            let at = n.children.iter().position(|c| c.label.eq_ignore_ascii_case(name)).context(t!("свойство не найдено"))?;
+            let v = match (ty, init) {
+                (2, V::Str(x)) if !x.is_empty() => Val::Str(x.clone()),
+                (3, V::Int(x)) if *x != 0 => Val::Int(*x as i64),
+                (4, V::Float(x)) if *x != 0.0 => Val::F32(*x),
+                (4, V::Int(x)) if *x != 0 => Val::F32(*x as f32),
+                (5, V::Bool(true)) => Val::Int(1),
+                _ => return Ok(()),
+            };
+            s.apply_ops(k, &[EOp::Set(tree::child_path(path, n, at, &n.children[at]), EVal::Val(v))])
+        })
+    }
     pub fn fill(&mut self, k: Key, list: &[Fill]) -> Result<usize> {
         self.txn(tf!("{}: заполнить свойства ({})", self.describe(k), list.len()), None, |s| {
             for f in list {
@@ -147,7 +171,11 @@ impl Session {
     }
     /// Скрипты, названные в активном плагине: прикреплённые и файлы фрагментов.
     pub fn own_scripts(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.active.records.keys().copied().collect::<Vec<_>>().into_par_iter().flat_map_iter(|k| {
+        self.scripts_among(&self.active.records.keys().copied().collect::<Vec<_>>())
+    }
+    /// Скрипты этих записей, без повторов и по алфавиту.
+    pub fn scripts_among(&self, keys: &[Key]) -> Vec<String> {
+        let mut v: Vec<String> = keys.par_iter().flat_map_iter(|&k| {
             let mut v = vec![];
             if vmad(self, k).is_some() {
                 if let Ok((_, d)) = self.decode_winner(k) { v.extend(attached(&d.nodes).into_iter().map(|x| x.1)) }
@@ -202,6 +230,83 @@ fn lib_is_alias(lib: &Library, ty: &str) -> bool {
 }
 fn name_ok(n: &str) -> bool {
     !n.is_empty() && n.len() < 200 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !n.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// Новое свойство для исходника: окно «Add Script Property» в CK.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NewProp {
+    /// Тип без скобок массива.
+    pub ty: String,
+    pub array: bool,
+    pub name: String,
+    /// Начальное значение, как его набрали; пусто — без него.
+    pub init: String,
+    pub doc: String,
+    pub hidden: bool,
+    pub conditional: bool,
+}
+impl NewProp {
+    /// Строки исходника: объявление и, если есть, описание под ним.
+    pub fn lines(&self) -> Result<String> {
+        let ty = self.ty.trim();
+        ensure!(name_ok(ty), tf!("тип «{ty}» не распознан"));
+        ensure!(name_ok(&self.name), tf!("недопустимое имя свойства «{}»", self.name));
+        let v = self.init.trim();
+        let low = ty.to_lowercase();
+        let init = match low.as_str() {
+            _ if v.is_empty() => None,
+            _ if self.array => anyhow::bail!(t!("у массива начального значения не бывает")),
+            "int" => Some(v.parse::<i32>().map(|_| v.to_string()).ok().or_else(|| v.strip_prefix("0x").filter(|h| u32::from_str_radix(h, 16).is_ok()).map(|_| v.to_string())).with_context(|| tf!("«{v}» — не целое число"))?),
+            // Запятая вместо точки — обычная опечатка на русской раскладке.
+            "float" => Some(v.replace(',', ".").parse::<f32>().ok().filter(|f| f.is_finite()).map(|f| if f.abs() < 1e15 && (f == 0.0 || f.abs() > 1e-4) { format!("{f:?}") } else { format!("{f:.12}") }).with_context(|| tf!("«{v}» — не число"))?),
+            "bool" => Some(match v.to_lowercase().as_str() { "true" | "1" => "True".into(), "false" | "0" => "False".into(), _ => anyhow::bail!(t!("у Bool значение True или False")) }),
+            "string" => {
+                let bare = v.strip_prefix('"').and_then(|x| x.strip_suffix('"')).unwrap_or(v);
+                Some(format!("\"{}\"", bare.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t")))
+            }
+            _ if v.eq_ignore_ascii_case("none") => None,
+            _ => anyhow::bail!(t!("у свойства-ссылки начального значения не бывает: его задают в записи")),
+        };
+        ensure!(!self.doc.contains(['{', '}']), t!("в описании не бывает фигурных скобок"));
+        let mut s = format!("{ty}{} Property {}", if self.array { "[]" } else { "" }, self.name);
+        if let Some(i) = init { s += &format!(" = {i}") }
+        s += " Auto";
+        if self.hidden { s += " Hidden" }
+        if self.conditional { s += " Conditional" }
+        if !self.doc.trim().is_empty() { s += &format!("\n{{{}}}", self.doc.trim()) }
+        Ok(s)
+    }
+}
+/// Исходник с новым свойством в конце. Порядок строк для Papyrus ничего не значит, а в конце текста вставка не разорвёт ни
+/// функцию, ни состояние. Условия видят переменную, только если пометка Conditional стоит и у самого скрипта (так во всех
+/// 25 открытых скриптах с такими свойствами), поэтому она дописывается в его первую строку.
+pub fn with_property(text: &str, p: &NewProp) -> Result<String> {
+    let line = p.lines()?;
+    let read = |t: &str| -> Result<crate::papyrus_ast::Script> {
+        match crate::papyrus_ast::parse(t) {
+            (Some(s), d) if d.iter().all(|x| x.warn) => Ok(s),
+            (_, d) => anyhow::bail!(tf!("в исходнике ошибка, строка {}: {}", d.first().map_or(0, |x| x.line), d.first().map_or("", |x| x.msg.as_str()))),
+        }
+    };
+    let s = read(text)?;
+    ensure!(!s.props.iter().any(|x| x.name.eq_ignore_ascii_case(&p.name)) && !s.vars.iter().any(|x| x.name.eq_ignore_ascii_case(&p.name)), tf!("имя «{}» в скрипте уже занято", p.name));
+    let mut t = text.to_string();
+    if p.conditional && !s.flags.iter().any(|f| f.0.eq_ignore_ascii_case("conditional")) {
+        // Конец объявления: перед примечанием, а если строка перенесена знаком «\» — в последней её части.
+        let mut at: usize = t.split_inclusive('\n').take((s.pos.0 as usize).saturating_sub(1)).map(str::len).sum();
+        loop {
+            let row = t[at..].split('\n').next().unwrap_or("");
+            let code = row.split([';', '{']).next().unwrap_or("").trim_end();
+            if code.ends_with('\\') && at + row.len() < t.len() { at += row.len() + 1; continue }
+            t.insert_str(at + code.len(), " Conditional");
+            break;
+        }
+    }
+    while t.ends_with(['\n', '\r', ' ', '\t']) { t.pop(); }
+    t += &format!("\n\n{line}\n");
+    let n = read(&t)?;
+    ensure!(n.props.len() == s.props.len() + 1 && n.props.last().is_some_and(|x| x.name == p.name), t!("свойство не встало в исходник"));
+    Ok(t)
 }
 
 /// Исходник под новым именем: меняется строка `ScriptName`, а также обращения скрипта к самому себе по имени.

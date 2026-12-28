@@ -72,7 +72,7 @@ impl Editor {
         let (mut open, mut ops, mut new, mut go): (bool, Vec<EOp>, bool, Option<Key>) = (true, vec![], false, None);
         let mut pick = None;
         let room = ctx.content_rect();
-        egui::Window::new(t!("Погода")).id(egui::Id::unique("skies")).open(&mut open).default_size([room.width().min(1120.0) - 40.0, room.height().min(820.0) - 60.0]).default_pos(room.min + vec2(70.0, 34.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Погода"), egui::Id::unique("skies"), &mut open).default_size([room.width().min(1120.0) - 40.0, room.height().min(820.0) - 60.0]).default_pos(room.min + vec2(70.0, 34.0)).show(ctx, |ui| {
             egui::Panel::left("weather list").resizable(true).default_size(200.0).show(ui, |ui| {
                 new = ui.button(t!("+ Новая погода…")).clicked();
                 if let Some(k) = self.shelf(ui, *b"WTHR", &mut w.find, w.cur) { (w.cur, w.made) = (Some(k), None) }

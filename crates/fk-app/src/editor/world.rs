@@ -90,6 +90,11 @@ pub struct World {
     radii: bool,
     pub animate: bool,
     time: f32,
+    /// Движения, пущенные у отдельных объектов: имя и время пуска. В плагин это не пишется.
+    pub acts: Vec<(Key, String, f32)>,
+    /// Какие движения есть у выбранного объекта; `None` — ответа ещё нет.
+    pub motions: Option<(u64, Option<Arc<Vec<String>>>)>,
+    find_motion: String,
     pub grid_on: bool,
     pub grid: f32,
     pub angle_on: bool,
@@ -128,6 +133,9 @@ pub struct World {
     far_for: Option<(Vec<Key>, u64)>,
     /// Клавиша C удерживалась ради оси, а не ради смены вида.
     c_used: bool,
+    s_used: bool,
+    /// Клавишей попросили открыть меню «Выбирать».
+    ask_picking: bool,
     /// Идёт падение; `true` — оно закончилось само, и места пора записать.
     pub falling: Option<bool>,
     /// Уронить не вышло: у выбранного нет подвижных тел.
@@ -176,6 +184,8 @@ pub struct Prefs {
     pub far: bool,
     pub decals: bool,
     pub film: bool,
+    pub glow: bool,
+    pub rain: bool,
     pub hour: f32,
     pub wire: bool,
     pub backs: bool,
@@ -187,7 +197,7 @@ pub struct Prefs {
 impl Default for Prefs {
     /// Шаг 64 и угол 45, как в настройках CK. Комнаты и порталы закрывают собой всё, поэтому сначала спрятаны.
     fn default() -> Prefs {
-        Prefs { grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, local: false, classes: !(1 << Class::Room as u32 | 1 << Class::Portal as u32), passed: 0, lit: false, water: true, land: true, borders: false, radii: false, sky: true, fog: true, grass: true, leaves: true, far: true, decals: true, film: false, hour: 13.0, wire: false, backs: false, collisions: false, animate: false, alone: false }
+        Prefs { grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, local: false, classes: !(1 << Class::Room as u32 | 1 << Class::Portal as u32), passed: 0, lit: false, water: true, land: true, borders: false, radii: false, sky: true, fog: true, grass: true, leaves: true, far: true, decals: true, film: false, glow: false, rain: true, hour: 13.0, wire: false, backs: false, collisions: false, animate: false, alone: false }
     }
 }
 impl World {
@@ -196,13 +206,13 @@ impl World {
         &self.notes
     }
     pub fn prefs(&self) -> Prefs {
-        Prefs { grid_on: self.grid_on, grid: self.grid, angle_on: self.angle_on, angle: self.angle, local: self.local, classes: self.classes, passed: self.passed, lit: self.lit, water: self.water, land: self.land, borders: self.borders, radii: self.radii, sky: self.sight.sky, fog: self.sight.fog, grass: self.sight.grass, leaves: self.sight.leaves, far: self.sight.far, decals: self.sight.decals, film: self.sight.film, hour: self.sight.hour, wire: self.wire, backs: self.backs, collisions: self.collisions, animate: self.animate, alone: self.alone }
+        Prefs { grid_on: self.grid_on, grid: self.grid, angle_on: self.angle_on, angle: self.angle, local: self.local, classes: self.classes, passed: self.passed, lit: self.lit, water: self.water, land: self.land, borders: self.borders, radii: self.radii, sky: self.sight.sky, fog: self.sight.fog, grass: self.sight.grass, leaves: self.sight.leaves, far: self.sight.far, decals: self.sight.decals, film: self.sight.film, glow: self.sight.glow, rain: self.sight.rain, hour: self.sight.hour, wire: self.wire, backs: self.backs, collisions: self.collisions, animate: self.animate, alone: self.alone }
     }
     pub fn set_prefs(&mut self, p: &Prefs) {
         (self.grid_on, self.angle_on, self.local, self.classes, self.passed, self.lit) = (p.grid_on, p.angle_on, p.local, p.classes, p.passed, p.lit);
         (self.water, self.land, self.borders, self.radii) = (p.water, p.land, p.borders, p.radii);
         (self.wire, self.backs, self.collisions, self.animate, self.alone) = (p.wire, p.backs, p.collisions, p.animate, p.alone);
-        self.sight = Sight { sky: p.sky, fog: p.fog, grass: p.grass, leaves: p.leaves, far: p.far, decals: p.decals, film: p.film, hour: if p.hour.is_finite() { p.hour.clamp(0.0, 24.0) } else { 13.0 }, weather: self.sight.weather.take() };
+        self.sight = Sight { sky: p.sky, fog: p.fog, grass: p.grass, leaves: p.leaves, far: p.far, decals: p.decals, film: p.film, glow: p.glow, rain: p.rain, hour: if p.hour.is_finite() { p.hour.clamp(0.0, 24.0) } else { 13.0 }, weather: self.sight.weather.take(), phases: self.sight.phases };
         // Испорченный файл не должен сделать сетку нулевой.
         (self.grid, self.angle) = (if p.grid.is_finite() { p.grid.clamp(1.0, 4096.0) } else { 64.0 }, if p.angle.is_finite() { p.angle.clamp(1.0, 180.0) } else { 45.0 });
         self.kept = Some(self.prefs());
@@ -229,9 +239,9 @@ impl Default for World {
         World {
             start: None, crew: None, off: None, area: None, asked: None, alone: false, id: 0, stage: None, cam: None, look_at: None, picked: vec![], hidden: Default::default(), ghosts: Default::default(),
             // Комнаты и порталы закрывают собой всё: CK их тоже сначала прячет.
-            classes: !(1 << Class::Room as u32 | 1 << Class::Portal as u32), passed: 0, layers: Default::default(), layers_of: None, layers_open: false, veil: None, lit: false, wire: false, backs: false, collisions: false, water: true, land: true, borders: false, radii: false, animate: false, time: 0.0,
+            classes: !(1 << Class::Room as u32 | 1 << Class::Portal as u32), passed: 0, layers: Default::default(), layers_of: None, layers_open: false, veil: None, lit: false, wire: false, backs: false, collisions: false, water: true, land: true, borders: false, radii: false, animate: false, time: 0.0, acts: vec![], motions: None, find_motion: String::new(),
             // Как в настройках CK.
-            grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, snap_to: None, choose: false, gizmo: Gizmo::None, local: false, hold: None, moved: vec![], moved_at: 0, held: None, sent: None, image: None, last: None, err: None, left: 0, frames: 0, notes: vec![], want_ref: None, hit_layers: None, grown: None, typed: None, ground: vec![], far_doors: vec![], far_for: None, c_used: false, falling: None, heavy: false, last_mouse: None, aspect: 1.0, find: None, tool: Tool::default(), nav: Default::default(), soil: Default::default(), flow: Default::default(), sight: Default::default(), region: Default::default(), weather: None, air_for: None, weathers: None, find_weather: String::new(), handling: Default::default(), drive: Default::default(), kept: None,
+            grid_on: false, grid: 64.0, angle_on: false, angle: 45.0, snap_to: None, choose: false, gizmo: Gizmo::None, local: false, hold: None, moved: vec![], moved_at: 0, held: None, sent: None, image: None, last: None, err: None, left: 0, frames: 0, notes: vec![], want_ref: None, hit_layers: None, grown: None, typed: None, ground: vec![], far_doors: vec![], far_for: None, c_used: false, s_used: false, ask_picking: false, falling: None, heavy: false, last_mouse: None, aspect: 1.0, find: None, tool: Tool::default(), nav: Default::default(), soil: Default::default(), flow: Default::default(), sight: Default::default(), region: Default::default(), weather: None, air_for: None, weathers: None, find_weather: String::new(), handling: Default::default(), drive: Default::default(), kept: None,
         }
     }
 }
@@ -255,6 +265,7 @@ impl World {
             (self.stage, self.cam, self.image) = (None, None, None);
             self.picked.clear();
             self.moved.clear();
+            self.acts.clear();
         }
         self.area = Some(a);
         self.look_at = at;
@@ -467,7 +478,36 @@ impl World {
             (mid[0], mid[1]) = (m[0], m[1]);
             c = Camera { target: mid, distance: 5000.0, ..c };
         }
+        if self.handling.open >= 1.0 { c.distance = self.handling.open }
         self.cam = Some(c);
+    }
+    /// Движения объекта подменю: дверь открыть, рычаг повернуть, NPC посадить. Пункт стоит всегда, даже пока ответа нет:
+    /// появись он позже, остальные сдвинулись бы под указателем.
+    fn motion_menu(&mut self, ui: &mut Ui, t: &Thing) -> Option<Do> {
+        if self.motions.as_ref().is_none_or(|m| m.0 != t.look.id) {
+            self.motions = Some((t.look.id, None));
+            self.find_motion.clear();
+            if let Some(c) = &self.crew { c.motions(t.look.clone()) }
+        }
+        let Some(all) = self.motions.as_ref()?.1.clone().filter(|v| !v.is_empty()) else {
+            ui.add_enabled(false, egui::Button::new(t!("Движение"))).on_disabled_hover_text(t!("В этой модели двигаться нечему"));
+            return None;
+        };
+        let (now, mut act) = (self.acts.iter().find(|a| a.0 == t.at.key).map(|a| a.1.clone()), None);
+        let find = &mut self.find_motion;
+        ui.menu_button(t!("Движение"), |ui| {
+            if ui.selectable_label(now.is_none(), t!("Как было")).clicked() { act = Some(Do::Act(t.at.key, None)) }
+            if all.len() > 12 { named(ui.add(egui::TextEdit::singleline(find).hint_text(tf!("поиск среди {}", all.len()))), t!("Поиск движения")); }
+            let words = find.to_lowercase();
+            let fit: Vec<&String> = all.iter().filter(|x| words.split_whitespace().all(|w| x.to_lowercase().contains(w))).collect();
+            let h = ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
+            egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, h, fit.len(), |ui, rows| {
+                ui.set_min_width(220.0);
+                for x in &fit[rows] { if ui.selectable_label(now.as_ref() == Some(*x), x.as_str()).clicked() { act = Some(Do::Act(t.at.key, Some(x.to_string()))) } }
+            });
+        }).response.on_hover_text(t!("Показать движение у этого предмета. В плагин ничего не записывается"));
+        if act.is_some() { ui.close() }
+        act
     }
     fn poll(&mut self, ctx: &egui::Context) {
         let mut fresh = false;
@@ -520,6 +560,7 @@ impl World {
                     if done { self.falling = Some(true) }
                 }
                 Msg::Ground(id, g) => self.nav.calc.got(id, g),
+                Msg::Motions(id, v) if self.motions.as_ref().is_some_and(|m| m.0 == id) => self.motions = Some((id, Some(v))),
                 Msg::Heavy if self.falling.is_some() => {
                     self.falling = None;
                     self.heavy = true;
@@ -548,6 +589,18 @@ impl World {
             named(ui.add(egui::Slider::new(&mut w.sight.hour, 0.0..=23.98).show_value(false).text(t!("час"))), t!("Время суток"));
             ui.checkbox(&mut w.sight.sky, t!("Небо")).on_hover_text("Y");
             ui.checkbox(&mut w.sight.fog, t!("Туман"));
+            // Луны есть не у каждого климата; в CK это «Moon settings».
+            let moons = w.sight.weather.as_ref().map_or([false; 2], |x| x.1.moons);
+            if moons != [false; 2] {
+                let names = [t!("полная"), t!("убывает, три четверти"), t!("убывает, половина"), t!("убывает, серп"), t!("новая"), t!("растёт, серп"), t!("растёт, половина"), t!("растёт, три четверти")];
+                for (i, t) in [(0, t!("Массер")), (1, t!("Секунда"))].into_iter().filter(|x| moons[x.0]) {
+                    ui.horizontal(|ui| {
+                        ui.label(t);
+                        let p = &mut w.sight.phases[i];
+                        named(egui::ComboBox::from_id_salt(("phase", i)).width(170.0).selected_text(names[*p as usize % 8]).show_ui(ui, |ui| for (k, n) in names.iter().enumerate() { ui.selectable_value(p, k as u8, *n); }).response, t).on_hover_text(t!("Фаза луны. В игре она меняется по дням, здесь — только для просмотра; видно ночью"));
+                    });
+                }
+            }
             ui.separator();
             let all = &w.weathers.as_ref().unwrap().1;
             let usual = w.stage.as_ref().and_then(|x| x.weather).and_then(|k| all.iter().find(|x| x.0 == k)).map_or(t!("нет"), |x| x.1.as_str());
@@ -563,8 +616,8 @@ impl World {
         r.on_hover_text(t!("Время суток, погода, небо и туман"));
     }
     /// Ждём щелчка по объекту: для сетки или для поля записи.
-    pub(super) fn waits(&self) -> bool {
-        self.choose || self.want_ref.is_some()
+    pub fn waits(&self) -> bool {
+        self.choose || self.want_ref.is_some() || self.nav.calc.spot || self.nav.calc.shun
     }
     /// Место точки, которую тащат в режимах навмеша и регионов, на сетке, привязанной к объекту. `None` — сетка обычная.
     pub fn tied(&self, p: V3, by: V3, axis: Axis) -> Option<V3> {
@@ -601,6 +654,13 @@ impl World {
             }
             if let (Some(b), true, Some((r, _))) = (t.look.bulb, self.radii || on, self.radius(t)) {
                 out.lines.extend(ball(self.spot(t).pos, r, [b.color[0].max(0.3), b.color[1].max(0.3), b.color[2].max(0.2), if on { 0.9 } else { 0.35 }]));
+            }
+        }
+        // Цвета слоёв — только пока их настраивают: иначе рамки мешали бы работать.
+        if self.layers_open {
+            for t in s.things.iter().filter(|t| self.shown(t)) {
+                let Some(c) = self.layers.color(t.at.key) else { continue };
+                out.lines.extend(edges(&self.shape(t).corners(&self.at(t)), [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 0.9]));
             }
         }
         let main = self.picked.last().copied();
@@ -716,9 +776,22 @@ enum Do {
     Pile,
     Seam,
     Unpile(Key),
+    Repile(Key),
+    /// Пустить движение у объекта; `None` — вернуть как было.
+    Act(Key, Option<String>),
 }
 
 impl Editor {
+    /// Пустить движение у объекта; `None` — вернуть как было. Плагин не меняется.
+    pub fn set_motion(&mut self, k: Key, name: Option<String>) {
+        let w = &mut self.world;
+        w.acts.retain(|a| a.0 != k);
+        if let Some(n) = name {
+            w.acts.push((k, n, w.time));
+            // Без общего движения время стоит, и ничего бы не началось.
+            w.animate = true;
+        }
+    }
     /// Открыть ячейку в окне мира.
     pub fn open_cell(&mut self, cell: Key, at: Option<Key>) {
         let area = match self.s.world_of(cell) {
@@ -734,6 +807,7 @@ impl Editor {
 
     pub(super) fn world_ui(&mut self, ui: &mut Ui) {
         self.keep_layers();
+        if self.world.region.lines { if let Some(w) = self.region_world() { self.keep_regions(w) } }
         self.world.poll(ui.ctx());
         if let Some(e) = &self.world.off {
             ui.centered_and_justified(|ui| ui.weak(e));
@@ -864,7 +938,7 @@ impl Editor {
             }
             w.weather_menu(ui, &self.s);
             let some = w.passed != 0;
-            ui.menu_button(if some { RichText::new(t!("Выбирать")).color(ACCENT) } else { t!("Выбирать").into() }, |ui| {
+            let picks = ui.menu_button(if some { RichText::new(t!("Выбирать")).color(ACCENT) } else { t!("Выбирать").into() }, |ui| {
                 ui.weak(t!("Что можно выбрать мышью"));
                 if ui.add_enabled(w.passed != 0, egui::Button::new(t!("Всё"))).clicked() { w.passed = 0 }
                 ui.separator();
@@ -875,6 +949,7 @@ impl Editor {
                     ui.end_row();
                 });
             }).response.on_hover_text(t!("Остальное мышь не замечает: удобно, когда мешают стены, растения или объёмы"));
+            if std::mem::take(&mut w.ask_picking) { egui::Popup::toggle_id(ui.ctx(), egui::Popup::default_response_id(&picks)) }
             ui.menu_button(t!("Показать"), |ui| {
                 ui.checkbox(&mut w.lit, t!("Свет ячейки и погоды")).on_hover_text(tf!("{}: Свет, туман и лампы, как в игре. Без галочки — ровный белый свет, при котором видны собственные цвета текстур", keys.text(Cmd::Light)));
                 ui.checkbox(&mut w.radii, t!("Радиусы света")).on_hover_text(keys.text(Cmd::Radii));
@@ -886,7 +961,10 @@ impl Editor {
                 ui.add_enabled(!w.alone, egui::Checkbox::new(&mut w.sight.far, t!("Дальняя земля")));
                 ui.checkbox(&mut w.sight.decals, t!("Декали на поверхностях"));
                 ui.add_enabled(w.lit, egui::Checkbox::new(&mut w.sight.film, t!("Цветокоррекция (Image Space)"))).on_hover_text(t!("Насыщенность, яркость, контраст и тон из записи IMGS ячейки или погоды"));
+                ui.add_enabled(w.lit, egui::Checkbox::new(&mut w.sight.glow, t!("Свечение ярких мест"))).on_hover_text(t!("Порог и сила — из записи IMGS (Bloom). Привыкания глаз к свету нет, поэтому сила приблизительная"));
+                ui.checkbox(&mut w.sight.rain, t!("Дождь и снег")).on_hover_text(t!("Осадки выбранной погоды вокруг камеры. Идут, когда включено движение. Под крышами и навесами сухо, деревья их не останавливают"));
                 ui.checkbox(&mut w.borders, t!("Границы ячеек")).on_hover_text(keys.text(Cmd::Borders));
+                ui.checkbox(&mut w.region.lines, t!("Границы регионов")).on_hover_text(t!("Границы всех регионов мира, каждая своим цветом"));
                 ui.checkbox(&mut w.collisions, t!("Столкновения")).on_hover_text(keys.text(Cmd::Solids));
                 ui.checkbox(&mut w.wire, t!("Каркас")).on_hover_text(keys.text(Cmd::Wire));
                 ui.checkbox(&mut w.backs, t!("Изнанка стен")).on_hover_text(t!("Стены и потолки помещений сделаны односторонними: снаружи комната выглядит срезанной. С этой галочкой их видно с обеих сторон"));
@@ -1082,6 +1160,7 @@ impl Editor {
                 _ => hot,
             };
             let mut strokes = w.strokes(rect.height(), held);
+            if w.region.lines && w.tool != Tool::Region { w.region.outlines(None, 0.9, &|x, y| w.soil_height(x, y), &mut strokes) }
             if w.tool == Tool::Region { w.region.overlay(c, rect.height(), &|x, y| w.soil_height(x, y), &mut strokes) }
             if w.tool == Tool::Land {
                 w.soil.overlay(&|x, y| w.soil_height(x, y), w.center(), &mut strokes);
@@ -1089,7 +1168,7 @@ impl Editor {
             }
             let sheet = if w.tool == Tool::Nav { w.nav.overlay(c, rect.height(), &mut strokes); w.nav.sheet.clone() } else { None };
             let v = View {
-                cam: *c, size: (((rect.width() * px) as u32).clamp(16, 4096), ((rect.height() * px) as u32).clamp(16, 4096)), time: w.animate.then_some(w.time), moved: w.moved.clone(),
+                cam: *c, size: (((rect.width() * px) as u32).clamp(16, 4096), ((rect.height() * px) as u32).clamp(16, 4096)), time: w.animate.then_some(w.time), acts: w.acts.iter().map(|a| (a.0, a.1.clone(), (w.time - a.2).max(0.0))).collect(), moved: w.moved.clone(),
                 hidden: unseen, ghosts: w.ghosts.clone(), classes: if w.bare() { 0 } else { w.classes }, even: !w.lit, wire: w.wire, backs: w.backs, collisions: w.collisions, water: w.water, land: w.land, strokes: Arc::new(strokes), sheet, fresh: w.soil.fresh.clone(), sight: if w.alone { Sight { far: false, ..w.sight.clone() } } else { w.sight.clone() },
             };
             if w.sent.as_ref() != Some(&v) {
@@ -1116,7 +1195,7 @@ impl Editor {
             ui.painter().rect(q, 0.0, ACCENT.linear_multiply(0.12), (1.0, ACCENT), egui::StrokeKind::Inside);
         }
         if w.waits() {
-            let t = if w.choose { t!("Щёлкните объект, к которому привязать сетку. Esc — отмена") } else { t!("Щёлкните объект, на который нужна ссылка. Esc — отмена") };
+            let t = if w.nav.calc.spot { t!("Щёлкните место, от которого искать навмеш. Esc — отмена") } else if w.nav.calc.shun { t!("Щёлкните место, которое нужно обходить. Esc — отмена") } else if w.choose { t!("Щёлкните объект, к которому привязать сетку. Esc — отмена") } else { t!("Щёлкните объект, на который нужна ссылка. Esc — отмена") };
             ui.painter().text(rect.center_top() + egui::vec2(0.0, 14.0), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(14.0), ACCENT);
         }
         if let Some(t) = w.flight_note() {
@@ -1179,9 +1258,11 @@ impl Editor {
             if let Some(b) = self.current.filter(|b| self.s.sig_of(*b).and_then(fk_core::place::placed_as).is_some()) {
                 item(n > 0, &tf!("Заменить на {}", self.s.row(b).map_or(String::new(), |r| r.edid.to_string())), "", Do::Swap(b));
             }
+            if let Some(t) = &main { if let Some(a) = self.world.motion_menu(ui, t) { act = Some(a) } }
+            let mut item = |on: bool, t: &str, k: &str, a: Do| if ui.add_enabled(on, egui::Button::new(t).shortcut_text(k)).clicked() { act = Some(a) };
             item(n > 1, t!("Сгладить стык моделей"), "", Do::Seam);
             item(n > 1, t!("Собрать в одну статику…"), "", Do::Pile);
-            if let Some(t) = main.filter(|t| n == 1 && t.look.path.to_lowercase().contains("scol\\")) { item(true, t!("Разобрать на части"), "", Do::Unpile(t.at.key)) }
+            if let Some(t) = main.filter(|t| n == 1 && t.look.path.to_lowercase().contains("scol\\")) { item(true, t!("Разобрать на части"), "", Do::Unpile(t.at.key)); item(true, t!("Пересобрать модель из частей"), "", Do::Repile(t.at.key)) }
             item(n > 0, t!("Действия над выбранными…"), &keys.text(Cmd::Deeds), Do::Deeds);
             item(n > 0, t!("Удалить"), &keys.text(Cmd::Erase), Do::Erase);
         });
@@ -1243,6 +1324,7 @@ impl Editor {
             } else {
                 Hold::Camera
             };
+            w.s_used |= down(K::S) && matches!(hold, Hold::Scale { .. } | Hold::Grow { .. });
             w.hold = Some(hold);
         }
         let mut act = None;
@@ -1376,11 +1458,20 @@ impl Editor {
     fn wait_click(&mut self, ui: &mut Ui, r: &egui::Response, mouse: Option<Pt>, aspect: f32, mine: bool) {
         let steer = self.world.steer(ui, r, None);
         if let Some(m) = mouse.filter(|_| r.clicked() && !steer) {
+            if self.world.nav.calc.shun {
+                if let Some((_, at)) = self.world.under(m, aspect, &[], true) { if let Err(e) = self.nav_avoid(at) { self.say(format!("{e:#}"), true) } }
+                return;
+            }
+            if self.world.nav.calc.spot {
+                // Мимо всего — ждём дальше.
+                if let Some((_, at)) = self.world.under(m, aspect, &[], true) { if let Err(e) = self.nav_from(at) { self.say(format!("{e:#}"), true) } }
+                return;
+            }
             let hit = self.world.under(m, aspect, &[], false).map(|u| u.0);
             self.point_out(hit, false);
         }
         if mine && !self.world.flying() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, K::Escape)) {
-            (self.world.choose, self.world.want_ref) = (false, None);
+            (self.world.choose, self.world.want_ref, self.world.nav.calc.spot, self.world.nav.calc.shun) = (false, None, false, false);
         }
     }
 
@@ -1451,6 +1542,12 @@ impl Editor {
         if on(Cmd::Grass) { w.sight.grass ^= true }
         if on(Cmd::Leaves) { w.sight.leaves ^= true }
         if on(Cmd::Sky) { w.sight.sky ^= true }
+        if on(Cmd::Fog) { w.sight.fog ^= true }
+        for (k, c) in [(Cmd::Trees, Class::Plant), (Cmd::LightMarks, Class::Light), (Cmd::SoundMarks, Class::Sound), (Cmd::Planes, Class::Occlusion)] {
+            if on(k) { w.classes ^= 1 << c as u32 }
+        }
+        if on(Cmd::Picking) { w.ask_picking = true }
+        if on(Cmd::Havok) { return Some(Do::Physics) }
         if on(Cmd::Solids) { w.collisions ^= true }
         if on(Cmd::Alone) { w.alone ^= true }
         if on(Cmd::Refresh) {
@@ -1469,6 +1566,8 @@ impl Editor {
             if on(Cmd::Top) { (k.yaw, k.pitch) = (0.0, 1.55) }
             if on(Cmd::Flat) { k.fov = if k.fov > 0.0 { 0.0 } else { w.handling.fov.to_radians() } }
             // C отпущена и не служила осью: следующий вид — спереди, справа, сзади, слева, сверху.
+            // S в CK и прячет значки звука, и меняет размер, когда её держат: первое — только если размер не меняли.
+            if ui.input(|i| i.key_released(K::S)) && !std::mem::take(&mut w.s_used) && w.handling.keys == super::drive::Style::Ck { w.classes ^= 1 << Class::Sound as u32 }
             if ui.input(|i| i.key_released(K::C)) && !std::mem::take(&mut w.c_used) {
                 let side = if k.pitch > 1.5 { 0 } else { ((k.yaw / turn).round() as i32).rem_euclid(4) + 1 };
                 (k.yaw, k.pitch) = if side == 4 { (0.0, 1.55) } else { (side as f32 * turn, 0.0) };
@@ -1608,6 +1707,7 @@ impl Editor {
             Do::Pile => self.open_pile(),
             Do::Seam => self.smooth_seams(),
             Do::Unpile(k) => self.unpile(k),
+            Do::Repile(k) => self.repile(k),
             Do::Deeds => { self.deeds.get_or_insert_default(); }
             Do::Persist(on) => {
                 let r = self.s.set_persistent(&picked, on);
@@ -1673,6 +1773,7 @@ impl Editor {
                 let r = self.s.swap_base(&picked, b);
                 self.done(r, |_| Some(tf!("Заменено: {}", picked.len())));
             }
+            Do::Act(k, name) => self.set_motion(k, name),
             Do::Cycle => {
                 let w = &mut self.world;
                 let (h, g) = (Arc::make_mut(&mut w.hidden), Arc::make_mut(&mut w.ghosts));

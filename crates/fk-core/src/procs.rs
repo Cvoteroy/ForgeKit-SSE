@@ -49,6 +49,11 @@ impl Node {
         }
         self.kids.iter().for_each(|k| k.flat(out));
     }
+    /// Пройти по номерам входных значений шага и всех вложенных: что вернёт `f`, то и запишется.
+    fn inputs(&mut self, f: &mut impl FnMut(u8) -> Result<u8>) -> Result<()> {
+        for x in self.subs.iter_mut().filter(|x| x.sig == *b"PKC2" && !x.data.is_empty()) { x.data[0] = f(x.data[0])? }
+        self.kids.iter_mut().try_for_each(|k| k.inputs(f))
+    }
     fn size(&self) -> usize {
         1 + self.kids.iter().map(Node::size).sum::<usize>()
     }
@@ -177,8 +182,12 @@ pub struct Input {
 pub enum Tweak {
     /// Новая ветвь последним ребёнком этого шага или в корень.
     Branch(Option<usize>, String),
-    /// Новая процедура; входные значения берутся по образцу из другого шаблона.
-    Proc(Option<usize>, String),
+    /// Новая процедура; входные значения берутся по образцу из другого шаблона. С `true` готовые значения пакета
+    /// подходящего вида используются снова: галочка «Use existing data if available» окна CK «Choose Procedure».
+    Proc(Option<usize>, String, bool),
+    /// Копия шага со всем, что внутри, последним ребёнком этого шага или в корень. Взять её можно и из другого пакета: тогда
+    /// приходят и входные значения, на которые она опирается.
+    Paste(Option<usize>, Key, usize),
     Remove(usize),
     /// Шаг с детьми — ребёнком `to` на это место.
     Move(usize, Option<usize>, usize),
@@ -255,7 +264,7 @@ impl Session {
     /// Поправить дерево процедур. Возвращает номер шага, который после правки стоит выбрать.
     pub fn tweak(&mut self, pack: Key, t: &Tweak) -> Result<usize> {
         let known = if let Tweak::Proc(..) = t { self.known_procs() } else { vec![] };
-        let what = match t { Tweak::Branch(..) => t!("новая ветвь"), Tweak::Proc(..) => t!("новая процедура"), Tweak::Remove(_) => t!("убрать шаг"), Tweak::Move(..) => t!("переставить шаг"), Tweak::Wrap(..) => t!("обернуть шаг"), _ => t!("шаг процедур") };
+        let what = match t { Tweak::Branch(..) => t!("новая ветвь"), Tweak::Proc(..) => t!("новая процедура"), Tweak::Remove(_) => t!("убрать шаг"), Tweak::Paste(..) => t!("вставить шаг"), Tweak::Move(..) => t!("переставить шаг"), Tweak::Wrap(..) => t!("обернуть шаг"), _ => t!("шаг процедур") };
         self.txn(format!("{}: {what}", self.describe(pack)), None, |s| {
             s.ensure_active(pack)?;
             let r = s.active.records[&pack].clone();
@@ -281,7 +290,7 @@ impl Session {
                     into(&mut b, *to, i, Node::new(kind))?;
                     number(&mut b, *to, i)?
                 }
-                Tweak::Proc(to, name) => {
+                Tweak::Proc(to, name, reuse) => {
                     let (_, from, step) = known.iter().find(|k| k.0 == *name).with_context(|| tf!("образца процедуры «{name}» в открытых плагинах нет"))?.clone();
                     // Образец — в нумерации активного плагина.
                     let src = *s.versions(from).last().unwrap();
@@ -292,18 +301,61 @@ impl Session {
                     n.subs.retain(|x| !matches!(&x.sig, b"CTDA" | b"CIS1" | b"CIS2"));
                     if let Some(c) = n.subs.iter_mut().find(|x| x.sig == *b"CITC") { c.data = vec![0; 4] }
                     let mut next = b.next.first().copied().unwrap_or(0).max(b.values.iter().map(|v| v.1 + 1).max().unwrap_or(0));
+                    let kind = |v: &(Vec<Sub>, u8)| v.0.first().map(|x| zstr(&x.data)).unwrap_or_default();
+                    let title = |names: &[(u8, Vec<Sub>)], i: u8| names.iter().find(|d| d.0 == i).and_then(|d| d.1.iter().find(|x| x.sig == *b"BNAM")).map(|x| zstr(&x.data)).unwrap_or_default();
+                    let mut taken: Vec<u8> = vec![];
                     for x in n.subs.iter_mut().filter(|x| x.sig == *b"PKC2" && !x.data.is_empty()) {
                         let old = x.data[0];
                         let Some(v) = sample.values.iter().find(|v| v.1 == old) else { continue };
+                        if *reuse {
+                            // Сначала значение с тем же именем, затем любое того же вида. Одно значение дважды в шаг не идёт.
+                            let want = title(&sample.names, old);
+                            let fit: Vec<u8> = b.values.iter().filter(|y| kind(y) == kind(v) && !taken.contains(&y.1)).map(|y| y.1).collect();
+                            if let Some(i) = fit.iter().copied().find(|i| !want.is_empty() && title(&b.names, *i).eq_ignore_ascii_case(&want)).or(fit.first().copied()) {
+                                taken.push(i);
+                                x.data = vec![i];
+                                continue;
+                            }
+                        }
                         ensure!(next < 255, t!("у пакета слишком много входных значений"));
                         b.values.push((v.0.clone(), next));
                         let mut d = sample.names.iter().find(|d| d.0 == old).map_or_else(|| vec![Sub::new(b"UNAM", vec![0])], |d| d.1.clone());
                         d[0].data = vec![next];
                         b.names.push((next, d));
                         x.data = vec![next];
+                        taken.push(next);
                         next += 1;
                     }
                     b.next = vec![next];
+                    let i = last(&mut b, *to)?;
+                    into(&mut b, *to, i, n)?;
+                    number(&mut b, *to, i)?
+                }
+                Tweak::Paste(to, from, step) => {
+                    let n = if *from == pack { b.node(*step)?.clone() } else {
+                        // Пакет-источник — в нумерации активного плагина; импорт мог добавить мастера и сменить номера в самом пакете.
+                        let src = *s.versions(*from).last().context(t!("запись не найдена"))?;
+                        let mut sample = Body::read(&s.import(*from, src)?.subs()?)?;
+                        b = Body::read(&s.active.records[&pack].subs()?)?;
+                        let mut n = sample.node(*step)?.clone();
+                        let mut next = b.next.first().copied().unwrap_or(0).max(b.values.iter().map(|v| v.1 + 1).max().unwrap_or(0));
+                        // Одно значение, которое брали несколько шагов, остаётся одним.
+                        let mut map: Vec<(u8, u8)> = vec![];
+                        n.inputs(&mut |old| {
+                            if let Some(m) = map.iter().find(|m| m.0 == old) { return Ok(m.1) }
+                            let Some(v) = sample.values.iter().find(|v| v.1 == old) else { return Ok(old) };
+                            ensure!(next < 255, t!("у пакета слишком много входных значений"));
+                            b.values.push((v.0.clone(), next));
+                            let mut d = sample.names.iter().find(|d| d.0 == old).map_or_else(|| vec![Sub::new(b"UNAM", vec![0])], |d| d.1.clone());
+                            d[0].data = vec![next];
+                            b.names.push((next, d));
+                            map.push((old, next));
+                            next += 1;
+                            Ok(next - 1)
+                        })?;
+                        b.next = vec![next];
+                        n
+                    };
                     let i = last(&mut b, *to)?;
                     into(&mut b, *to, i, n)?;
                     number(&mut b, *to, i)?

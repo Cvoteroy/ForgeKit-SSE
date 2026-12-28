@@ -3,6 +3,7 @@
 //! Номера констант и смысл битов — по открытым описаниям: aers/Skyrim-SE-Shader-Tools и CommonLibSSE-NG (MIT).
 use crate::camera::Camera;
 use crate::fxp::Shader;
+use fk_core::dust::Dust;
 use fk_model::nif::{Lighting, Transform};
 
 pub mod flag {
@@ -32,6 +33,8 @@ pub mod kind {
     pub const LAYERS: u32 = 11;
     /// Листва, которую качает ветер: прозрачность вершин у неё означает его силу.
     pub const TREE: u32 = 12;
+    /// Вторая поверхность поверх первой: лёд, мох. Точки, где её нет, шейдер отбрасывает сам.
+    pub const COAT: u32 = 14;
     pub const EYE: u32 = 16;
 }
 
@@ -71,6 +74,11 @@ impl Technique {
             | on(own && has(p, 59), flag::BACK)
             | on(own && has(p, 53), flag::ANISO)
             | on(alpha_test, flag::ALPHA_TEST))
+    }
+    /// Вторая поверхность с этим материалом.
+    pub fn coat(p: &Lighting, colors: bool, alpha_test: bool) -> Technique {
+        let on = |c: bool, f: u32| if c { f } else { 0 };
+        Technique(kind::COAT << 24 | flag::PROJECTED_UV | on(colors, flag::VERTEX_COLOR) | on(has(p, 0), flag::SPECULAR) | on(alpha_test, flag::ALPHA_TEST))
     }
     pub fn kind(self) -> u32 {
         self.0 >> 24 & 63
@@ -155,6 +163,25 @@ impl Light {
         l
     }
 }
+impl Light {
+    /// Свет с заданной стороны: угол вокруг и высота над горизонтом, в радианах.
+    pub fn from(yaw: f32, pitch: f32) -> Light {
+        let (s, c) = pitch.sin_cos();
+        Light { dir: [yaw.cos() * c, yaw.sin() * c, s], ..Light::default() }
+    }
+}
+/// Куда ветер сдвинет точку дерева или травы высотой `high`. **Примерно:** как это считает шейдер игры, неизвестно.
+/// Ствол гнётся тем сильнее, чем выше, листья ещё и дрожат каждый по-своему; у самой земли ничего не движется.
+pub fn bend(p: [f32; 3], high: f32, leaf: bool, wind: [f32; 2], time: f32) -> [f32; 3] {
+    let [power, way] = wind;
+    let k = (p[2] / high.max(1.0)).clamp(0.0, 1.0);
+    if power <= 0.0 || k <= 0.0 { return p }
+    let lean = power * high * 0.08 * k * k * (0.75 + 0.25 * (time * 1.7).sin());
+    let phase = p[0] * 0.07 + p[1] * 0.11 + p[2] * 0.05;
+    let shake = if leaf { power * k * 3.0 } else { 0.0 };
+    let (s, c) = way.sin_cos();
+    [p[0] + c * lean + shake * (time * 6.3 + phase).sin(), p[1] + s * lean + shake * (time * 5.1 + phase * 1.7).cos(), p[2] - lean * lean / (2.0 * high.max(1.0)) + shake * 0.5 * (time * 7.9 + phase).sin()]
+}
 impl Default for Light {
     fn default() -> Self {
         let a = 0.35;
@@ -198,7 +225,27 @@ fn unrot(t: &Transform, v: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| t.r[0][i] * v[0] + t.r[1][i] * v[1] + t.r[2][i] * v[2])
 }
 
-pub fn vertex_buffers(s: &Shader, t: Technique, p: &Lighting, world: &Transform, eye: [f32; 3], fog: &Fog) -> Buffers {
+/// Как ложится покрытие: две оси рисунка в мире и направление, откуда оно сыплется. Третья строка — в том же пространстве,
+/// в котором шейдер держит нормаль. Рисунок считается от мира, а не от предмета: соседние камни продолжают друг друга
+/// (предположение: по записям этого не видно).
+pub fn laid(d: &Dust, t: Technique, world: &Transform) -> [f32; 12] {
+    let up = d.up();
+    let side = if up[2].abs() > 0.99 { [1.0, 0.0, 0.0] } else { norm([-up[1], up[0], 0.0]) };
+    let other = [up[1] * side[2] - up[2] * side[1], up[2] * side[0] - up[0] * side[2], up[0] * side[1] - up[1] * side[0]];
+    let mut v = [0.0; 12];
+    for (i, a) in [side, other].into_iter().enumerate() {
+        let own = unrot(world, a);
+        (0..3).for_each(|k| v[i * 4 + k] = own[k] * world.s);
+        v[i * 4 + 3] = (0..3).map(|k| a[k] * world.t[k]).sum();
+    }
+    v[8..11].copy_from_slice(&if t.in_world() { up } else { unrot(world, up) });
+    v
+}
+/// Во сколько раз рисунок снега и его мелкие неровности крупнее шума: `fProjectedUVDiffuseNormalTilingScale` и
+/// `fProjectedUVNormalDetailTilingScale` из `SkyrimPrefs.ini` игры.
+const TILES: [f32; 2] = [0.2, 0.8];
+
+pub fn vertex_buffers(s: &Shader, t: Technique, p: &Lighting, world: &Transform, eye: [f32; 3], fog: &Fog, laid: Option<&[f32; 12]>) -> Buffers {
     let mut f = Fill::new(s, [12, 9, 0]);
     f.set(0, 13, &fog.params());
     f.set(0, 14, &fog.near);
@@ -217,6 +264,9 @@ pub fn vertex_buffers(s: &Shader, t: Technique, p: &Lighting, world: &Transform,
         d.map(|x| x / world.s)
     };
     f.set(2, 2, &eye);
+    if let Some(v) = laid {
+        f.set(2, 6, v);
+    }
     f.b
 }
 
@@ -230,7 +280,7 @@ fn gloss(share: f32, rough: f32) -> (f32, f32) {
 }
 
 /// `lamps` — места ламп от камеры, как и `world`.
-pub fn pixel_buffers(s: &Shader, t: Technique, p: &Lighting, world: &Transform, light: &Light, lamps: &[Lamp], env_mask: bool) -> Buffers {
+pub fn pixel_buffers(s: &Shader, t: Technique, p: &Lighting, world: &Transform, light: &Light, lamps: &[Lamp], env_mask: bool, dust: Option<&Dust>) -> Buffers {
     let mut f = Fill::new(s, [19, 24, 3]);
     // Без ограничения яркости.
     f.set(0, 20, &[1e6, 1e6, 1e6, 0.0]);
@@ -249,7 +299,15 @@ pub fn pixel_buffers(s: &Shader, t: Technique, p: &Lighting, world: &Transform, 
             f.set(1, 27, &[x(0), x(1), x(2), x(3)]);
             f.set(1, 21, &[x(4), env_mask as u8 as f32]);
         }
+        // Искры льда: крупность, редкость, яркость и ширина. У простых материалов их нет.
+        kind::COAT => f.set(1, 26, &if p.extra.len() >= 4 { [x(0), x(1), x(2), x(3)] } else { [1.0, 1.0, 0.0, 1.0] }),
         _ => {}
+    }
+    if let Some(d) = dust {
+        f.set(2, 12, &[d.scale, 0.0, 1.0 / d.noise, d.limit()]);
+        // У второй поверхности здесь не цвет: неровности и размер её текстуры.
+        f.set(2, 13, &if t.kind() == kind::COAT { [d.damp, 1.0 / d.wide, 1.0, 1.0] } else { [d.color[0], d.color[1], d.color[2], 1.0] });
+        f.set(2, 14, &[TILES[0], TILES[1], 0.0, 1.0]);
     }
     if t.is(flag::SPECULAR) {
         let (k, sharp) = if p.pbr() { gloss(p.glossiness, ROUGH * p.specular_mult) } else { (p.specular_mult, p.glossiness) };
@@ -320,6 +378,20 @@ mod tests {
         Shader { id: 0, vertex: 0, table, sizes, code: 0..0 }
     }
     #[test]
+    fn wind_bends_the_top_and_leaves_the_root() {
+        let still = |p: [f32; 3], q: [f32; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-4);
+        let (root, top) = ([3.0, 4.0, 0.0], [3.0, 4.0, 500.0]);
+        assert!(still(bend(root, 500.0, true, [1.0, 0.0], 2.0), root) && still(bend(top, 500.0, true, [0.0, 0.0], 2.0), top), "корень и безветрие");
+        for t in [0.0, 0.7, 3.0, 9.0] {
+            let q = bend(top, 500.0, false, [1.0, 0.0], t);
+            assert!(q[0] - 3.0 > 15.0 && (q[1] - 4.0).abs() < 1e-3 && q[2] <= 500.0, "ствол клонится туда, куда дует: {q:?}");
+            let half = bend([3.0, 4.0, 250.0], 500.0, false, [1.0, 0.0], t);
+            assert!(half[0] - 3.0 < (q[0] - 3.0) / 3.0, "середина гнётся намного меньше верхушки");
+        }
+        let l = Light::from(std::f32::consts::FRAC_PI_2, 0.0).dir;
+        assert!(still(l, [0.0, 1.0, 0.0]) && still(Light::from(0.3, std::f32::consts::FRAC_PI_2).dir, [0.0, 0.0, 1.0]));
+    }
+    #[test]
     fn technique_follows_material() {
         // Обычный блестящий предмет с цветом вершин: флаги 0, 22, 31 и 32, 37.
         let mut p = Lighting { flags: [0x8040_0001, 0x21], ..Default::default() };
@@ -354,12 +426,12 @@ mod tests {
         let p = Lighting { flags: [1, 0], ..Default::default() };
         let w = Transform { t: [5.0, 0.0, 0.0], r: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], s: 2.0 };
         let l = [Lamp { pos: [5.0, 4.0, 6.0], radius: 100.0, color: [0.5, 0.25, 1.0] }; 9];
-        let b = pixel_buffers(&s, Technique::new(&p, false, false, false), &p, &w, &Light::default(), &l, false);
+        let b = pixel_buffers(&s, Technique::new(&p, false, false, false), &p, &w, &Light::default(), &l, false, None);
         assert_eq!((b[2][116], &b[2][60..64], &b[2][88..92]), (7.0, &[2.0, 0.0, 3.0, 50.0][..], &[0.5, 0.25, 1.0, 0.0][..]));
         // Фигура с костями считается в мире.
-        let b = pixel_buffers(&s, Technique::new(&p, false, false, true), &p, &w, &Light::default(), &l[..1], false);
+        let b = pixel_buffers(&s, Technique::new(&p, false, false, true), &p, &w, &Light::default(), &l[..1], false, None);
         assert_eq!((b[2][116], &b[2][60..64]), (1.0, &[5.0, 4.0, 6.0, 100.0][..]));
-        assert_eq!(pixel_buffers(&s, Technique::new(&p, false, false, false), &p, &w, &Light::default(), &[], false)[2][116], 0.0);
+        assert_eq!(pixel_buffers(&s, Technique::new(&p, false, false, false), &p, &w, &Light::default(), &[], false, None)[2][116], 0.0);
     }
     /// Числа стены из мода с PBR: как обычный блик 0,04 — это степень, при которой он ложится на всю поверхность.
     #[test]
@@ -368,12 +440,12 @@ mod tests {
         let p = Lighting { flags: [0x8240_0301, 0x0080_8021 | 0xF << 25], specular: [1.0; 3], specular_mult: 1.0, glossiness: 0.04, ..Default::default() };
         let t = Technique::new(&p, true, false, false);
         assert!(p.pbr() && t.kind() == kind::PLAIN && t.is(flag::SPECULAR) && !t.is(flag::SOFT | flag::RIM | flag::BACK));
-        let b = pixel_buffers(&s, t, &p, &Transform::default(), &Light::default(), &[], false);
+        let b = pixel_buffers(&s, t, &p, &Transform::default(), &Light::default(), &[], false, None);
         assert!(b[1][16] < 0.05 && b[1][19] > 1.0, "{:?}", &b[1][16..20]);
         // Свечение из карты остаётся, а без признака PBR числа идут в шейдер как есть.
         assert_eq!(Technique::new(&Lighting { flags: [1, 1 << 23 | 1 << 6], ..Default::default() }, false, false, false).kind(), kind::GLOW);
         let old = Lighting { flags: [1, 0], ..p };
-        assert_eq!(&pixel_buffers(&s, Technique::new(&old, false, false, false), &old, &Transform::default(), &Light::default(), &[], false)[1][16..20], [1.0, 1.0, 1.0, 0.04]);
+        assert_eq!(&pixel_buffers(&s, Technique::new(&old, false, false, false), &old, &Transform::default(), &Light::default(), &[], false, None)[1][16..20], [1.0, 1.0, 1.0, 0.04]);
     }
     #[test]
     fn light_moves_into_object_space() {
@@ -382,11 +454,33 @@ mod tests {
         // Поворот на 90° вокруг Z: ось X предмета смотрит вдоль Y мира.
         let w = Transform { t: [5.0, 0.0, 0.0], r: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], s: 2.0 };
         let l = Light { dir: [0.0, 3.0, 0.0], color: [0.1, 0.2, 0.3], ambient: [[0.0, 1.0, 0.0, 0.25]; 3], ..Default::default() };
-        let b = pixel_buffers(&s, Technique::new(&p, false, false, false), &p, &w, &l, &[], false);
+        let b = pixel_buffers(&s, Technique::new(&p, false, false, false), &p, &w, &l, &[], false, None);
         assert_eq!((&b[2][..3], &b[2][4..7], &b[2][44..48], &b[2][12..15]), (&[1.0, 0.0, 0.0][..], &[0.1, 0.2, 0.3][..], &[1.0, 0.0, 0.0, 0.25][..], &[1.0, 1.0, 0.5][..]));
         assert_eq!(&b[1][16..20], [2.0, 1.0, 0.0, 80.0]);
         let v = shader(20, [4, 3, 15], &[(1, 12), (2, 24), (11, 8)]);
-        let b = vertex_buffers(&v, Technique(0x200), &p, &w, [5.0, 4.0, 0.0], &Fog::default());
+        let b = vertex_buffers(&v, Technique(0x200), &p, &w, [5.0, 4.0, 0.0], &Fog::default(), None);
         assert_eq!((&b[2][24..27], &b[2][..4]), (&[2.0, 0.0, 0.0][..], &[0.0, -2.0, 0.0, 5.0][..]));
+    }
+    /// Камень повёрнут и сдвинут, а снег всё равно ложится сверху и продолжает рисунок соседа.
+    #[test]
+    fn snow_falls_from_above_on_a_turned_stone() {
+        let d = Dust { scale: 0.35, bias: 0.4, noise: 48.0, wide: 170.0, dir: [0.0, 0.0, -1.0], damp: 0.4, color: [0.1, 0.2, 0.3], single: true, angle: 90.0, model: String::new(), parts: vec![] };
+        // Камень лежит на боку: его ось X смотрит вверх.
+        let w = Transform { t: [100.0, 0.0, 0.0], r: [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]], s: 2.0 };
+        let plain = Technique(0x8200);
+        let v = laid(&d, plain, &w);
+        assert_eq!(&v[8..11], [1.0, 0.0, 0.0]);
+        assert_eq!(&laid(&d, Technique(kind::ENVMAP << 24 | 0x8200), &w)[8..11], [0.0, 0.0, 1.0], "отражение считается в мире");
+        // Точка предмета и её место в мире дают одни и те же координаты рисунка.
+        let at = |v: &[f32; 12], p: [f32; 3]| [0, 4].map(|o| (0..3).map(|i| v[o + i] * p[i]).sum::<f32>() + v[o + 3]);
+        let p = [3.0, 4.0, 5.0];
+        assert_eq!(at(&v, p), at(&laid(&d, plain, &Transform::default()), w.point(p)));
+        let s = shader(64, [2, 15, 30], &[(12, 24), (13, 36), (14, 40), (26, 20)]);
+        let q = Lighting { flags: [1, 0], ..Default::default() };
+        let b = pixel_buffers(&s, plain, &q, &w, &Light::default(), &[], false, Some(&d));
+        assert_eq!((&b[2][24..28], &b[2][36..39]), (&[0.35, 0.0, 1.0 / 48.0, 0.4][..], &[0.1, 0.2, 0.3][..]));
+        let c = Technique::coat(&q, true, false);
+        let b = pixel_buffers(&s, c, &q, &w, &Light::default(), &[], false, Some(&Dust { single: false, ..d }));
+        assert_eq!((c.0, &b[2][36..38], &b[1][20..24]), (0x0E00_8201, &[0.4, 1.0 / 170.0][..], &[1.0, 1.0, 0.0, 1.0][..]));
     }
 }

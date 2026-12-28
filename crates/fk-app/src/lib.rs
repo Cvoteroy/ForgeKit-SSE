@@ -8,10 +8,12 @@ mod jobs;
 pub mod plates;
 pub mod preview;
 pub mod sound;
+pub mod spell;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod scenery;
 mod start;
 pub use fk_physics::survey;
+pub mod windows;
 pub mod worldview;
 
 pub use editor::dock::{Dock, Pane};
@@ -20,12 +22,15 @@ pub use editor::checks;
 pub use editor::deeds;
 pub use editor::hunt;
 pub use editor::keys;
+pub use editor::kinds;
 pub use editor::layers;
 pub use editor::landmode as soil;
 pub use editor::lod;
 pub use editor::manager;
 pub use editor::relief;
 pub use editor::skies;
+pub use dialogs::{Picker, Target};
+pub use editor::files;
 pub use editor::flat;
 pub use editor::texts;
 pub use editor::voice;
@@ -137,6 +142,7 @@ impl App {
             ui.ctx().request_repaint();
             return;
         }
+        windows::begin(ui.ctx());
         let next = match &mut self.screen {
             Screen::Start(s) => s.ui(ui).map(|rx| Screen::Loading(rx, Box::new(s.clone()))),
             Screen::Loading(rx, st) => match rx.try_recv() {
@@ -166,6 +172,7 @@ impl App {
             },
             Screen::Edit(e) => e.ui(ui).then(|| Screen::Start(start::Start::new(None, None, None))),
         };
+        windows::end(ui.ctx());
         if let Some(n) = next {
             self.screen = n;
             ui.ctx().request_repaint();

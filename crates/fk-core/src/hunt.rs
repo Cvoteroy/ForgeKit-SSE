@@ -13,6 +13,22 @@ pub struct Found {
     pub base: Option<Key>,
 }
 impl Session {
+    /// Запись по EditorID или FormID, в том числе объект, стоящий в мире. Имён таких объектов в общем списке нет, поэтому после
+    /// него просматриваются они все: это доли секунды, и звать это на каждый кадр не стоит.
+    pub fn resolve_any(&self, t: &str) -> anyhow::Result<Key> {
+        let t = t.trim();
+        let named = |k: Key| {
+            let mut hit = false;
+            let (_, h) = self.peek(k, &mut |s, d| { if s == *b"EDID" { hit = decode(d.strip_suffix(&[0]).unwrap_or(d)).eq_ignore_ascii_case(t) } false })?;
+            (hit && h.flags & F_DELETED == 0).then_some(k)
+        };
+        self.resolve(t).or_else(|e| {
+            if t.is_empty() { return Err(e) }
+            let world = |s: &crate::Sig| WORLD_SIGS.contains(&s) && *s != *b"WRLD";
+            let own = self.active.records.iter().filter(|(_, r)| world(&r.h.sig)).find_map(|x| named(*x.0));
+            own.or_else(|| self.base.entries.par_iter().filter(|e| world(&e.sig)).find_map_any(|e| named(e.key))).ok_or(e)
+        })
+    }
     /// Объекты, у которых все слова нашлись в имени или типе базового объекта, в своём имени или в FormID.
     /// `world` — искать только в этом мире.
     pub fn hunt(&self, what: &str, world: Option<Key>) -> Vec<Found> {

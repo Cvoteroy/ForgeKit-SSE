@@ -76,8 +76,8 @@ pub fn shoot(s: &Session, start: WorldStart, o: &Order, c: &Course) -> Result<Ma
         let stage = Arc::new(s.stage_around(*a, 0, &mut looks));
         let (lo, hi) = frame(&stage);
         let (cam, size) = above(lo, hi, o.side);
-        let sight = Sight { sky: false, fog: false, far: false, film: false, ..Default::default() };
-        let v = View { cam, size, time: None, moved: vec![], hidden: Default::default(), ghosts: Default::default(), classes, even: true, wire: false, backs: false, collisions: false, water: o.water, land: true, strokes: Default::default(), sheet: None, fresh: None, sight };
+        let sight = Sight { sky: false, fog: false, far: false, film: false, rain: false, ..Default::default() };
+        let v = View { cam, size, time: None, acts: vec![], moved: vec![], hidden: Default::default(), ghosts: Default::default(), classes, even: true, wire: false, backs: false, collisions: false, water: o.water, land: true, strokes: Default::default(), sheet: None, fresh: None, sight };
         p.stage(&stage);
         let made = (|| {
             // Первый кадр говорит рисовальщику, что показывать: трава и декали грузятся только после него.

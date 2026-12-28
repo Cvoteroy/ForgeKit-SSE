@@ -114,6 +114,27 @@ impl Editor {
         }
         self.pack.said = (bad > 0).then(|| (tf!("Не добавлено: {bad}. Файл должен лежать в папке внутри Data, а его путь — состоять из латинских букв"), true));
     }
+    /// Отметить в списке ровно эти файлы: «Import List» из CK. Чего в списке нет, но есть в папке Data, то добавляется.
+    pub fn take_list(&mut self, text: &str) {
+        let want = needs::read_list(text);
+        if self.pack.found.is_none() { return }
+        self.pack.on.iter_mut().for_each(|x| *x = false);
+        let disk = fk_model::assets::Assets::open(&self.data(), &[]);
+        let (mut more, mut lost) = (vec![], vec![]);
+        for w in &want {
+            let f = self.pack.found.as_ref().unwrap();
+            if let Some(i) = f.list.iter().position(|x| x.path == *w) { self.pack.on[i] = bsa::fits(w); continue }
+            match disk.place(w).filter(|p| p.is_file()) { Some(p) => more.push(p), None => lost.push(w.clone()) }
+        }
+        self.add_files(more);
+        let n = self.pack.on.iter().filter(|x| **x).count();
+        if !lost.is_empty() { self.pack.said = Some((tf!("Из списка взято файлов: {n}. Не найдено: {} — {}", lost.len(), lost.iter().take(3).cloned().collect::<Vec<_>>().join(", ")), true)) }
+        else if self.pack.said.is_none() { self.pack.said = Some((tf!("Из списка взято файлов: {n}"), false)) }
+    }
+    /// Отмеченные файлы списком: «Export List» из CK.
+    pub fn give_list(&self) -> String {
+        needs::write_list(&self.pack.chosen().map(|n| n.path.clone()).collect::<Vec<_>>())
+    }
     pub(super) fn pack_window(&mut self, ctx: &egui::Context) {
         self.poll_pack(ctx);
         if !self.pack.open {
@@ -121,9 +142,9 @@ impl Editor {
         }
         let was = self.choice();
         let mut c = was.clone();
-        let (mut open, mut write, mut again, mut stop, mut add) = (true, false, false, false, None);
+        let (mut open, mut write, mut again, mut stop, mut add, mut list) = (true, false, false, false, None, None);
         let (dirty, me, busy) = (self.dirty(), self.s.active_name().to_string(), self.pack.busy());
-        egui::Window::new(t!("Упаковать мод")).open(&mut open).collapsible(false).default_width(820.0).default_height(560.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Упаковать мод"), egui::Id::unique("pack"), &mut open).default_pos(below_menu(ctx)).collapsible(false).default_width(820.0).default_height(560.0).show(ctx, |ui| {
             let p = &mut self.pack;
             ui.label(tf!("Файлы, которые нужны {me} и которых нет в архивах игры и мастеров. Сам плагин остаётся рядом с архивом."));
             if dirty {
@@ -137,6 +158,8 @@ impl Editor {
                     if ui.button(t!("Добавить файлы…")).on_hover_text(t!("Файлы из папки Data, о которых записи не знают: например, настройки MCM")).clicked() { add = Some(false) }
                     if ui.button(t!("Добавить папку…")).clicked() { add = Some(true) }
                     if ui.button(t!("Собрать список заново")).clicked() { again = true }
+                    if ui.add_enabled(p.found.is_some(), egui::Button::new(t!("Список в файл…"))).on_hover_text(t!("Отмеченные файлы списком .achlist. В CK: Export List")).clicked() { list = Some(true) }
+                    if ui.add_enabled(p.found.is_some(), egui::Button::new(t!("Список из файла…"))).on_hover_text(t!("Отметить ровно то, что названо в списке: .achlist или пути по одному в строке. В CK: Import List")).clicked() { list = Some(false) }
                 });
             });
             if let Some((t, bad)) = &p.said {
@@ -229,6 +252,15 @@ impl Editor {
                 d.pick_files().unwrap_or_default()
             };
             self.add_files(v);
+        }
+        if let Some(out) = list {
+            let me = self.s.active_name().rsplit_once('.').map_or(String::new(), |x| x.0.to_string());
+            let d = rfd::FileDialog::new().add_filter("achlist", &["achlist", "txt"]).set_directory(self.data());
+            if out {
+                if let Some(f) = d.set_file_name(format!("{me}.achlist")).save_file() { let r = std::fs::write(&f, self.give_list()).map_err(anyhow::Error::from); self.done(r, |_| Some(tf!("Список записан: {}", f.display()))); }
+            } else if let Some(f) = d.pick_file() {
+                match std::fs::read(&f) { Ok(b) => self.take_list(&String::from_utf8_lossy(&b)), Err(e) => self.say(format!("{}: {e}", f.display()), true) }
+            }
         }
         if again { self.seek_files() }
         if write { self.write_pack() }

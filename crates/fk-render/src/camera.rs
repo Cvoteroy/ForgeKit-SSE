@@ -312,7 +312,7 @@ mod tests {
     fn one_sided_wall_is_seen_from_its_face() {
         use fk_model::nif::{Lighting, Verts};
         use fk_model::scene::{Material, Mesh};
-        let wall = |up: bool| Scene { meshes: vec![Mesh { name: String::new(), world: Transform::default(), verts: Verts { pos: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], ..Default::default() }, tris: vec![if up { [0, 1, 2] } else { [0, 2, 1] }], material: Material::Lighting { p: Lighting::default(), textures: vec![] }, alpha: None, bones: vec![], parts: vec![], billboard: None, hang: None, at: Default::default() }], notes: vec![], hangs_on: None, grass: false };
+        let wall = |up: bool| Scene { meshes: vec![Mesh { name: String::new(), world: Transform::default(), verts: Verts { pos: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], ..Default::default() }, tris: vec![if up { [0, 1, 2] } else { [0, 2, 1] }], material: Material::Lighting { p: Lighting::default(), textures: vec![] }, alpha: None, bones: vec![], parts: vec![], billboard: None, hang: None, at: Default::default() }], ..Default::default() };
         assert!(Camera::around(&wall(true)).pitch > 0.0, "пол виден сверху");
         assert!(Camera::around(&wall(false)).pitch < 0.0, "потолок виден снизу");
     }    #[test]

@@ -31,6 +31,8 @@ pub struct View {
     pub size: (u32, u32),
     /// Время движения огня, воды и дыма; `None` — всё стоит.
     pub time: Option<f32>,
+    /// Движения, выбранные для отдельных объектов: имя и сколько секунд прошло с пуска.
+    pub acts: Vec<(Key, String, f32)>,
     /// Объекты, которые сейчас тащат: в плагин их место ещё не записано.
     pub moved: Vec<(Key, Spot)>,
     pub hidden: Arc<FxHashSet<Key>>,
@@ -65,12 +67,18 @@ pub struct Sight {
     pub decals: bool,
     /// Цветокоррекция ячейки или погоды.
     pub film: bool,
+    /// Свечение ярких мест.
+    pub glow: bool,
+    /// Дождь и снег погоды.
+    pub rain: bool,
     pub weather: Option<Arc<(Weather, Climate)>>,
     pub hour: f32,
+    /// Фазы Массера и Секунды, от 0 (полная) до 7.
+    pub phases: [u8; 2],
 }
 impl Default for Sight {
     fn default() -> Sight {
-        Sight { sky: true, fog: true, grass: true, leaves: true, far: true, decals: true, film: false, weather: None, hour: 13.0 }
+        Sight { sky: true, fog: true, grass: true, leaves: true, far: true, decals: true, film: false, glow: false, rain: true, weather: None, hour: 13.0, phases: [0; 2] }
     }
 }
 /// Ячейки земли, которых коснулась кисть.
@@ -95,6 +103,10 @@ pub trait WorldPainter {
     }
     /// Чего не хватает и что показано не так, как в игре.
     fn notes(&self) -> Vec<String>;
+    /// Имена движений, которые есть у этой модели или у этого NPC.
+    fn motions(&mut self, _: &Look) -> Vec<String> {
+        vec![]
+    }
     /// Тела столкновений этих моделей; у чего их нет, того нет и в ответе.
     fn solids(&mut self, looks: &[Arc<Look>]) -> FxHashMap<u64, Arc<Solids>>;
 }
@@ -113,6 +125,8 @@ pub enum Msg {
     Heavy,
     /// Столкновения сцены по запросу с этим номером.
     Ground(u64, Arc<Survey>),
+    /// Движения модели с этим номером.
+    Motions(u64, Arc<Vec<String>>),
 }
 /// Что вернул запрос столкновений: всё вместе или только указанные предметы.
 #[derive(Default)]
@@ -132,6 +146,8 @@ pub struct Ask {
     pub only: Vec<Key>,
     /// Брать зависимые объекты такими, какие они в начале игры.
     pub start: bool,
+    /// Брать ли землю.
+    pub land: bool,
 }
 #[derive(Default)]
 struct Inbox {
@@ -139,6 +155,7 @@ struct Inbox {
     drop: Option<(Vec<(Key, Spot)>, Vec<Key>)>,
     area: Option<(u64, Area, i32, Snapshot)>,
     ask: Option<Ask>,
+    motions: Option<Arc<Look>>,
     view: Option<View>,
     quit: bool,
 }
@@ -177,6 +194,10 @@ impl Crew {
     pub fn ask(&self, a: Ask) {
         self.put(|i| i.ask = Some(a));
     }
+    /// Узнать движения модели; ответ придёт сообщением `Motions`.
+    pub fn motions(&self, l: Arc<Look>) {
+        self.put(|i| i.motions = Some(l));
+    }
     pub fn view(&self, v: View) {
         self.put(|i| i.view = Some(v));
     }
@@ -201,19 +222,19 @@ fn run(inbox: &(Mutex<Inbox>, Condvar), tx: &Sender<Msg>, ctx: &Context, start: 
     let mut now: Option<Arc<Stage>> = None;
     let mut sim: Option<Sim> = None;
     loop {
-        let (area, view, fall, ask) = {
+        let (area, view, fall, ask, named) = {
             let mut i = inbox.0.lock().unwrap_or_else(|e| e.into_inner());
             // Падение идёт само: кадров оно не ждёт.
             if sim.is_some() && i.view.is_none() && i.area.is_none() {
                 i = inbox.1.wait_timeout(i, std::time::Duration::from_millis(8)).unwrap_or_else(|e| e.into_inner()).0;
             }
-            while !i.quit && i.area.is_none() && i.view.is_none() && i.drop.is_none() && i.ask.is_none() && left == 0 && sim.is_none() {
+            while !i.quit && i.area.is_none() && i.view.is_none() && i.drop.is_none() && i.ask.is_none() && i.motions.is_none() && left == 0 && sim.is_none() {
                 i = inbox.1.wait(i).unwrap_or_else(|e| e.into_inner());
             }
             if i.quit {
                 return;
             }
-            (i.area.take(), i.view.take(), i.drop.take(), i.ask.take())
+            (i.area.take(), i.view.take(), i.drop.take(), i.ask.take(), i.motions.take())
         };
         // Сбой на одной модели не должен отключать окно мира совсем.
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> bool {
@@ -224,6 +245,11 @@ fn run(inbox: &(Mutex<Inbox>, Condvar), tx: &Sender<Msg>, ctx: &Context, start: 
                 now = Some(st.clone());
                 left = 1;
                 if !send(Msg::Stage(id, st)) {
+                    return false;
+                }
+            }
+            if let Some(l) = named {
+                if !send(Msg::Motions(l.id, Arc::new(p.motions(&l)))) {
                     return false;
                 }
             }
@@ -251,20 +277,27 @@ fn run(inbox: &(Mutex<Inbox>, Condvar), tx: &Sender<Msg>, ctx: &Context, start: 
                     return false;
                 }
             }
+            let drawn = view.is_some();
             if let Some(v) = view {
                 let r = p.frame(&v);
                 // Включили траву или небо: им нужно загрузиться.
                 left = left.max(p.pending());
                 let size = v.size;
+                let names = |v: &View| v.acts.iter().map(|a| (a.0, a.1.clone())).collect::<Vec<_>>();
+                // Движение могло не прочитаться: замечания иначе ушли бы только со следующей загрузкой.
+                let told = last.as_ref().map(names) == Some(names(&v)) || send(Msg::Left(left, p.notes()));
                 last = Some(v);
-                return send(Msg::Frame(size, r));
+                if !told || !send(Msg::Frame(size, r)) {
+                    return false;
+                }
             }
+            // Когда всё движется, новый кадр просят непрерывно: загрузка идёт и между ними, иначе она не закончилась бы никогда.
             if left > 0 {
                 left = p.load(last.as_ref().map_or([0.0; 3], |v| v.cam.eye()));
                 if !send(Msg::Left(left, p.notes())) {
                     return false;
                 }
-                if let Some(v) = &last {
+                if let Some(v) = last.as_ref().filter(|_| !drawn || left == 0) {
                     return send(Msg::Frame(v.size, p.frame(v)));
                 }
             }
@@ -286,7 +319,7 @@ fn run(inbox: &(Mutex<Inbox>, Condvar), tx: &Sender<Msg>, ctx: &Context, start: 
 fn survey(s: &Stage, a: &Ask, p: &mut dyn WorldPainter) -> Survey {
     use fk_physics::survey as sv;
     if a.only.is_empty() {
-        let (terrain, bare) = sv::whole(s, a.square, &a.layers, &a.seeds, a.start, &mut |l| p.solids(l));
+        let (terrain, bare) = sv::whole(s, a.square, &a.layers, &a.seeds, a.start, a.land, &mut |l| p.solids(l));
         return Survey { terrain, bodies: vec![], bare };
     }
     let picked: Vec<_> = s.things.iter().filter(|t| a.only.contains(&t.at.key)).collect();
@@ -395,7 +428,7 @@ mod direct {
     use fk_model::play::Player;
     use fk_model::scene::{Material, Mesh, Scene};
     use fk_model::nif::Verts;
-    use fk_render::air::{Beam, Film, Tones};
+    use fk_render::air::{Beam, Film, Roof, Tones};
     use fk_render::lighting::Lamp;
     use fk_render::{Item, Model, Renderer, Shelf, Smooth};
     use rayon::prelude::*;
@@ -408,9 +441,53 @@ mod direct {
     const SHELF: usize = 2000;
     const BACK: [f32; 4] = [0.16, 0.17, 0.19, 1.0];
 
+    /// Крыши под дождём: высота считается лучом сверху один раз на квадрат.
+    #[derive(Default)]
+    struct Roofs {
+        /// Для какой сцены посчитано.
+        of: Option<Arc<Stage>>,
+        bodies: Vec<(Arc<Shape>, Transform, [f32; 3], [f32; 3])>,
+        tops: FxHashMap<[i32; 2], f32>,
+        last: Option<Arc<Roof>>,
+    }
+    impl Roofs {
+        fn over(&mut self, s: &Arc<Stage>, shapes: &Shapes, eye: [f32; 3], area: f32) -> Arc<Roof> {
+            if self.of.as_ref().is_none_or(|o| !Arc::ptr_eq(o, s)) {
+                *self = Roofs { of: Some(s.clone()), ..Default::default() };
+                let all = shapes.read().unwrap_or_else(|e| e.into_inner());
+                // **[П]** Деревья дождь не останавливают, NPC и мелочи — тоже: игра берёт их отдельным снимком, каких именно, неизвестно.
+                self.bodies = s.things.iter().filter(|t| matches!(t.look.class, Class::Static | Class::Movable | Class::Door | Class::Activator | Class::Furniture | Class::Container) && !t.look.sign && !t.at.deleted() && !t.at.disabled()).filter_map(|t| {
+                    let (shape, at) = (all.get(&t.look.id)?.clone(), stand(&t.at.spot, t.look.class));
+                    let c = shape.corners(&at);
+                    let edge = |f: fn(f32, f32) -> f32| -> [f32; 3] { std::array::from_fn(|i| c.iter().map(|p| p[i]).reduce(f).unwrap()) };
+                    let (lo, hi) = (edge(f32::min), edge(f32::max));
+                    Some((shape, at, lo, hi))
+                }).collect();
+            }
+            let half = area / 2.0;
+            let from = Roof::square(&[eye[0] - half, eye[1] - half, 0.0]);
+            let side = (area / Roof::STEP).ceil() as i32 + 1;
+            if let Some(r) = self.last.as_ref().filter(|r| r.from == from && r.side == side) { return r.clone() }
+            // По краям самой карты, а не по радиусу: высота квадрата запоминается, и пропущенная у края крыша не появилась бы и вблизи.
+            let near: Vec<_> = self.bodies.iter().filter(|b| (0..2).all(|i| b.3[i] >= from[i] as f32 * Roof::STEP && b.2[i] <= (from[i] + side) as f32 * Roof::STEP)).collect();
+            let missing: Vec<[i32; 2]> = (0..side * side).map(|i| [from[0] + i % side, from[1] + i / side]).filter(|q| !self.tops.contains_key(q)).collect();
+            const HIGH: f32 = 200_000.0;
+            let got: Vec<([i32; 2], f32)> = missing.into_par_iter().map(|q| {
+                let [x, y] = q.map(|x| (x as f32 + 0.5) * Roof::STEP);
+                let here = near.iter().filter(|b| (b.2[0]..=b.3[0]).contains(&x) && (b.2[1]..=b.3[1]).contains(&y));
+                (q, here.filter_map(|b| b.0.ray(&b.1, [x, y, HIGH], [0.0, 0.0, -1.0], true)).map(|h| HIGH - h.far).fold(f32::MIN, f32::max))
+            }).collect();
+            self.tops.extend(got);
+            let r = Arc::new(Roof { from, side, tops: (0..side * side).map(|i| self.tops[&[from[0] + i % side, from[1] + i / side]]).collect() });
+            self.last = Some(r.clone());
+            r
+        }
+    }
     struct Loaded {
         model: Model,
         player: Option<Player>,
+        /// Движение тела: у NPC — стойка, у отдельного объекта — выбранное.
+        motion: Option<preview::Motion>,
         /// Каркас столкновений; строится, когда его впервые просят показать.
         cage: Option<Option<Model>>,
     }
@@ -420,7 +497,7 @@ mod direct {
         made: HashMap<String, Vec<u8>>,
         scene: Scene,
         player: Option<fk_model::nif::Nif>,
-        pose: Option<fk_model::body::Places>,
+        pose: Option<preview::Motion>,
         notes: Vec<String>,
     }
     pub struct Direct {
@@ -433,6 +510,9 @@ mod direct {
         area: Option<Area>,
         /// `None` — показывать нечего.
         models: HashMap<u64, Option<Loaded>>,
+        /// Объекты со своим движением: им нужна отдельная копия модели, иначе двигались бы все такие же.
+        solo: FxHashMap<Key, (u64, String, Option<Loaded>)>,
+        roofs: Roofs,
         water: Vec<Model>,
         /// Тела моделей: читаются, когда что-то роняют.
         bodies: fk_physics::field::Store,
@@ -450,7 +530,7 @@ mod direct {
         if let Some(a) = &l.actor {
             let (scene, _, made) = preview::figure(assets, a)?;
             let all = preview::motions(assets, a);
-            let pose = preview::stand(&all, a.female).and_then(|n| preview::motion(assets, a, n).ok()).map(|m| m.at(0.0));
+            let pose = preview::stand(&all, a.female).and_then(|n| preview::motion(assets, a, n).ok());
             return Ok(Raw { made, scene, player: None, pose, notes: vec![] });
         }
         let n = open(assets, &Assets::normal(&l.path, "meshes"))?;
@@ -458,13 +538,16 @@ mod direct {
         if let Some(w) = &l.water {
             scene.pour(w);
         }
+        if let Some(d) = &l.dust {
+            scene.cover(d.clone(), |p| open(assets, &Assets::normal(p, "meshes")).ok());
+        }
         let notes = swap(&mut scene, &l.swaps).into_iter().map(|x| tf!("{}: в модели нет формы «{x}»", l.label())).collect();
         Ok(Raw { made: Default::default(), scene, player: Some(n), pose: None, notes })
     }
 
     impl Direct {
         pub fn new(assets: Assets, r: Renderer, note: Option<String>, shapes: Shapes) -> Direct {
-            Direct { assets, r, shelf: Shelf::default(), note, shapes, stage: None, area: None, models: HashMap::new(), water: vec![], bodies: Default::default(), land: HashMap::new(), notes: BTreeSet::new(), cages: false, around: Default::default(), sight: Default::default(), spent: Default::default() }
+            Direct { assets, r, shelf: Shelf::default(), note, shapes, stage: None, area: None, models: HashMap::new(), solo: Default::default(), roofs: Default::default(), water: vec![], bodies: Default::default(), land: HashMap::new(), notes: BTreeSet::new(), cages: false, around: Default::default(), sight: Default::default(), spent: Default::default() }
         }
         fn upload(&mut self, scene: &Scene, bytes: &HashMap<String, Option<Vec<u8>>>) -> Result<Model, String> {
             let assets = &self.assets;
@@ -473,6 +556,25 @@ mod direct {
                 bytes.get(&p).cloned().unwrap_or_else(|| assets.read(&p).ok().flatten())
             });
             r.map_err(|e| format!("{e:#}"))
+        }
+        /// Отдельные копии моделей для объектов, которым выбрали движение.
+        fn solos(&mut self, s: &Stage, acts: &[(Key, String, f32)]) -> Result<(), String> {
+            self.solo.retain(|k, _| acts.iter().any(|a| a.0 == *k));
+            for (k, name, _) in acts {
+                let Some(t) = s.thing(*k) else { continue };
+                if self.solo.get(k).is_some_and(|x| x.0 == t.look.id && x.1 == *name) { continue }
+                let made = read(&self.assets, &t.look).and_then(|mut r| {
+                    let mut player = r.player.take().and_then(|n| Player::new(n, &mut r.scene));
+                    if let Some(p) = &mut player { p.choose(Some(name)); }
+                    let motion = t.look.actor.as_ref().map(|a| preview::motion(&self.assets, a, name)).transpose()?;
+                    if let Some(m) = &motion { preview::settle(&mut r.scene, &m.at(0.0)) }
+                    let bytes = r.made.iter().map(|(p, b)| (p.clone(), Some(b.clone()))).collect();
+                    Ok(Loaded { model: self.upload(&r.scene, &bytes)?, player, motion, cage: None })
+                });
+                let made = made.map_err(|e| self.notes.insert(format!("{}: {e}", t.look.label()))).ok();
+                self.solo.insert(*k, (t.look.id, name.clone(), made));
+            }
+            Ok(())
         }
         /// Отдать видеокарте землю ячейки, если такой у неё ещё нет.
         fn lay(&mut self, l: &Arc<fk_core::land::Land>, bytes: &HashMap<String, Option<Vec<u8>>>) {
@@ -546,7 +648,8 @@ mod direct {
                     self.water.clear();
                     self.land.clear();
                     self.bodies = Default::default();
-                    self.shelf.keep(self.models.values().flatten().map(|m| &m.model));
+                    self.solo.retain(|_, x| self.models.contains_key(&x.0));
+                    self.shelf.keep(self.models.values().flatten().chain(self.solo.values().filter_map(|x| x.2.as_ref())).map(|m| &m.model));
                 }
             }
             if wet {
@@ -608,19 +711,20 @@ mod direct {
                 let shape;
                 let loaded = match r {
                     Ok(mut r) => {
-                        let player = r.player.take().and_then(|n| Player::new(n, &mut r.scene));
-                        if let Some(p) = &r.pose {
-                            settle(&mut r.scene, p);
+                        let player = r.player.take().and_then(|n| Player::new(n, &mut r.scene)).map(idle);
+                        let pose = r.pose.as_ref().map(|m| m.at(0.0));
+                        if let Some(p) = &pose {
+                            preview::settle(&mut r.scene, p);
                         }
                         shape = Shape::new(&r.scene);
                         self.notes.extend(r.notes);
                         match self.upload(&r.scene, &bytes) {
                             Ok(mut m) => {
                                 self.notes.extend(m.missing.iter().map(|x| tf!("{}: текстура {x}", l.label())));
-                                if let Some(p) = &r.pose {
+                                if let Some(p) = &pose {
                                     m.pose(p);
                                 }
-                                Some(Loaded { model: m, player, cage: None })
+                                Some(Loaded { model: m, player, motion: r.pose, cage: None })
                             }
                             Err(e) => {
                                 self.notes.insert(format!("{}: {e}", l.label()));
@@ -648,7 +752,10 @@ mod direct {
                 self.lay(l, &HashMap::new());
             }
             let moved: FxHashMap<Key, &Spot> = v.moved.iter().map(|m| (m.0, &m.1)).collect();
+            self.solos(&s, &v.acts)?;
             let mut shown: Vec<(u64, Transform, bool)> = vec![];
+            // Объекты со своим движением рисуются из отдельной копии модели.
+            let mut apart: Vec<(Key, Transform, bool)> = vec![];
             let mut lamps = vec![];
             self.r.beams.clear();
             for t in &s.things {
@@ -668,12 +775,18 @@ mod direct {
                 if v.classes >> t.look.class as u32 & 1 == 0 || t.at.deleted() || v.hidden.contains(&t.at.key) {
                     continue;
                 }
-                shown.push((t.look.id, stand(spot, t.look.class), v.ghosts.contains(&t.at.key)));
+                let (at, ghost) = (stand(spot, t.look.class), v.ghosts.contains(&t.at.key));
+                if self.solo.get(&t.at.key).is_some_and(|x| x.0 == t.look.id && x.2.is_some()) { apart.push((t.at.key, at, ghost)) } else { shown.push((t.look.id, at, ghost)) }
             }
             // Одинаковые модели рядом: меньше переключений.
             shown.sort_by_key(|x| x.0);
+            let axes = v.cam.axes();
+            for (key, at, _) in &apart {
+                let (Some((_, _, Some(l))), Some((_, _, time))) = (self.solo.get_mut(key), v.acts.iter().find(|a| a.0 == *key)) else { continue };
+                if let Some(p) = &mut l.player { self.r.play(&mut l.model, &p.at(*time, faced(at, axes)), &v.cam).map_err(|e| format!("{e:#}"))? }
+                if let Some(m) = l.motion.as_ref().filter(|m| m.clip.duration > 0.0) { l.model.pose(&m.at(time % m.clip.duration)) }
+            }
             if let Some(time) = v.time {
-                let axes = v.cam.axes();
                 let mut done = 0;
                 for (id, at, _) in &shown {
                     if *id == done {
@@ -682,10 +795,13 @@ mod direct {
                     done = *id;
                     if let Some(Some(l)) = self.models.get_mut(id) {
                         if let Some(p) = &mut l.player {
-                            // Частицы одной модели смотрят на камеру так, как у первой её копии.
-                            let back = fk_model::particles::inverse(&Transform { t: [0.0; 3], s: 1.0, ..*at });
-                            let own = (back.rot(axes.0), back.rot(axes.1), back.rot(axes.2));
-                            self.r.play(&mut l.model, &p.at(time, own), &v.cam).map_err(|e| format!("{e:#}"))?;
+                            // Последовательность начинает с нуля, а огонь рядом с ней к началу кадра должен уже гореть.
+                            let time = if p.idle().is_some() { time + fk_model::play::WARM } else { time };
+                            self.r.play(&mut l.model, &p.at(time, faced(at, axes)), &v.cam).map_err(|e| format!("{e:#}"))?;
+                        }
+                        // Двое рядом не должны дышать в такт.
+                        if let Some(m) = l.motion.as_ref().filter(|m| m.clip.duration > 0.0) {
+                            l.model.pose(&m.at((time + (id % 97) as f32 * 0.31) % m.clip.duration));
                         }
                     }
                 }
@@ -700,6 +816,7 @@ mod direct {
                     }
                 }
             }
+            items.extend(apart.iter().filter_map(|(k, at, ghost)| Some(Item { model: &self.solo.get(k)?.2.as_ref()?.model, at: *at, fade: if *ghost { 0.35 } else { 1.0 }, signs })));
             if v.land {
                 items.extend(s.land.iter().filter_map(|l| self.land.get(&l.key)?.1.as_ref()).map(|m| Item { model: m, at: Transform::default(), fade: 1.0, signs }));
             }
@@ -727,13 +844,18 @@ mod direct {
             let time = v.time.unwrap_or(0.0);
             self.r.time = time;
             self.r.sky = self.around.heaven(&v.sight).zip(air.as_ref()).map(|(h, (a, _))| (h, Tones {
-                upper: a.upper, lower: a.lower, horizon: a.horizon, sun: a.sun, stars: a.stars, to_sun: a.to_sun, day: a.day,
+                upper: a.upper, lower: a.lower, horizon: a.horizon, sun: a.sun, stars: a.stars, to_sun: a.to_sun, day: a.day, moons: a.moons,
                 clouds: a.clouds.iter().map(|c| (c.layer, c.color, c.alpha, c.speed.map(|s| s * time))).collect(),
             }));
             // Ниже горизонта купола нет: там цвет дымки.
             let back = match &self.r.sky { Some((_, t)) => [t.lower[0], t.lower[1], t.lower[2], 1.0], None => BACK };
             let grade = air.as_ref().map(|a| a.0.grade).or(s.grade).filter(|_| v.sight.film && !v.even);
             self.r.film = grade.map(|g| Film { look: [g.saturation, g.brightness, g.contrast], tint: g.tint });
+            self.r.glow = air.as_ref().map(|a| a.0.grade).or(s.grade).filter(|_| v.sight.glow && !v.even).map(|g| g.glow);
+            let roof = v.sight.weather.as_ref().and_then(|w| w.0.fall.as_ref()).filter(|_| v.sight.rain && self.around.outside() && self.waiting(v.cam.eye()).is_empty())
+                .map(|f| self.roofs.over(&s, &self.shapes, v.cam.eye(), f.area));
+            // Цвет погоды их не красит: в шейдере игры цвет вершины белый, и есть лишь общая яркость. **[П]** Она взята из света эффектов.
+            self.r.shower = air.as_ref().filter(|_| !v.even && v.time.is_some()).and_then(|(a, w)| Some((fk_render::air::Shower { fall: w.0.fall.clone()?, wind: w.0.wind, tint: [a.effects.iter().copied().fold(0.15, f32::max); 3], roof }, self.around.drop(&v.sight)?)));
             let flora = self.around.flora(&v.sight);
             self.r.smooth = if self.spent.as_millis() > 24 { Smooth::Edges } else { Smooth::Full };
             self.r.wire = v.wire;
@@ -746,6 +868,11 @@ mod direct {
             self.spent = if self.r.smooth == Smooth::Edges { now * 3 } else { now };
             px
         }
+        fn motions(&mut self, l: &Look) -> Vec<String> {
+            if let Some(a) = &l.actor { return preview::motions(&self.assets, a) }
+            let Some(Some(Loaded { player: Some(p), .. })) = self.models.get(&l.id) else { return vec![] };
+            p.sequences().iter().map(|x| x.1.to_string()).collect()
+        }
         fn notes(&self) -> Vec<String> {
             self.notes.iter().cloned().collect()
         }
@@ -755,17 +882,15 @@ mod direct {
     }
 
     /// Поставить кости сцены в позу: по ней считаются границы и попадания указателя.
-    fn settle(s: &mut Scene, at: &fk_model::body::Places) {
-        for m in &mut s.meshes {
-            for b in &mut m.bones {
-                if let Some(t) = at.get(&b.name.to_lowercase()) {
-                    b.rest = Some(*t);
-                }
-            }
-            if let Some(t) = m.hang.as_ref().and_then(|(n, local)| Some(at.get(&n.to_lowercase())?.then(local))) {
-                m.world = t;
-            }
-        }
+    /// Знамёна и фонари игра качает сама: их движение включено сразу.
+    fn idle(mut p: Player) -> Player {
+        if let Some(n) = p.idle().map(String::from) { p.choose(Some(&n)); }
+        p
+    }
+    /// Оси камеры в осях самого предмета. Частицы одной модели смотрят на камеру так, как у первой её копии.
+    fn faced(at: &Transform, axes: ([f32; 3], [f32; 3], [f32; 3])) -> ([f32; 3], [f32; 3], [f32; 3]) {
+        let back = fk_model::particles::inverse(&Transform { t: [0.0; 3], s: 1.0, ..*at });
+        (back.rot(axes.0), back.rot(axes.1), back.rot(axes.2))
     }
 }
 

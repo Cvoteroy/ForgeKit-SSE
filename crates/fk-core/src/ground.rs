@@ -272,6 +272,36 @@ impl Ground {
     pub fn changed(&self) -> bool {
         self.tiles.values().any(|t| t.changed)
     }
+    /// Текстуры четверти ячейки и какую часть её каждая закрывает; основа первой.
+    pub fn shares(&self, cell: (i32, i32), quad: usize) -> Vec<(Option<Key>, f32)> {
+        let Some(p) = self.tiles.get(&cell).and_then(|t| t.soil.quads.get(quad)) else { return vec![] };
+        let mean = |c: &Coat| c.weight.iter().sum::<f32>() / c.weight.len().max(1) as f32;
+        let coats: Vec<(Option<Key>, f32)> = p.coats.iter().map(|c| (c.texture, mean(c))).collect();
+        std::iter::once((p.base, (1.0 - coats.iter().map(|c| c.1).sum::<f32>()).max(0.0))).chain(coats).collect()
+    }
+    /// Заменить в четверти текстуру другой. `to` = `None` у слоя убирает его: на его месте видна основа. Если новая в четверти уже
+    /// есть, доли складываются.
+    pub fn retexture(&mut self, cell: (i32, i32), quad: usize, layer: usize, to: Option<Key>) {
+        let Some(t) = self.tiles.get_mut(&cell) else { return };
+        let p = &mut t.soil.quads[quad];
+        if layer == 0 {
+            // Слой с той же текстурой основе не нужен.
+            p.base = to;
+            p.coats.retain(|c| c.texture != to);
+        } else if layer <= p.coats.len() {
+            let c = p.coats.remove(layer - 1);
+            // Слой текстуры, которая и так лежит в основе, — это просто основа.
+            if let Some(k) = to.filter(|k| Some(*k) != p.base) {
+                match p.coats.iter_mut().find(|x| x.texture == Some(k)) {
+                    Some(x) => x.weight.iter_mut().zip(&c.weight).for_each(|(a, b)| *a = (*a + b).min(1.0)),
+                    None => p.coats.insert(layer - 1, Coat { texture: Some(k), weight: c.weight }),
+                }
+            }
+        } else {
+            return;
+        }
+        t.changed = true;
+    }
     /// Земля для рисования: только ячейки, которых коснулась кисть.
     pub fn lands(&mut self, s: &Session) -> Vec<Arc<Land>> {
         let known = &mut self.known;
@@ -530,6 +560,21 @@ mod tests {
         g.paint(&Brush { falloff: 0.0, radius: 9000.0, ..b }, None, 1.0, 1.0);
         g.paint(&b, Some(6), 1.0, 0.5);
         assert_eq!((g.full, g.tiles[&(0, 0)].soil.quads[0].coats.len()), (0, 1));
+        // Окно «Texture Use»: доли четверти дают единицу, слой меняется, сливается с таким же и убирается.
+        let part = |g: &Ground, q: usize| g.shares((0, 0), q);
+        g.paint(&b, Some(7), 1.0, 0.4);
+        let was = part(&g, 0);
+        assert!(was.len() == 3 && (was.iter().map(|x| x.1).sum::<f32>() - 1.0).abs() < 1e-5 && was[0].0.is_none());
+        g.retexture((0, 0), 0, 1, Some(8));
+        assert_eq!(part(&g, 0).iter().map(|x| x.0).collect::<Vec<_>>(), [None, Some(8), Some(7)]);
+        g.retexture((0, 0), 0, 1, Some(7));
+        let one = part(&g, 0);
+        assert!(one.len() == 2 && one[1].0 == Some(7) && (one[1].1 - was[1].1 - was[2].1).abs() < 1e-5, "{one:?}");
+        g.retexture((0, 0), 0, 0, Some(7));
+        assert_eq!(part(&g, 0), [(Some(7), 1.0)]);
+        g.retexture((0, 0), 1, 1, None);
+        assert_eq!(part(&g, 1).len(), 2, "соседняя четверть потеряла только свой слой");
+        assert!(g.shares((5, 5), 0).is_empty());
         g.tint(&b, [255, 0, 0], 1.0);
         assert_eq!(g.tiles[&(0, 0)].soil.colors.as_ref().unwrap()[16 * SIDE + 16], [255, 0, 0]);
     }

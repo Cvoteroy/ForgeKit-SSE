@@ -418,8 +418,11 @@ impl Session {
             let q: [f32; 3] = std::array::from_fn(|i| p.spot.pos[i] + m[i][1] * by);
             rooms.iter().filter(|r| r.holds(q)).min_by(|a, b| a.size().total_cmp(&b.size())).map(|r| r.key)
         };
-        let find = |k: f32| [8.0, 32.0, 96.0].into_iter().find_map(|d| at(d * k));
-        let (Some(a), Some(b)) = (find(1.0), find(-1.0)) else { bail!(t!("портал должен стоять между двумя комнатами: с одной из сторон комнаты нет")) };
+        const NEAR: [f32; 3] = [8.0, 32.0, 96.0];
+        let find = |k: f32| NEAR.into_iter().find_map(|d| at(d * k));
+        // Комнаты, которые заходят друг на друга, у самого портала неразличимы: обе его стороны лежат в меньшей. Чуть дальше они уже разные.
+        let apart = NEAR.into_iter().find_map(|d| at(d).zip(at(-d)).filter(|(a, b)| a != b));
+        let (Some(a), Some(b)) = apart.map_or_else(|| (find(1.0), find(-1.0)), |(a, b)| (Some(a), Some(b))) else { bail!(t!("портал должен стоять между двумя комнатами: с одной из сторон комнаты нет")) };
         ensure!(a != b, t!("по обе стороны портала одна и та же комната"));
         self.txn(self.place_label(t!("Связать портал с комнатами"), &[portal]), None, |s| {
             s.ensure_active(portal)?;
@@ -702,10 +705,9 @@ impl Session {
     /// Соединить две двери: каждая ведёт к другой. Вошедший появляется перед дверью, лицом от неё.
     pub fn join_doors(&mut self, a: Key, b: Key) -> Result<()> {
         ensure!(a != b, t!("дверь не может вести сама в себя"));
-        let spots = [a, b].map(|k| self.placed(k).filter(|p| p.base.and_then(|b| self.sig_of(b)) == Some(*b"DOOR")).map(|p| p.spot));
-        let [Some(pa), Some(pb)] = spots else { bail!(t!("соединить можно только две двери")) };
+        ensure!([a, b].iter().all(|k| self.placed(*k).and_then(|p| p.base).and_then(|b| self.sig_of(b)) == Some(*b"DOOR")), t!("соединить можно только две двери"));
         self.txn(tf!("Соединить двери: {} и {}", self.form_id(a), self.form_id(b)), None, |s| {
-            for (k, to, at) in [(a, b, pb), (b, a, pa)] {
+            for (k, to) in [(a, b), (b, a)] {
                 // Прежняя пара двери остаётся без неё.
                 if let Some((old, _)) = s.placed(k).unwrap().door {
                     if old != to && s.placed(old).is_some_and(|p| p.door.is_some_and(|d| d.0 == k)) {
@@ -718,7 +720,7 @@ impl Session {
                 if s.placed(k).unwrap().door.is_none() {
                     s.apply_ops(k, &[EOp::Add("TeleportDestination".into())])?;
                 }
-                let r = arrival(&at);
+                let r = s.entry(to);
                 let mut ops = vec![EOp::Set("TeleportDestination.Door".into(), EVal::Form(Some(to)))];
                 ops.extend(spot_ops("TeleportDestination.PositionRotation", &r));
                 s.apply_ops(k, &ops)?;
@@ -731,6 +733,22 @@ impl Session {
         })
     }
 
+    /// С какой стороны двери встанет вошедший. Перед у моделей дверей разный: в открытых модах метки стоят поровну с обеих сторон.
+    /// Верный признак — навмеш, который есть только с одной; если его ещё нет — сторона, где стоят остальные вещи комнаты: так
+    /// угадываются 23 двери из 26 внутри и 6 из 8 снаружи против 11 и 4, если всегда брать одну сторону.
+    fn entry(&self, door: Key) -> Spot {
+        const NEAR: f32 = 1500.0;
+        let Some(p) = self.placed(door) else { return Spot::default() };
+        let front = arrival(&p.spot);
+        let back = arrival(&Spot { rot: [0.0, 0.0, p.spot.rot[2] + std::f32::consts::PI], ..p.spot });
+        let paved = [&front, &back].map(|s| self.stop_at(p.cell, s.pos).is_some());
+        if paved[0] != paved[1] { return if paved[0] { front } else { back } }
+        let lean: f32 = self.placed_in(p.cell).iter().filter(|q| q.key != door && !q.deleted()).filter_map(|q| {
+            let d: [f32; 3] = std::array::from_fn(|i| q.spot.pos[i] - p.spot.pos[i]);
+            (d[0].hypot(d[1]) < NEAR && d[2].abs() < 300.0).then(|| d[0] * (back.pos[0] - front.pos[0]) + d[1] * (back.pos[1] - front.pos[1]))
+        }).sum();
+        if lean > 1.0 { back } else { front }
+    }
     /// Заменить базовый объект, сохранив место и всё остальное.
     pub fn swap_base(&mut self, keys: &[Key], base: Key) -> Result<()> {
         let sig = self.sig_of(base).and_then(placed_as).with_context(|| tf!("{}: такие записи в мире не размещаются", self.describe(base)))?;

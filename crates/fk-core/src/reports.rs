@@ -58,6 +58,29 @@ impl Session {
         let b = p.base.and_then(|b| self.row(b)).map_or(String::new(), |r| r.edid.to_string());
         if p.edid.is_empty() { b } else { format!("{} ({b})", p.edid) }
     }
+    /// Сколько объектов стоит в каждой ячейке, по видам: «Output Cell Ref Counts» из окна мира CK. Самые населённые сверху.
+    pub fn census(&self, scope: Scope) -> Report {
+        let mut r = Report::new(&[t!("Место"), t!("Объектов"), t!("NPC"), t!("Источников света"), t!("Предметов"), t!("Отключено"), t!("Постоянных")]);
+        let mut by: FxHashMap<Key, [usize; 6]> = FxHashMap::default();
+        let mut name: FxHashMap<Key, String> = FxHashMap::default();
+        for p in self.all_placed(scope) {
+            // Постоянные объекты мира лежат в общей ячейке: считаем их там, где они стоят.
+            let cell = match self.world_of(p.cell) { Some(w) => self.grid_cell(w, p.spot.grid()).unwrap_or(p.cell), None => p.cell };
+            name.entry(cell).or_insert_with(|| self.place_name(&p));
+            let base = p.base.and_then(|b| self.sig_of(b)).unwrap_or_default();
+            let c = by.entry(cell).or_default();
+            c[0] += 1;
+            c[1] += (p.sig == *b"ACHR") as usize;
+            c[2] += (base == *b"LIGH") as usize;
+            c[3] += matches!(&base, b"MISC" | b"WEAP" | b"ARMO" | b"AMMO" | b"BOOK" | b"ALCH" | b"INGR" | b"KEYM" | b"SLGM" | b"SCRL") as usize;
+            c[4] += p.disabled() as usize;
+            c[5] += p.persistent() as usize;
+        }
+        let mut v: Vec<(Key, [usize; 6])> = by.into_iter().collect();
+        v.sort_by(|a, b| b.1[0].cmp(&a.1[0]).then(a.0.cmp(&b.0)));
+        r.lines = v.into_iter().map(|(k, c)| Line { key: Some(k), cells: std::iter::once(name[&k].clone()).chain(c.map(|n| n.to_string())).collect() }).collect();
+        r
+    }
     /// Все замки: где, у чего, какой и каким ключом открывается.
     pub fn locks(&self, scope: Scope) -> Report {
         let mut r = Report::new(&[t!("Место"), t!("Объект"), t!("Тип"), t!("Замок"), t!("Ключ")]);
@@ -102,10 +125,11 @@ impl Session {
         r.lines.sort_by(|a, b| a.cells.cmp(&b.cells));
         r
     }
-    fn form_in(&self, k: Key, sig: &crate::Sig) -> Option<Key> {
+    /// Ссылка из первых четырёх байт этой подзаписи; ноль — ссылки нет.
+    pub(crate) fn form_in(&self, k: Key, sig: &crate::Sig) -> Option<Key> {
         let mut f = None;
         let from = self.peek(k, &mut |s, d| { if s == *sig && d.len() >= 4 { f = Some(u32::from_le_bytes([d[0], d[1], d[2], d[3]])) } f.is_none() })?.0;
-        self.global(from, f?)
+        self.global(from, f.filter(|f| *f != 0)?)
     }
     fn zone_limits(&self, z: Key) -> (i64, i64) {
         let int = |p: &str| self.decode_winner(z).ok().and_then(|d| match find(&d.1.nodes, p)?.val()? { Val::Int(i) => Some(*i), _ => None }).unwrap_or(0);

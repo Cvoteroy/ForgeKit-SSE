@@ -74,3 +74,38 @@ fn files_of_a_mod_are_counted() {
     let r = census::spare(&s, d, &["My.esp".into()]).unwrap();
     assert_eq!(r.lines.iter().map(|l| l.cells[0].as_str()).collect::<Vec<_>>(), ["meshes\\forgotten.nif"]);
 }
+
+/// Правило CK из «Validate water geometry»: первый узел внутри модели воды — BSMultiBoundNode.
+#[test]
+fn a_water_model_starts_with_a_bound_node() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    std::fs::create_dir_all(d.join("meshes")).unwrap();
+    let raw = |kind: Option<&str>| {
+        let mut r = fk_model::nif::raw::Raw::read(&common::slab()).unwrap();
+        // Корень с одним ребёнком или без них: имя, данные, контроллер, флаги, место, поворот, размер, столкновение, дети, эффекты.
+        let mut b = vec![];
+        for v in [u32::MAX, 0, u32::MAX, 14] { b.extend(v.to_le_bytes()) }
+        for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0] { b.extend(v.to_le_bytes()) }
+        b.extend(u32::MAX.to_le_bytes());
+        match kind { Some(_) => { b.extend(1u32.to_le_bytes()); b.extend(1u32.to_le_bytes()) } None => b.extend(0u32.to_le_bytes()) }
+        b.extend(0u32.to_le_bytes());
+        r.blocks = vec![("BSFadeNode".into(), b.clone())];
+        if let Some(k) = kind { r.blocks.push((k.into(), b)) }
+        r.write()
+    };
+    for (n, k) in [("good", Some("BSMultiBoundNode")), ("flat", Some("NiNode")), ("bare", None)] { std::fs::write(d.join(format!("meshes/{n}.nif")), raw(k)).unwrap() }
+    let mut s = Session::load(d, &[], ActiveSpec::New { name: "My.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let w = s.create(*b"WATR", "MyWater").unwrap();
+    let mut pool = |n: &str, wet: bool| {
+        let k = s.create(*b"ACTI", n).unwrap();
+        s.edit(k, &[EOp::Add("Model".into()), text("Model", &format!("{n}.nif"))]).unwrap();
+        if wet { s.edit(k, &[EOp::Add("WaterType".into()), EOp::Set("WaterType".into(), EVal::Form(Some(w)))]).unwrap() }
+        k
+    };
+    let (_, flat, _, lost) = (pool("good", true), pool("flat", true), pool("bare", true), pool("lost", true));
+    pool("dry", false);
+    let r = census::water(&s, &Assets::open(d, &[]), Scope::Mine);
+    let said: Vec<(Option<Key>, bool)> = r.lines.iter().map(|l| (l.key, l.cells[2].contains("NiNode"))).collect();
+    assert_eq!(said, [(Some(flat), true), (Some(lost), false)], "{r:?}");
+}

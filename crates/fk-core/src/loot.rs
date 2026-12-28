@@ -214,6 +214,20 @@ impl Session {
     }
 }
 
+/// Цена и вес.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Worth {
+    pub value: f64,
+    pub weight: f64,
+}
+impl Session {
+    /// Сколько стоит и весит пример и сколько выходит в среднем: «Encumbrance» и «Total Value» в окнах CK.
+    pub fn burden(&self, l: &Loot) -> [Worth; 2] {
+        let sum = |v: &mut dyn Iterator<Item = (Key, f64)>| v.fold(Worth::default(), |a, (k, n)| { let w = self.worth(k); Worth { value: a.value + w.0 * n, weight: a.weight + w.1 * n } });
+        [sum(&mut l.sample.iter().map(|x| (x.0, x.1 as f64))), sum(&mut l.shares.iter().map(|x| (x.key, x.mean)))]
+    }
+}
+
 /// Что можно собрать в зоне: сундуки, жители и предметы, лежащие на виду. В CK это «Analyze Loot».
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Haul {

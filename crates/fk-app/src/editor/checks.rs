@@ -27,13 +27,15 @@ pub enum Check {
     Navs,
     Rooms,
     Water,
+    Spelling,
+    Census,
     /// Несвязанные навмеши ячеек, выбранных в окне «Большой мир».
     Loose,
     /// Предметы дальней земли мира, выбранного в её окне.
     Far,
 }
 impl Check {
-    pub const ALL: [Check; 15] = [Check::Missing, Check::Cells, Check::Whole, Check::Navs, Check::Rooms, Check::Water, Check::All, Check::Stale, Check::Sizes, Check::Load, Check::Spare, Check::Tones, Check::Locks, Check::Spawns, Check::Conditions];
+    pub const ALL: [Check; 17] = [Check::Missing, Check::Cells, Check::Whole, Check::Navs, Check::Rooms, Check::Water, Check::All, Check::Stale, Check::Sizes, Check::Load, Check::Spare, Check::Tones, Check::Locks, Check::Census, Check::Spawns, Check::Conditions, Check::Spelling];
     pub fn title(self) -> &'static str {
         match self {
             Check::Missing => t!("Пропавшие модели, значки и текстуры"),
@@ -51,6 +53,8 @@ impl Check {
             Check::Navs => t!("Навмеши"),
             Check::Rooms => t!("Комнаты и порталы"),
             Check::Water => t!("Стыки воды"),
+            Check::Spelling => t!("Правописание"),
+            Check::Census => t!("Объекты по ячейкам"),
             Check::Loose => t!("Навмеши, которые не связаны"),
             Check::Far => t!("Предметы дальней земли"),
         }
@@ -70,6 +74,8 @@ impl Check {
             Check::Tones => t!("NPC, у которых тело другого цвета, чем лицо"),
             Check::Rooms => t!("Прилегают ли порталы к стенам комнат, не входят ли комнаты одна в другую и во все ли ведёт портал"),
             Check::Water => t!("Ступени и обрывы воды на границах ячеек, наклонённая и мерцающая вода"),
+            Check::Spelling => t!("Тексты активного плагина по словарю Windows. Слова, которые уже есть в других плагинах, верны. Правая кнопка: «Это верное слово»"),
+            Check::Census => t!("Сколько в каждой ячейке объектов, NPC, света и предметов. Самые населённые сверху"),
             Check::Navs => t!("Все навмеши: размер, куски, соседи, двери, укрытия и ошибки"),
             Check::Far => t!("Сколько треугольников добавляет каждый предмет дальней земле. Мир выбран в окне «Дальняя земля (LOD)»"),
             Check::Loose => t!("Стороны на границах ячеек и двери, которые нужно связать. Ячейки выбраны в окне «Большой мир»"),
@@ -78,7 +84,7 @@ impl Check {
     }
     /// Есть ли разница, чьи записи смотреть.
     fn scoped(self) -> bool {
-        matches!(self, Check::Missing | Check::Cells | Check::Stale | Check::Sizes | Check::Locks | Check::Whole | Check::Tones | Check::Conditions | Check::Navs | Check::Rooms | Check::Water)
+        matches!(self, Check::Missing | Check::Cells | Check::Stale | Check::Sizes | Check::Locks | Check::Whole | Check::Tones | Check::Conditions | Check::Navs | Check::Rooms | Check::Water | Check::Census)
     }
     pub(super) fn fits(self, e: &Editor) -> bool {
         self != Check::Load || e.world.stage.is_some()
@@ -96,6 +102,14 @@ impl Fix {
     fn len(&self) -> usize {
         match self { Fix::None => 0, Fix::Stale(v) => v.len(), Fix::Tones(v) => v.len() }
     }
+}
+#[cfg(windows)]
+fn spelling(s: &Session, lang: &str) -> anyhow::Result<Report> {
+    crate::spell::report(s, lang, &crate::spell::known(&env::config_dir()), &mut crate::spell::system::Own::new()?)
+}
+#[cfg(not(windows))]
+fn spelling(_: &Session, _: &str) -> anyhow::Result<Report> {
+    anyhow::bail!(t!("правописание проверяет Windows: на другой системе его нет"))
 }
 type Out = anyhow::Result<(Report, Fix)>;
 #[derive(Default)]
@@ -164,6 +178,7 @@ impl Editor {
         };
         let names: Vec<String> = self.s.base.plugins.iter().map(|p| p.name.clone()).collect();
         let (s, data): (_, PathBuf) = (self.s.share(), self.data());
+        let lang = self.lang.clone();
         self.checks.job = Some(Job::spawn(&self.work.ctx, move || {
             let a = || Assets::open(&data, &names);
             let r = match what {
@@ -183,8 +198,10 @@ impl Editor {
                 Check::Whole => census::cells(&s, &a(), scope, inside, &course),
                 Check::Conditions => s.conditions(scope),
                 Check::Navs => s.nav_audit(scope),
+                Check::Census => s.census(scope),
                 Check::Rooms => s.room_faults(scope),
-                Check::Water => s.water_faults(scope),
+                Check::Water => census::water(&s, &a(), scope),
+                Check::Spelling => spelling(&s, &lang)?,
                 Check::Loose => s.loose_report(&chosen),
                 Check::Far => match far { Some(w) => fk_model::making::lod_stats(&s, &data, &names, w)?, None => anyhow::bail!(t!("мир не выбран")) },
                 Check::Tones => {
@@ -209,9 +226,9 @@ impl Editor {
         self.checks.arrange();
         let mut fits: Vec<Check> = Check::ALL.into_iter().filter(|c| c.fits(self)).collect();
         if matches!(self.checks.what, Check::Loose | Check::Far) { fits.push(self.checks.what) }
-        let (mut open, mut again, mut go, mut fix) = (true, None, None, false);
+        let (mut open, mut again, mut go, mut fix, mut learn) = (true, None, None, false, None);
         let (rev, c) = (self.s.revision, &mut self.checks);
-        egui::Window::new(t!("Проверки")).id(egui::Id::unique("checks")).open(&mut open).collapsible(true).default_size([900.0, 560.0]).default_pos(ctx.content_rect().center() - egui::vec2(450.0, 300.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Проверки"), egui::Id::unique("checks"), &mut open).collapsible(true).default_size([900.0, 560.0]).default_pos(ctx.content_rect().center() - egui::vec2(450.0, 300.0)).show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let mut what = c.what;
                 named(egui::ComboBox::from_id_salt("check").selected_text(what.title()).width(300.0).height(400.0).show_ui(ui, |ui| for x in &fits { ui.selectable_value(&mut what, *x, x.title()); }).response, t!("Какая проверка"));
@@ -261,6 +278,9 @@ impl Editor {
                 let l = &r.lines[view[row.index()]];
                 for x in &l.cells { row.col(|ui| { ui.add(egui::Label::new(x).truncate().selectable(false)); }); }
                 if row.response().clicked() { go = l.key }
+                if c.what == Check::Spelling && l.key.is_some() {
+                    row.response().context_menu(|ui| if ui.button(tf!("Это верное слово: «{}»", l.cells[0])).clicked() { learn = Some(l.cells[0].clone()) });
+                }
             }));
         });
         c.open = open;
@@ -272,6 +292,13 @@ impl Editor {
             self.run(t!("Обновление записей"), v.len(), move |s| match &v { Fix::Stale(v) => census::refresh(s, v), Fix::Tones(v) => s.fix_tones(v), Fix::None => Ok(0) }, move |e, r| {
                 if e.done(r, |n| Some(tf!("Обновлено записей: {n}. Отмена — {z}"))).is_some() { e.start_check(what) }
             });
+        }
+        if let Some(w) = learn {
+            // Слово запоминается для всех модов, а из таблицы уходит сразу.
+            match crate::spell::learn(&env::config_dir(), &w) {
+                Ok(()) => { let low = w.to_lowercase(); if let Some(r) = &mut self.checks.got { r.lines.retain(|l| l.cells[0].to_lowercase() != low) } self.checks.view = None }
+                Err(e) => self.say(tf!("Словарь не записался: {e}"), true),
+            }
         }
         if let Some(w) = again { self.start_check(w) }
     }

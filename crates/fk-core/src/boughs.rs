@@ -1,4 +1,4 @@
-//! Деревья анимаций (`IDLE`) и путей камеры (`CPTH`): у записи есть родитель и предыдущий сосед (`ANAM`).
+//! Деревья анимаций (`IDLE`), путей камеры (`CPTH`) и менеджера сюжетов (`SMEN`, `SMBN`, `SMQN`): у записи есть родитель и предыдущий сосед.
 //!
 //! Известно из описания формата: первое число — родитель (у анимаций корнем служит действие `AACT`), второе — сосед перед ней.
 //! Предположение: если предыдущая одна у нескольких записей, ближе к ней стоит загруженная позже — так получилось бы при вставке по одной.
@@ -20,12 +20,38 @@ pub struct Grove {
 }
 const LOOSE: &str = "DataUnused.Flags";
 /// Поля с родителем и предыдущей: у двух типов записей они названы по-разному.
-fn paths(sig: Sig) -> Option<[&'static str; 2]> {
+pub(crate) fn paths(sig: Sig) -> Option<[&'static str; 2]> {
     match &sig {
         b"IDLE" => Some(["Animations.Parent", "Animations.Previous"]),
         b"CPTH" => Some(["CameraPaths.Parent", "CameraPaths.Previous"]),
+        b"SMEN" | b"SMBN" | b"SMQN" => Some(["ParentNode", "PreviousNode"]),
         _ => None,
     }
+}
+/// Записи каких типов стоят в одном дереве с этой.
+pub fn family(sig: Sig) -> &'static [Sig] {
+    const STORY: &[Sig] = &[*b"SMEN", *b"SMBN", *b"SMQN"];
+    const IDLES: &[Sig] = &[*b"IDLE"];
+    const PATHS: &[Sig] = &[*b"CPTH"];
+    match &sig {
+        b"IDLE" => IDLES,
+        b"CPTH" => PATHS,
+        b"SMEN" | b"SMBN" | b"SMQN" => STORY,
+        _ => &[],
+    }
+}
+/// Может ли такая запись лежать внутри другой.
+pub fn fits(sig: Sig, up: Sig) -> bool {
+    match &sig {
+        b"IDLE" => matches!(&up, b"IDLE" | b"AACT"),
+        b"CPTH" => up == *b"CPTH",
+        b"SMBN" | b"SMQN" => matches!(&up, b"SMEN" | b"SMBN"),
+        _ => false,
+    }
+}
+/// События менеджера сюжетов стоят в корне и места не меняют; ветки и узлы без родителя игра не найдёт.
+fn rooted(sig: Sig) -> bool {
+    matches!(&sig, b"SMBN" | b"SMQN")
 }
 /// Расставить соседей по цепочке «кто за кем».
 fn ordered(v: &[Key], prev: impl Fn(Key) -> Option<Key>, odd: &mut FxHashMap<Key, String>) -> Vec<Key> {
@@ -78,10 +104,16 @@ impl Session {
     /// Родитель и предыдущая записи.
     fn kin(&self, k: Key) -> Option<(Option<Key>, Option<Key>)> {
         let mut raw = [0u32; 2];
+        // У узлов менеджера сюжетов родитель и предыдущий лежат порознь.
+        let story = family(self.sig_of(k)?).len() > 1;
         let (p, _) = self.peek(k, &mut |s, d| {
-            let here = s == *b"ANAM" && d.len() >= 8;
-            if here { raw = [u32at(d, 0), u32at(d, 4)] }
-            !here
+            match &s {
+                b"ANAM" if !story && d.len() >= 8 => { raw = [u32at(d, 0), u32at(d, 4)]; return false }
+                b"PNAM" if story && d.len() >= 4 => raw[0] = u32at(d, 0),
+                b"SNAM" if story && d.len() >= 4 => { raw[1] = u32at(d, 0); return false }
+                _ => {}
+            }
+            true
         })?;
         let [a, b] = raw.map(|f| if f == 0 { None } else { self.global(p, f) });
         Some((a, b))
@@ -89,7 +121,7 @@ impl Session {
     /// Всё дерево записей этого типа.
     pub fn grove(&self, sig: Sig) -> Grove {
         let mut g = Grove::default();
-        let all: Vec<Key> = self.rows.iter().filter(|r| r.alive && r.sig == sig).map(|r| r.key).collect();
+        let all: Vec<Key> = self.rows.iter().filter(|r| r.alive && family(sig).contains(&r.sig)).map(|r| r.key).collect();
         let mut by: FxHashMap<Option<Key>, Vec<Key>> = FxHashMap::default();
         for k in all {
             let x = self.kin(k).unwrap_or_default();
@@ -110,9 +142,10 @@ impl Session {
     pub fn graft(&mut self, k: Key, parent: Option<Key>, after: Option<Key>) -> Result<()> {
         let sig = self.sig_of(k).unwrap_or_default();
         ensure!(paths(sig).is_some(), t!("у записей этого типа нет дерева"));
-        if let Some(p) = parent {
-            let s = self.sig_of(p);
-            ensure!(s == Some(sig) || sig == *b"IDLE" && s == Some(*b"AACT"), t!("такая запись родителем быть не может"));
+        ensure!(sig != *b"SMEN", t!("события менеджера сюжетов стоят в корне"));
+        match parent.map(|p| self.sig_of(p).unwrap_or_default()) {
+            Some(p) => ensure!(fits(sig, p), t!("такая запись родителем быть не может")),
+            None => ensure!(!rooted(sig), t!("узел добавляется в событие или ветку")),
         }
         let g = self.grove(sig);
         ensure!(parent != Some(k) && !parent.is_some_and(|p| g.trail(p).contains(&k)), t!("ветвь нельзя перенести внутрь неё самой"));
@@ -126,6 +159,13 @@ impl Session {
             if let Some(n) = v.get(at) { s.set_kin(*n, parent, Some(k))? }
             s.set_kin(k, parent, after)
         })
+    }
+    /// Копия записи дерева встаёт сразу за оригиналом. Иначе за одной предыдущей стояли бы двое, и порядок стал бы неясным.
+    pub(crate) fn seat_twin(&mut self, g: &Grove, k: Key, twin: Key) -> Result<()> {
+        let parent = g.parent(k);
+        let v = g.of(parent);
+        if let Some(n) = v.iter().position(|x| *x == k).and_then(|i| v.get(i + 1)) { self.set_kin(*n, parent, Some(twin))? }
+        self.set_kin(twin, parent, Some(k))
     }
     /// Соседи, которые шли за этой записью, пойдут за её предыдущей.
     fn unlink_bough(&mut self, g: &Grove, k: Key) -> Result<()> {
@@ -146,7 +186,8 @@ impl Session {
     }
     /// Новая запись в этом месте дерева.
     pub fn sprout(&mut self, sig: Sig, edid: &str, parent: Option<Key>, after: Option<Key>) -> Result<Key> {
-        ensure!(paths(sig).is_some(), t!("у записей этого типа нет дерева"));
+        ensure!(paths(sig).is_some() && sig != *b"SMEN", t!("у записей этого типа нет дерева"));
+        if rooted(sig) { ensure!(parent.and_then(|p| self.sig_of(p)).is_some_and(|p| fits(sig, p)), t!("узел добавляется в событие или ветку")) }
         self.check_edid(edid)?;
         let g = self.grove(sig);
         ensure!(after.is_none_or(|a| g.of(parent).contains(&a)), t!("этой записи нет среди соседей"));
@@ -161,8 +202,8 @@ impl Session {
     /// Кого перешить, когда эти записи исчезнут: соседу — новую предыдущую.
     pub(crate) fn boughs_after(&self, gone: &FxHashSet<Key>) -> Vec<(Key, [Option<Key>; 2])> {
         let mut out = vec![];
-        for sig in [*b"IDLE", *b"CPTH"] {
-            if !gone.iter().any(|k| self.sig_of(*k) == Some(sig)) { continue }
+        for sig in [*b"IDLE", *b"CPTH", *b"SMEN"] {
+            if !gone.iter().any(|k| self.sig_of(*k).is_some_and(|s| family(sig).contains(&s))) { continue }
             let g = self.grove(sig);
             for (k, (up, prev)) in &g.kin {
                 if gone.contains(k) || !prev.is_some_and(|p| gone.contains(&p)) { continue }
@@ -253,5 +294,25 @@ mod tests {
         s.graft(b, None, Some(a)).unwrap();
         assert_eq!(s.grove(*b"CPTH").of(None), [a, b]);
         assert!(s.graft(act, None, None).is_err());
+    }
+    #[test]
+    fn story_nodes_keep_their_order_when_moved_and_removed() {
+        let (_t, mut s) = setup();
+        let [ev, other] = ["Event", "Other"].map(|n| s.create(*b"SMEN", n).unwrap());
+        let branch = s.new_story_node(*b"SMBN", "Branch", ev).unwrap();
+        let [a, b, c] = ["A", "B", "C"].map(|n| s.new_story_node(*b"SMQN", n, branch).unwrap());
+        let line = |s: &Session, up: Key| s.grove(*b"SMQN").of(Some(up)).to_vec();
+        assert_eq!((line(&s, ev), line(&s, branch)), (vec![branch], vec![a, b, c]));
+        // Порядок решает, какой квест запустится первым.
+        s.graft(c, Some(branch), None).unwrap();
+        assert_eq!((line(&s, branch), s.form_of(a, "PreviousNode"), s.form_of(c, "PreviousNode")), (vec![c, a, b], Some(c), None));
+        // Ветка переезжает вместе с узлами в другое событие, узел квестов внутрь другого не ложится.
+        s.graft(branch, Some(other), None).unwrap();
+        assert_eq!((line(&s, ev), line(&s, other), line(&s, branch).len()), (vec![], vec![branch], 3));
+        assert!(s.graft(a, Some(b), None).is_err() && s.graft(a, None, None).is_err() && s.graft(ev, Some(other), None).is_err() && s.graft(branch, Some(a), None).is_err());
+        assert!(s.sprout(*b"SMEN", "NewEvent", None, None).is_err() && s.sprout(*b"SMQN", "Lost", None, None).is_err());
+        s.remove(&[a]).unwrap();
+        assert_eq!((line(&s, branch), s.form_of(b, "PreviousNode")), (vec![c, b], Some(c)));
+        assert!(s.grove(*b"SMEN").odd.is_empty());
     }
 }

@@ -1,5 +1,6 @@
 //! Чтение скомпилированных скриптов Papyrus (.pex): имена, родитель и свойства.
 use crate::bsa::Bsa;
+use crate::pexfile::V;
 use anyhow::Result;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -13,8 +14,21 @@ pub struct Prop {
     pub doc: String,
     /// Скрипт, где свойство объявлено.
     pub owner: String,
+    /// Значение, которое стоит в самом скрипте: оно действует, пока у записи своего нет.
+    pub init: V,
 }
 impl Prop {
+    /// Значение из скрипта словами, как его пишут в исходнике; пусто — ничего.
+    pub fn default_text(&self) -> String {
+        match &self.init {
+            V::None => String::new(),
+            V::Id(s) => s.clone(),
+            V::Str(s) => format!("\"{s}\""),
+            V::Int(i) => i.to_string(),
+            V::Float(f) => format!("{f:?}"),
+            V::Bool(b) => if *b { "True" } else { "False" }.into(),
+        }
+    }
     /// Код типа в VMAD.
     pub fn code(&self) -> u8 {
         let (t, arr) = match self.ty.strip_suffix("[]") {
@@ -43,7 +57,10 @@ pub struct Script {
 pub fn parse(b: &[u8]) -> Result<Script> {
     let o = crate::pexfile::read(b)?.object;
     // Значение задаётся только у автоматических свойств с записью.
-    let props = o.props.into_iter().filter(|p| p.flags & 6 == 6).map(|p| Prop { name: p.name, ty: p.ty, doc: p.doc, owner: o.name.clone() }).collect();
+    let props = o.props.into_iter().filter(|p| p.flags & 6 == 6).map(|p| {
+        let init = p.auto_var.as_ref().and_then(|v| o.vars.iter().find(|x| x.name.eq_ignore_ascii_case(v))).map_or(V::None, |v| v.init.clone());
+        Prop { name: p.name, ty: p.ty, doc: p.doc, owner: o.name.clone(), init }
+    }).collect();
     Ok(Script { name: o.name, parent: o.parent, doc: o.doc, props })
 }
 

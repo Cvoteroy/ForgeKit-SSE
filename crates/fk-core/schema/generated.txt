@@ -224,7 +224,7 @@ record ACHR "Размещённый NPC" "Мир" {
   XCLP LinkedReferenceColor "Linked Reference Color" struct { LinkStartColor "Link Start Color" rgba LinkEndColor "Link End Color" rgba }
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XLCN PersistLocation "Постоянная локация" form(LCTN)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
   XHOR Horse "Horse" form(ACHR)
@@ -291,7 +291,7 @@ record PARW "Placed Arrow" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -314,7 +314,7 @@ record PBAR "Placed Barrier" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -337,7 +337,7 @@ record PBEA "Placed Beam" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -360,7 +360,7 @@ record PCON "Placed Cone/Voice" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -383,7 +383,7 @@ record PFLA "Placed Flame" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -406,7 +406,7 @@ record PGRE "Placed Projectile" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -429,7 +429,7 @@ record PHZD "Placed Hazard" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -452,7 +452,7 @@ record PMIS "Placed Missile" "Мир" {
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   XIS2 IgnoredBySandbox "Игнорируется песочницей" marker
   XLRT LocationRefType "Типы в локации" form(LCRT)
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   XSCL Scale "Масштаб" f32
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -529,12 +529,12 @@ record DOOR "Дверь" "Мир" {
 }
 record EFSH "Шейдеры эффектов" "Эффекты и вид" {
   EDID EditorID "EditorID" zstr
-  ICON FillTexture "Fill Texture" zstr
-  ICO2 ParticleShaderTexture "Particle Shader Texture" zstr
-  NAM7 HolesTexture "Holes Texture" zstr
-  NAM8 MembranePaletteTexture "Membrane Palette Texture" zstr
-  NAM9 ParticlePaletteTexture "Particle Palette Texture" zstr
-  DATA! DATA "Данные" struct { FlagsUnused "Flags (Unused)" flags(u8,X16) _ bytes(3) MembraneShaderSourceBlendMode "Membrane Shader - Source Blend Mode" enum(u32,X17) MembraneShaderBlendOperation "Membrane Shader - Blend Operation" enum(u32,X18) MembraneShaderZTestFunction "Membrane Shader - Z Test Function" enum(u32,X19) FillTextureEffectColorKey1 "Fill/Texture Effect - Color Key 1" rgba FillTextureEffectAlphaFadeInTime "Fill/Texture Effect - Alpha Fade In Time" f32 FillTextureEffectFullAlphaTime "Fill/Texture Effect - Full Alpha Time" f32 FillTextureEffectAlphaFadeOutTime "Fill/Texture Effect - Alpha Fade Out Time" f32 FillTextureEffectPersistentAlphaRatio "Fill/Texture Effect - Persistent Alpha Ratio" f32 FillTextureEffectAlphaPulseAmplitude "Fill/Texture Effect - Alpha Pulse Amplitude" f32 FillTextureEffectAlphaPulseFrequency "Fill/Texture Effect - Alpha Pulse Frequency" f32 FillTextureEffectTextureAnimationSpeedU "Fill/Texture Effect - Texture Animation Speed (U)" f32 FillTextureEffectTextureAnimationSpeedV "Fill/Texture Effect - Texture Animation Speed (V)" f32 EdgeEffectFallOff "Edge Effect - Fall Off" f32 EdgeEffectColor "Edge Effect - Color" rgba EdgeEffectAlphaFadeInTime "Edge Effect - Alpha Fade In Time" f32 EdgeEffectFullAlphaTime "Edge Effect - Full Alpha Time" f32 EdgeEffectAlphaFadeOutTime "Edge Effect - Alpha Fade Out Time" f32 EdgeEffectPersistentAlphaRatio "Edge Effect - Persistent Alpha Ratio" f32 EdgeEffectAlphaPulseAmplitude "Edge Effect - Alpha Pulse Amplitude" f32 EdgeEffectAlphaPulseFrequency "Edge Effect - Alpha Pulse Frequency" f32 FillTextureEffectFullAlphaRatio "Fill/Texture Effect - Full Alpha Ratio" f32 EdgeEffectFullAlphaRatio "Edge Effect - Full Alpha Ratio" f32 MembraneShaderDestBlendMode "Membrane Shader - Dest Blend Mode" enum(u32,X17) ParticleShaderSourceBlendMode "Particle Shader - Source Blend Mode" enum(u32,X17) ParticleShaderBlendOperation "Particle Shader - Blend Operation" enum(u32,X18) ParticleShaderZTestFunction "Particle Shader - Z Test Function" enum(u32,X19) ParticleShaderDestBlendMode "Particle Shader - Dest Blend Mode" enum(u32,X17) ParticleShaderParticleBirthRampUpTime "Particle Shader - Particle Birth Ramp Up Time" f32 ParticleShaderFullParticleBirthTime "Particle Shader - Full Particle Birth Time" f32 ParticleShaderParticleBirthRampDownTime "Particle Shader - Particle Birth Ramp Down Time" f32 ParticleShaderFullParticleBirthRatio "Particle Shader - Full Particle Birth Ratio" f32 ParticleShaderPersistantParticleCount "Particle Shader - Persistant Particle Count" f32 ParticleShaderParticleLifetime "Particle Shader - Particle Lifetime" f32 ParticleShaderParticleLifetime2 "Particle Shader - Particle Lifetime +/-" f32 ParticleShaderInitialSpeedAlongNormal "Particle Shader - Initial Speed Along Normal" f32 ParticleShaderAccelerationAlongNormal "Particle Shader - Acceleration Along Normal" f32 ParticleShaderInitialVelocity1 "Particle Shader - Initial Velocity #1" f32 ParticleShaderInitialVelocity2 "Particle Shader - Initial Velocity #2" f32 ParticleShaderInitialVelocity3 "Particle Shader - Initial Velocity #3" f32 ParticleShaderAcceleration1 "Particle Shader - Acceleration #1" f32 ParticleShaderAcceleration2 "Particle Shader - Acceleration #2" f32 ParticleShaderAcceleration3 "Particle Shader - Acceleration #3" f32 ParticleShaderScaleKey1 "Particle Shader - Scale Key 1" f32 ParticleShaderScaleKey2 "Particle Shader - Scale Key 2" f32 ParticleShaderScaleKey1Time "Particle Shader - Scale Key 1 Time" f32 ParticleShaderScaleKey2Time "Particle Shader - Scale Key 2 Time" f32 ColorKey1Color "Color Key 1 - Color" rgba ColorKey2Color "Color Key 2 - Color" rgba ColorKey3Color "Color Key 3 - Color" rgba ColorKey1ColorAlpha "Color Key 1 - Color Alpha" f32 ColorKey2ColorAlpha "Color Key 2 - Color Alpha" f32 ColorKey3ColorAlpha "Color Key 3 - Color Alpha" f32 ColorKey1ColorKeyTime "Color Key 1 - Color Key Time" f32 ColorKey2ColorKeyTime "Color Key 2 - Color Key Time" f32 ColorKey3ColorKeyTime "Color Key 3 - Color Key Time" f32 ParticleShaderInitialSpeedAlongNormal2 "Particle Shader - Initial Speed Along Normal +/-" f32 ParticleShaderInitialRotationDeg "Particle Shader - Initial Rotation (deg)" f32 ParticleShaderInitialRotationDeg2 "Particle Shader - Initial Rotation (deg) +/-" f32 ParticleShaderRotationSpeedDegSec "Particle Shader - Rotation Speed (deg/sec)" f32 ParticleShaderRotationSpeedDegSec2 "Particle Shader - Rotation Speed (deg/sec) +/-" f32 AddonModels "Addon Models" form(DEBR) HolesStartTime "Holes - Start Time" f32 HolesEndTime "Holes - End Time" f32 HolesStartVal "Holes - Start Val" f32 HolesEndVal "Holes - End Val" f32 EdgeWidthAlphaUnits "Edge Width (alpha units)" f32 EdgeColor "Edge Color" rgba ExplosionWindSpeed "Explosion Wind Speed" f32 TextureCountU "Texture Count U" u32 TextureCountV "Texture Count V" u32 AddonModelsFadeInTime "Addon Models - Fade In Time" f32 AddonModelsFadeOutTime "Addon Models - Fade Out Time" f32 AddonModelsScaleStart "Addon Models - Scale Start" f32 AddonModelsScaleEnd "Addon Models - Scale End" f32 AddonModelsScaleInTime "Addon Models - Scale In Time" f32 AddonModelsScaleOutTime "Addon Models - Scale Out Time" f32 AmbientSound "Ambient Sound" vunion(37) { 0: form(SOUN) 1: form(SNDR) } FillTextureEffectColorKey2 "Fill/Texture Effect - Color Key 2" rgba FillTextureEffectColorKey3 "Fill/Texture Effect - Color Key 3" rgba FillTextureEffectColorKeyScaleTime "Fill/Texture Effect - Color Key Scale/Time" struct { ColorKey1Scale "Color Key 1 - Scale" f32 ColorKey2Scale "Color Key 2 - Scale" f32 ColorKey3Scale "Color Key 3 - Scale" f32 ColorKey1Time "Color Key 1 - Time" f32 ColorKey2Time "Color Key 2 - Time" f32 ColorKey3Time "Color Key 3 - Time" f32 } ColorScale "Color Scale" f32 BirthPositionOffset "Birth Position Offset" f32 BirthPositionOffsetRange "Birth Position Offset Range +/-" f32 ParticleShaderAnimated "Particle Shader Animated" struct { StartFrame "Start Frame" u32 StartFrameVariation "Start Frame Variation" u32 EndFrame "End Frame" u32 LoopStartFrame "Loop Start Frame" u32 LoopStartVariation "Loop Start Variation" u32 FrameCount "Frame Count" u32 FrameCountVariation "Frame Count Variation" u32 } Flags "Флаги" flags(u32,X20) FillTextureEffectTextureScaleU "Fill/Texture Effect - Texture Scale (U)" f32 FillTextureEffectTextureScaleV "Fill/Texture Effect - Texture Scale (V)" f32 SceneGraphEmitDepthLimitUnused "Scene Graph Emit Depth Limit (unused)" u16 _ bytes(2) }
+  ICON! FillTexture "Fill Texture" zstr
+  ICO2! ParticleShaderTexture "Particle Shader Texture" zstr
+  NAM7! HolesTexture "Holes Texture" zstr
+  NAM8! MembranePaletteTexture "Membrane Palette Texture" zstr
+  NAM9! ParticlePaletteTexture "Particle Palette Texture" zstr
+  DATA! DATA "Данные" struct { FlagsUnused "Flags (Unused)" flags(u8,X16) _ bytes(3) MembraneShaderSourceBlendMode "Membrane Shader - Source Blend Mode" enum(u32,X17)=5 MembraneShaderBlendOperation "Membrane Shader - Blend Operation" enum(u32,X18)=1 MembraneShaderZTestFunction "Membrane Shader - Z Test Function" enum(u32,X19)=3 FillTextureEffectColorKey1 "Fill/Texture Effect - Color Key 1" rgba FillTextureEffectAlphaFadeInTime "Fill/Texture Effect - Alpha Fade In Time" f32 FillTextureEffectFullAlphaTime "Fill/Texture Effect - Full Alpha Time" f32 FillTextureEffectAlphaFadeOutTime "Fill/Texture Effect - Alpha Fade Out Time" f32 FillTextureEffectPersistentAlphaRatio "Fill/Texture Effect - Persistent Alpha Ratio" f32 FillTextureEffectAlphaPulseAmplitude "Fill/Texture Effect - Alpha Pulse Amplitude" f32 FillTextureEffectAlphaPulseFrequency "Fill/Texture Effect - Alpha Pulse Frequency" f32 FillTextureEffectTextureAnimationSpeedU "Fill/Texture Effect - Texture Animation Speed (U)" f32 FillTextureEffectTextureAnimationSpeedV "Fill/Texture Effect - Texture Animation Speed (V)" f32 EdgeEffectFallOff "Edge Effect - Fall Off" f32 EdgeEffectColor "Edge Effect - Color" rgba EdgeEffectAlphaFadeInTime "Edge Effect - Alpha Fade In Time" f32 EdgeEffectFullAlphaTime "Edge Effect - Full Alpha Time" f32 EdgeEffectAlphaFadeOutTime "Edge Effect - Alpha Fade Out Time" f32 EdgeEffectPersistentAlphaRatio "Edge Effect - Persistent Alpha Ratio" f32 EdgeEffectAlphaPulseAmplitude "Edge Effect - Alpha Pulse Amplitude" f32 EdgeEffectAlphaPulseFrequency "Edge Effect - Alpha Pulse Frequency" f32 FillTextureEffectFullAlphaRatio "Fill/Texture Effect - Full Alpha Ratio" f32 EdgeEffectFullAlphaRatio "Edge Effect - Full Alpha Ratio" f32 MembraneShaderDestBlendMode "Membrane Shader - Dest Blend Mode" enum(u32,X17)=6 ParticleShaderSourceBlendMode "Particle Shader - Source Blend Mode" enum(u32,X17)=5 ParticleShaderBlendOperation "Particle Shader - Blend Operation" enum(u32,X18)=1 ParticleShaderZTestFunction "Particle Shader - Z Test Function" enum(u32,X19)=4 ParticleShaderDestBlendMode "Particle Shader - Dest Blend Mode" enum(u32,X17)=6 ParticleShaderParticleBirthRampUpTime "Particle Shader - Particle Birth Ramp Up Time" f32 ParticleShaderFullParticleBirthTime "Particle Shader - Full Particle Birth Time" f32 ParticleShaderParticleBirthRampDownTime "Particle Shader - Particle Birth Ramp Down Time" f32 ParticleShaderFullParticleBirthRatio "Particle Shader - Full Particle Birth Ratio" f32 ParticleShaderPersistantParticleCount "Particle Shader - Persistant Particle Count" f32 ParticleShaderParticleLifetime "Particle Shader - Particle Lifetime" f32 ParticleShaderParticleLifetime2 "Particle Shader - Particle Lifetime +/-" f32 ParticleShaderInitialSpeedAlongNormal "Particle Shader - Initial Speed Along Normal" f32 ParticleShaderAccelerationAlongNormal "Particle Shader - Acceleration Along Normal" f32 ParticleShaderInitialVelocity1 "Particle Shader - Initial Velocity #1" f32 ParticleShaderInitialVelocity2 "Particle Shader - Initial Velocity #2" f32 ParticleShaderInitialVelocity3 "Particle Shader - Initial Velocity #3" f32 ParticleShaderAcceleration1 "Particle Shader - Acceleration #1" f32 ParticleShaderAcceleration2 "Particle Shader - Acceleration #2" f32 ParticleShaderAcceleration3 "Particle Shader - Acceleration #3" f32 ParticleShaderScaleKey1 "Particle Shader - Scale Key 1" f32 ParticleShaderScaleKey2 "Particle Shader - Scale Key 2" f32 ParticleShaderScaleKey1Time "Particle Shader - Scale Key 1 Time" f32 ParticleShaderScaleKey2Time "Particle Shader - Scale Key 2 Time" f32 ColorKey1Color "Color Key 1 - Color" rgba ColorKey2Color "Color Key 2 - Color" rgba ColorKey3Color "Color Key 3 - Color" rgba ColorKey1ColorAlpha "Color Key 1 - Color Alpha" f32 ColorKey2ColorAlpha "Color Key 2 - Color Alpha" f32 ColorKey3ColorAlpha "Color Key 3 - Color Alpha" f32 ColorKey1ColorKeyTime "Color Key 1 - Color Key Time" f32 ColorKey2ColorKeyTime "Color Key 2 - Color Key Time" f32 ColorKey3ColorKeyTime "Color Key 3 - Color Key Time" f32 ParticleShaderInitialSpeedAlongNormal2 "Particle Shader - Initial Speed Along Normal +/-" f32 ParticleShaderInitialRotationDeg "Particle Shader - Initial Rotation (deg)" f32 ParticleShaderInitialRotationDeg2 "Particle Shader - Initial Rotation (deg) +/-" f32 ParticleShaderRotationSpeedDegSec "Particle Shader - Rotation Speed (deg/sec)" f32 ParticleShaderRotationSpeedDegSec2 "Particle Shader - Rotation Speed (deg/sec) +/-" f32 AddonModels "Addon Models" form(DEBR) HolesStartTime "Holes - Start Time" f32 HolesEndTime "Holes - End Time" f32 HolesStartVal "Holes - Start Val" f32 HolesEndVal "Holes - End Val" f32 EdgeWidthAlphaUnits "Edge Width (alpha units)" f32 EdgeColor "Edge Color" rgba ExplosionWindSpeed "Explosion Wind Speed" f32 TextureCountU "Texture Count U" u32=1 TextureCountV "Texture Count V" u32=1 AddonModelsFadeInTime "Addon Models - Fade In Time" f32 AddonModelsFadeOutTime "Addon Models - Fade Out Time" f32 AddonModelsScaleStart "Addon Models - Scale Start" f32 AddonModelsScaleEnd "Addon Models - Scale End" f32 AddonModelsScaleInTime "Addon Models - Scale In Time" f32 AddonModelsScaleOutTime "Addon Models - Scale Out Time" f32 AmbientSound "Ambient Sound" vunion(37) { 0: form(SOUN) 1: form(SNDR) } FillTextureEffectColorKey2 "Fill/Texture Effect - Color Key 2" rgba FillTextureEffectColorKey3 "Fill/Texture Effect - Color Key 3" rgba FillTextureEffectColorKeyScaleTime "Fill/Texture Effect - Color Key Scale/Time" struct { ColorKey1Scale "Color Key 1 - Scale" f32 ColorKey2Scale "Color Key 2 - Scale" f32 ColorKey3Scale "Color Key 3 - Scale" f32 ColorKey1Time "Color Key 1 - Time" f32 ColorKey2Time "Color Key 2 - Time" f32 ColorKey3Time "Color Key 3 - Time" f32 } ColorScale "Color Scale" f32 BirthPositionOffset "Birth Position Offset" f32 BirthPositionOffsetRange "Birth Position Offset Range +/-" f32 ParticleShaderAnimated "Particle Shader Animated" struct { StartFrame "Start Frame" u32 StartFrameVariation "Start Frame Variation" u32 EndFrame "End Frame" u32 LoopStartFrame "Loop Start Frame" u32 LoopStartVariation "Loop Start Variation" u32 FrameCount "Frame Count" u32 FrameCountVariation "Frame Count Variation" u32 } Flags "Флаги" flags(u32,X20) FillTextureEffectTextureScaleU "Fill/Texture Effect - Texture Scale (U)" f32 FillTextureEffectTextureScaleV "Fill/Texture Effect - Texture Scale (V)" f32 SceneGraphEmitDepthLimitUnused "Scene Graph Emit Depth Limit (unused)" u16 _ bytes(2) }
 }
 record EYES "Глаза" "Персонажи" {
   EDID EditorID "EditorID" zstr
@@ -554,7 +554,7 @@ record FURN "Мебель" "Мир" {
   FNAM Flags "Флаги" flags(u16,X22)
   KNAM InteractionKeyword "Interaction Keyword" form(KYWD)
   MNAM ActiveMarkersFlags "Active Markers / Flags" flags(u32,X23)
-  WBDT WorkbenchData "Верстак" struct { BenchType "Тип верстака" enum(u8,X24) UsesSkill "Использует навык" enum(i8,X25) }
+  WBDT WorkbenchData "Верстак" struct { BenchType "Тип верстака" enum(u8,X24) UsesSkill "Использует навык" enum(i8,X25)=-1 }
   NAM1 AssociatedSpell "Связанное заклинание" form(SPEL)
   repeat Markers "Маркеры" {
     ENAM! MarkerIndex "Номер маркера" u32
@@ -566,11 +566,11 @@ record FURN "Мебель" "Мир" {
 }
 record LCRT "Типы в локациях" "Мир" {
   EDID EditorID "EditorID" zstr
-  CNAM! CNAM "CNAM" rgba
+  CNAM! CNAM "Цвет" rgba
 }
 record AACT "Действия" "Служебные" {
   EDID EditorID "EditorID" zstr
-  CNAM! CNAM "CNAM" rgba
+  CNAM! CNAM "Цвет" rgba
 }
 record TXST "Набор текстур" "Эффекты и вид" {
   EDID EditorID "EditorID" zstr
@@ -654,7 +654,7 @@ record IMGS "Image Space" "Эффекты и вид" {
   HNAM HDR "HDR" struct { EyeAdaptSpeed "Eye Adapt Speed" f32 BloomBlurRadius "Bloom Blur Radius" f32 BloomThreshold "Bloom Threshold" f32 BloomScale "Bloom Scale" f32 ReceiveBloomThreshold "Receive Bloom Threshold" f32 White "White" f32 SunlightScale "Sunlight Scale" f32 SkyScale "Sky Scale" f32 EyeAdaptStrength "Eye Adapt Strength" f32 }
   CNAM Cinematic "Cinematic" struct { Saturation "Saturation" f32 Brightness "Brightness" f32 Contrast "Contrast" f32 }
   TNAM Tint "Tint" struct { Amount "Amount" f32 Color "Цвет" struct { Red "Красный" f32=0 Green "Зелёный" f32=0 Blue "Синий" f32=0 } }
-  DNAM DepthOfField "Depth of Field" struct { Strength "Strength" f32 Distance "Distance" f32 Range "Range" f32 _ bytes(2) SkyBlurRadius "Sky / Blur Radius" enum(u16,X38) }
+  DNAM DepthOfField "Depth of Field" struct { Strength "Strength" f32 Distance "Distance" f32 Range "Range" f32 _ bytes(2) SkyBlurRadius "Sky / Blur Radius" enum(u16,X38)=16384 }
 }
 record IMAD "Модификаторы Image Space" "Эффекты и вид" {
   EDID! EditorID "EditorID" zstr
@@ -736,7 +736,7 @@ record ADDN "Узлы-дополнения" "Мир" {
   use Model
   DATA! Index "Индекс" u32
   SNAM Sound "Звук" form(SNDR)
-  DNAM! Data "Данные" struct { MasterParticleSystemCap "Master Particle System Cap" u16 Flags "Флаги" enum(u16,X42) }
+  DNAM! Data "Данные" struct { MasterParticleSystemCap "Master Particle System Cap" u16 Flags "Флаги" enum(u16,X42)=1 }
 }
 record AVIF "Навыки и параметры" "Персонажи" {
   EDID EditorID "EditorID" zstr
@@ -829,7 +829,7 @@ record LCTN "Локация" "Мир" {
   MNAM WorldLocationMarkerRef "Маркер на карте" form(REFR,ACHR)
   RNAM WorldLocationRadius "Радиус на карте" f32
   NAM0 HorseMarkerRef "Маркер лошади" form(REFR)
-  CNAM CNAM "CNAM" rgba
+  CNAM CNAM "Цвет" rgba
 }
 record MESG "Сообщения" "Квесты и диалоги" {
   EDID EditorID "EditorID" zstr
@@ -876,8 +876,8 @@ record SMBN "Менеджер сюжетов: ветки" "Квесты и ди�
   SNAM PreviousNode "Предыдущий узел" form(SMQN,SMBN,SMEN)
   CITC! ConditionCount "Число условий" u32
   repeat Conditions "Условия" { use CondItems }
-  DNAM Flags "Флаги" flags(u32,X58)
-  XNAM MaxConcurrentQuests "Макс. одновременных квестов" u32
+  DNAM! Flags "Флаги" flags(u32,X58)
+  XNAM! MaxConcurrentQuests "Макс. одновременных квестов" u32
 }
 record SMQN "Менеджер сюжетов: квесты" "Квесты и диалоги" {
   EDID EditorID "EditorID" zstr
@@ -885,8 +885,8 @@ record SMQN "Менеджер сюжетов: квесты" "Квесты и д�
   SNAM PreviousNode "Предыдущий узел" form(SMQN,SMBN,SMEN)
   CITC! ConditionCount "Число условий" u32
   repeat Conditions "Условия" { use CondItems }
-  DNAM Flags "Флаги" flags(u32,X59)
-  XNAM MaxConcurrentQuests "Макс. одновременных квестов" u32
+  DNAM! Flags "Флаги" flags(u32,X59)
+  XNAM! MaxConcurrentQuests "Макс. одновременных квестов" u32
   MNAM NumQuestsToRun "Запускать квестов" u32
   repeat Quests "Квесты" count QNAM:u32 {
     NNAM! Quest "Квест" form(QUST)
@@ -907,13 +907,13 @@ record SMEN "Менеджер сюжетов: события" "Квесты и �
 record DLBR "Ветки диалогов" "Квесты и диалоги" {
   EDID EditorID "EditorID" zstr
   QNAM! Quest "Квест" form(QUST)
-  TNAM Category "Категория" enum(u32,X61)
+  TNAM! Category "Категория" enum(u32,X61)
   DNAM Flags "Флаги" flags(u32,X62)
   SNAM! StartingTopic "Начальная тема" form(DIAL)
 }
 record MUST "Музыкальные дорожки" "Звук" {
   EDID EditorID "EditorID" zstr
-  CNAM! TrackType "Track Type" enum(u32,X63)
+  CNAM! TrackType "Track Type" enum(u32,X63)=1859641416
   FLTV Duration "Duration" f32
   DNAM FadeOut "Fade-Out" f32
   ANAM TrackFileName "Track FileName" zstr
@@ -934,7 +934,7 @@ record DLVW "Виды диалогов" "Квесты и диалоги" {
 }
 record RELA "Отношения" "Персонажи" {
   EDID EditorID "EditorID" zstr
-  DATA Data "Данные" struct { Parent "Родитель" form(NPC_) Child "Ребёнок" form(NPC_) Rank "Ранг" enum(u16,X65) _ bytes(1) Flags "Флаги" flags(u8,X66) AssociationType "Тип связи" form(ASTP) }
+  DATA! Data "Данные" struct { Parent "Родитель" form(NPC_) Child "Ребёнок" form(NPC_) Rank "Ранг" enum(u16,X65) _ bytes(1) Flags "Флаги" flags(u8,X66) AssociationType "Тип связи" form(ASTP) }
 }
 record SCEN "Сцены" "Квесты и диалоги" {
   EDID EditorID "EditorID" zstr
@@ -967,7 +967,7 @@ record SCEN "Сцены" "Квесты и диалоги" {
   }
   repeat Actions "Действия" {
     ANAM! Type "Тип" enum(u16,X70)
-    NAM0 Name "Имя" zstr
+    NAM0! Name "Имя" zstr
     ALID! ActorID "Номер алиаса актёра" i32=-1
     LNAM Unknown "Unknown" bytes
     INAM! Index "Индекс" u32
@@ -1004,7 +1004,7 @@ record SCEN "Сцены" "Квесты и диалоги" {
   SCRO Unused10 "Unused" form()
   PNAM! ParentQuest "Квест-владелец" form(QUST)
   INAM! LastActionIndex "Номер последнего действия" u32
-  VNAM ActorBehaviorSettings "Поведение актёров" struct { Death "Смерть" enum(u32,X73) Combat "Бой" enum(u32,X74) Dialogue "Диалог" enum(u32,X74) ObserveCombat "Наблюдение боя" enum(u32,X74) }
+  VNAM! ActorBehaviorSettings "Поведение актёров" struct { Death "Смерть" enum(u32,X73)=3 Combat "Бой" enum(u32,X74)=3 Dialogue "Диалог" enum(u32,X74)=3 ObserveCombat "Наблюдение боя" enum(u32,X74)=3 }
   repeat Conditions "Условия" { use CondItems }
 }
 record ASTP "Тип связи" "Персонажи" {
@@ -1042,8 +1042,8 @@ record SNDR "Описания звуков" "Звук" {
   ONAM OutputModel "Модель вывода" form(SOPM)
   FNAM Flags "Флаги" flags(u32,X78)
   repeat Conditions "Условия" { use CondItems }
-  LNAM Values "Значения" struct { _ bytes(1) Looping "Повтор" enum(u8,X79) _ bytes(1) RumbleSendValueSmall7Big716 "Rumble Send Value = (Small / 7) + ((Big / 7) * 16)" u8 }
-  BNAM Values2 "Значения" struct { FrequencyShift "% Frequency Shift" i8 FrequencyVariance "% Frequency Variance" i8 Priority "Приоритет" u8 DbVariance "db Variance" u8 StaticAttenuationDb "Static Attenuation (db)" div(u16,100) }
+  LNAM! Values "Значения" struct { _ bytes(1) Looping "Повтор" enum(u8,X79) _ bytes(1) RumbleSendValueSmall7Big716 "Rumble Send Value = (Small / 7) + ((Big / 7) * 16)" u8 }
+  BNAM! Values2 "Значения" struct { FrequencyShift "% Frequency Shift" i8 FrequencyVariance "% Frequency Variance" i8 Priority "Приоритет" u8=128 DbVariance "db Variance" u8 StaticAttenuationDb "Static Attenuation (db)" div(u16,100) }
 }
 record DUAL "Двойной каст" "Эффекты и вид" {
   EDID EditorID "EditorID" zstr
@@ -1081,7 +1081,7 @@ record COLL "Слои столкновений" "Эффекты и вид" {
 record CLFM "Цвет" "Персонажи" {
   EDID EditorID "EditorID" zstr
   FULL Name "Имя" lstr
-  CNAM! CNAM "CNAM" rgba
+  CNAM! CNAM "Цвет" rgba
   FNAM! Playable "Доступен игроку" enum(u32,X4)
 }
 record REVB "Реверберация" "Звук" {
@@ -1097,7 +1097,7 @@ record GRAS "Трава" "Мир" {
 record IDLE "Анимации (idle)" "Квесты и диалоги" {
   EDID EditorID "EditorID" zstr
   repeat Conditions "Условия" { use CondItems }
-  DNAM FileName "Имя файла" zstr
+  DNAM! FileName "Имя файла" zstr
   ENAM AnimationEvent "Событие анимации" zstr
   ANAM! Animations "Анимации" struct { Parent "Родитель" form(AACT,IDLE) Previous "Предыдущая" form(AACT,IDLE) }
   DATA! DataUnused "Data (unused)" struct { LoopingSecondsBoth255Forever "Looping seconds (both 255 forever)" struct { Min "Мин." u8 Max "Макс." u8 } Flags "Флаги" flags(u8,X87) AnimationGroupSection "Animation Group Section" u8 ReplayDelay "Replay Delay" u16 }
@@ -1311,7 +1311,7 @@ record QUST "Квест" "Квесты и диалоги" {
     each ALSP AliasSpells "Заклинания алиаса" form(SPEL)
     each ALFC AliasFactions "Фракции алиаса" form(FACT)
     each ALPC AliasPackageData "Пакеты алиаса" form(PACK)
-    VTCK VoiceTypes "Типы голосов" form(FLST,NPC_)
+    VTCK! VoiceTypes "Типы голосов" form(FLST,NPC_)
     ALED! AliasEnd "Конец алиаса" marker
   }
   repeat LocationAlias "Алиасы-локации" {
@@ -1343,7 +1343,7 @@ record RACE "Расы" "Персонажи" {
   each SPLO ActorEffects "Способности расы" form(SPEL,SHOU,LVSP) count SPCT:u32
   WNAM Skin "Кожа" form(ARMO)
   BOD2! BipedBodyTemplate "Слоты тела" struct { FirstPersonFlags "Слоты тела" flags(u32,X118) ArmorType "Тип брони" enum(u32,X119) }
-  BODT! BodyTemplate "Слоты тела (старый формат)" struct { FirstPersonFlags "Слоты тела" flags(u32,X118) GeneralFlags "Общие флаги" flags(u8,X120) _ bytes(3) ArmorType "Тип брони" enum(u32,X119) }
+  BODT BodyTemplate "Слоты тела (старый формат)" struct { FirstPersonFlags "Слоты тела" flags(u32,X118) GeneralFlags "Общие флаги" flags(u8,X120) _ bytes(3) ArmorType "Тип брони" enum(u32,X119) }
   use Kw
   DATA! DATA "Данные" struct { SkillBoosts "Бонусы навыков" narray(7,struct { Skill "Навык" i8 Boost "Бонус" i8 }) _ bytes(2) MaleHeight "Рост (муж.)" f32 FemaleHeight "Рост (жен.)" f32 MaleWeight "Вес (муж.)" f32 FemaleWeight "Вес (жен.)" f32 Flags "Флаги" flags(u32,X121) StartingHealth "Начальное здоровье" f32 StartingMagicka "Начальная магия" f32 StartingStamina "Начальный запас сил" f32 BaseCarryWeight "Базовый переносимый вес" f32 BaseMass "Масса" f32 AccelerationRate "Ускорение" f32 DecelerationRate "Замедление" f32 Size "Размер" enum(u32,X122) HeadBipedObject "Head Biped Object" enum(i32,X123) HairBipedObject "Hair Biped Object" enum(i32,X123) InjuredHealthPct "Порог ранения" f32 ShieldBipedObject "Shield Biped Object" enum(i32,X123) HealthRegen "Восстановление здоровья" f32 MagickaRegen "Восстановление магии" f32 StaminaRegen "Восстановление запаса сил" f32 UnarmedDamage "Урон без оружия" f32 UnarmedReach "Досягаемость без оружия" f32 BodyBipedObject "Body Biped Object" enum(i32,X123) AimAngleTolerance "Aim Angle Tolerance" f32 FlightRadius "Flight Radius" f32 AngularAccelerationRate "Angular Acceleration Rate" f32 AngularTolerance "Angular Tolerance" f32 Flags2 "Flags 2" flags(u32,X124) MountData "Mount Data" struct { MountOffsetX "Mount Offset X" f32=-63.479 MountOffsetY "Mount Offset Y" f32 MountOffsetZ "Mount Offset Z" f32 DismountOffsetX "Dismount Offset X" f32=-50.0 DismountOffsetY "Dismount Offset Y" f32 DismountOffsetZ "Dismount Offset Z" f32=65.0 MountCameraOffsetX "Mount Camera Offset X" f32 MountCameraOffsetY "Mount Camera Offset Y" f32=-300.0 MountCameraOffsetZ "Mount Camera Offset Z" f32 } }
   MNAM! MaleMarker "Male Marker" marker
@@ -1353,7 +1353,7 @@ record RACE "Расы" "Персонажи" {
   ANAM FemaleSkeletalModel "Женский скелет" zstr
   MODT ModelInformation2 "Данные модели" bytes
   NAM2 MarkerNAM21 "Marker NAM2 #1" marker
-  each MTNM MovementTypeNames "Movement Type Names" bytes(4)
+  each MTNM MovementTypeNames "Коды движений" chars(4)
   VTCK Voices "Голоса" struct { Male "Мужской" form(VTYP) Female "Женский" form(VTYP) }
   DNAM DecapitateArmors "Броня обезглавливания" struct { Male "Мужской" form(ARMO) Female "Женский" form(ARMO) }
   HCLF DefaultHairColors "Цвета волос по умолчанию" struct { Male "Мужской" form(CLFM) Female "Женский" form(CLFM) }
@@ -1643,9 +1643,9 @@ record REFR "Размещённый объект" "Мир" {
   each XLTW LitWater "Lit Water" form(REFR)
   XEMI Emittance "Emittance" form(LIGH,REGN)
   XLIG LightData "Данные света" struct { FOV90 "FOV 90+/-" f32 Fade135 "Fade 1.35+/-" f32 EndDistanceCap "End Distance Cap" f32 ShadowDepthBias "Shadow Depth Bias" f32 _ bytes(4) }
-  XALP Alpha "Alpha" struct { Cutoff "Cutoff" u8 Base "Базовый объект" u8 }
+  XALP Alpha "Прозрачность" struct { Cutoff "Порог" u8 Base "Исходное значение" u8 }
   XTEL TeleportDestination "Куда ведёт дверь" struct { Door "Дверь" form(REFR) PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } } NoAlarm "Без тревоги" enum(u32,X4) }
-  XTNM TeleportMessageBox "Teleport Message Box" form(MESG)
+  XTNM TeleportMessageBox "Название места за дверью" form(MESG)
   XMBR MultiBoundReference "MultiBound Reference" form(REFR)
   section WaterCurrentVelocities "Water Current Velocities" {
     XWCN! VelocityCount "Velocity Count" u32
@@ -1669,8 +1669,8 @@ record REFR "Размещённый объект" "Мир" {
   XLIB LeveledItemBaseObject "Leveled Item Base Object" form(LVLI)
   XLCM LevelModifier "Level Modifier" enum(i32,X3)
   XLCN PersistLocation "Постоянная локация" form(LCTN)
-  XTRI CollisionLayer "Слои столкновений" u32
-  XLOC LockData "Замок" struct { Level "Уровень" enum(u8,X135) _ bytes(3) Key "Ключ" form(KEYM) Flags "Флаги" flags(u8,X136) _ bytes(3) _ bytes(8) }
+  XTRI CollisionLayer "Слой столкновений" u32
+  XLOC LockData "Замок" struct { Level "Уровень" enum(u8,X135)=1 _ bytes(3) Key "Ключ" form(KEYM) Flags "Флаги" flags(u8,X136) _ bytes(3) _ bytes(8) }
   XEZN EncounterZone "Зона столкновений" form(ECZN)
   XNDP NavmeshDoorLink "Navmesh Door Link" struct { Navmesh "Навмеш" form(NAVM) Triangle "Triangle" i16 _ bytes(2) }
   XLRT LocationRefType "Типы в локации" form(LCRT)
@@ -1679,7 +1679,7 @@ record REFR "Размещённый объект" "Мир" {
   XRNK FactionRank "Ранг фракции" i32
   XCNT ItemCount "Количество" i32
   XCHG Charge "Заряд" f32
-  XLRL LocationReference "Тип в локации" form(LCRT,LCTN)
+  XLRL LocationReference "Локация объекта" form(LCRT,LCTN)
   XESP EnableParent "Включается вместе с" struct { Reference "Ссылка" form(REFR,ACHR,PGRE,PHZD,PMIS,PARW,PBAR,PBEA,PCON,PFLA) Flags "Флаги" flags(u8,X5) _ bytes(3) }
   each XLKR LinkedReferences "Связанные ссылки" struct { KeywordRef "Ключевое слово/ссылка" form(KYWD,REFR,ACHR,PGRE,PHZD,PMIS,PARW,PBAR,PBEA,PCON,PFLA) Ref "Ссылка" form(REFR,ACHR,PGRE,PHZD,PMIS,PARW,PBAR,PBEA,PCON,PFLA) }
   repeat Patrol "Патруль" {
@@ -1697,7 +1697,7 @@ record REFR "Размещённый объект" "Мир" {
   XMRK MapMarkerData "Маркер карты" marker
   FNAM MapFlags "Map Flags" flags(u8,X138)
   FULL Name "Имя" lstr
-  TNAM TNAM "TNAM" struct { Type "Тип" enum(u8,X139) _ bytes(1) }
+  TNAM TNAM "Вид метки" struct { Type "Тип" enum(u8,X139) _ bytes(1) }
   XATR AttachRef "Attach Ref" form(REFR,PGRE,PHZD,PMIS,PARW,PBAR,PBEA,PCON,PFLA)
   XLOD DistantLODData "Distant LOD Data" narray(3,f32)
   DATA! PositionRotation "Положение и поворот" struct { Position "Положение" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } Rotation "Поворот" struct { X "X" f32 Y "Y" f32 Z "Z" f32 } }
@@ -1711,7 +1711,7 @@ record REGN "Регионы" "Мир" {
     RPLD Points "Points" array(struct { X "X" f32 Y "Y" f32 })
   }
   repeat RegionDataEntries "Region Data Entries" {
-    RDAT! DataHeader "Data Header" struct { Type "Тип" enum(u32,X140) Override "Override" enum(u8,X4) Priority "Приоритет" u8 _ bytes(2) }
+    RDAT! DataHeader "Data Header" struct { Type "Тип" enum(u32,X140)=3 Override "Override" enum(u8,X4) Priority "Приоритет" u8 _ bytes(2) }
     ICON LargeIconFileName "Large Icon FileName" zstr
     MICO SmallIconFileName "Small Icon FileName" zstr
     RDMO Music "Музыка" form(MUSC)
@@ -1734,7 +1734,7 @@ record STAT "Статика" "Мир" {
   use Obnd
   use Model
   DNAM! DirectionMaterial "Direction Material" struct { MaxAngle30120 "Max Angle (30-120)" f32=90 Material "Материал" form(MATO) ConsideredSnow "Considered Snow" enum(u8,X4) _ bytes(3) }
-  MNAM DistantLOD "Distant LOD" struct { Level0 "Level 0" bytes(260) Level1 "Level 1" bytes(260) Level2 "Level 2" bytes(260) Level3 "Level 3" bytes(260) }
+  MNAM DistantLOD "Дальние модели" struct { Level0 "Уровень 0 (подробный)" chars(260) Level1 "Уровень 1" chars(260) Level2 "Уровень 2" chars(260) Level3 "Уровень 3 (грубый)" chars(260) }
 }
 record TREE "Деревья" "Мир" {
   EDID EditorID "EditorID" zstr

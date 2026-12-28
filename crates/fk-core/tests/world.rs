@@ -414,6 +414,11 @@ fn volumes_have_what_the_game_expects() {
     assert!(q.persistent() && q.bound == Some([512.0, 512.0, 256.0]) && q.holds([-100.0, 0.0, 0.0]) && !q.holds([0.0, 0.0, 0.0]));
     s.resize(a, [300.0, 300.0, 100.0]).unwrap();
     assert_eq!(s.placed(a).unwrap().bound, Some([300.0, 300.0, 100.0]), "у комнаты размер записан дважды");
+    // Комнаты заходят друг на друга: у самого портала обе его стороны лежат в меньшей, а чуть дальше они уже разные.
+    s.resize(a, [620.0, 512.0, 256.0]).unwrap();
+    s.resize(b, [616.0, 512.0, 256.0]).unwrap();
+    s.join_rooms(p).unwrap();
+    s.resize(a, [300.0, 300.0, 100.0]).unwrap();
     // Комната больше не достаёт до портала.
     assert!(s.join_rooms(p).is_err() && s.join_rooms(a).is_err());
     let r = again(&mut s, &d);
@@ -438,6 +443,14 @@ fn rooms_and_portals_are_checked_for_gaps() {
     assert!(v.iter().any(|x| x.0 == p && x.1.contains("не соединяет")) && v.iter().filter(|x| x.1.contains("ни один портал")).count() == 2, "{v:?}");
     s.join_rooms(p).unwrap();
     assert!(said(&s).is_empty(), "{:?}", said(&s));
+    // Отъехал на волос или повернулся: CK ругается уже с 0,1.
+    s.move_to(&[(p, side(512.05))]).unwrap();
+    assert!(said(&s).is_empty(), "{:?}", said(&s));
+    s.move_to(&[(p, side(512.5))]).unwrap();
+    let v = said(&s);
+    assert!(v.len() == 2 && v.iter().all(|x| x.0 == p && x.1.contains("не в одной плоскости")), "{v:?}");
+    s.undo().unwrap();
+    s.undo().unwrap();
     // Портал отъехал на 40: снаружи одной комнаты, внутри другой.
     s.move_to(&[(p, side(552.0))]).unwrap();
     let v = said(&s);
@@ -504,6 +517,9 @@ fn links_parents_and_arrivals() {
     s.add_activate_parent(&v[..1], v[2]).unwrap();
     let (_, n) = s.decode_winner(v[0]).unwrap();
     assert_eq!(fk_core::tree::find(&n.nodes, "ActivateParentRefs").unwrap().children.len(), 2);
+    // Признак XAPD стоит у всех таких объектов в модах, сделанных в CK, и прямо перед списком.
+    let order: Vec<_> = s.active.records[&v[0]].subs().unwrap().iter().map(|x| x.sig).filter(|x| x.starts_with(b"XAP")).collect();
+    assert_eq!(order, [*b"XAPD", *b"XAPR", *b"XAPR"]);
     s.set_radius(v[0], 120.0).unwrap();
     s.set_radius(v[0], -20.0).unwrap();
     assert_eq!(s.placed(v[0]).unwrap().radius, Some(-20.0));
@@ -514,6 +530,150 @@ fn links_parents_and_arrivals() {
     s.set_arrival(inner, &here).unwrap();
     let r = again(&mut s, &d);
     assert_eq!(r.placed(outer).unwrap().door, Some((inner, here)));
+}
+
+/// Списки локации: по ним игра находит босса и решает, зачищено ли место. CK ведёт их сам.
+#[test]
+fn locations_list_what_stands_in_them() {
+    let (_t, d) = game();
+    let mut s = new(&d);
+    let form = |p: &str, k: Key| EOp::Set(p.into(), EVal::Form(Some(k)));
+    let (rock, room, world) = (s.resolve("Rock").unwrap(), s.resolve("Room").unwrap(), s.resolve("Land").unwrap());
+    let (boss, chest) = (s.create(*b"LCRT", "Boss").unwrap(), s.create(*b"LCRT", "BossChest").unwrap());
+    let den = s.create(*b"LCTN", "MyDen").unwrap();
+    let hall = s.create_cell("MyHall").unwrap();
+    s.edit(hall, &[form("Location", den)]).unwrap();
+    let v: Vec<Key> = (0..3).map(|i| s.place(rock, Site::Cell(hall), spot(i as f32 * 100.0, 0.0, 0.0)).unwrap()).collect();
+    assert_eq!(s.tend_locations(false).unwrap(), 0, "без типов перечислять нечего");
+    s.edit(v[0], &[form("LocationRefType", boss)]).unwrap();
+    s.edit(v[1], &[form("LocationRefType", chest)]).unwrap();
+    s.set_enable_parent(&v[..1], v[2], true).unwrap();
+    s.set_record_flag(v[1], 0x800, true).unwrap();
+    assert_eq!(s.tend_locations(false).unwrap(), 1);
+    let raw = |s: &Session, k: Key| -> Vec<(String, Vec<u8>)> { s.active.records[&k].subs().unwrap().iter().filter(|x| matches!(&x.sig[..2], b"AC" | b"LC")).map(|x| (fk_core::sig_str(x.sig), x.data.clone())).collect() };
+    let id = |s: &Session, k: Key| s.file_id(k).to_le_bytes();
+    let row = |s: &Session, k: Key, t: Key, c: Key, g: [i16; 2]| [&id(s, t)[..], &id(s, k), &id(s, c), &g[0].to_le_bytes(), &g[1].to_le_bytes()].concat();
+    let inside = [i16::MAX; 2];
+    assert_eq!(raw(&s, den), [
+        ("LCSR".to_string(), [row(&s, v[0], boss, hall, inside), row(&s, v[1], chest, hall, inside)].concat()),
+        ("LCID".into(), id(&s, v[1]).to_vec()),
+        ("LCEP".into(), [&id(&s, v[0])[..], &id(&s, v[2]), &[1, 0, 0, 0]].concat()),
+    ]);
+    // У самого объекта локация тоже записана, и второй раз менять нечего.
+    assert_eq!(s.form_of(v[0], "LocationReference"), Some(den));
+    assert_eq!(s.tend_locations(false).unwrap(), 0);
+    // Тип сняли, другой удалили — из списков они уходят; отмена возвращает.
+    s.edit(v[0], &[EOp::Remove("LocationRefType".into())]).unwrap();
+    s.erase(&v[1..2]).unwrap();
+    s.tend_locations(false).unwrap();
+    assert!(raw(&s, den).is_empty());
+    s.undo();
+    assert_eq!(raw(&s, den).len(), 3);
+
+    // Во внешней ячейке вместо неё — мир и квадрат, север первым. Локация самого мира действует там, где у квадрата своей нет.
+    let wild = s.create(*b"LCTN", "MyWilds").unwrap();
+    let left = s.grid_cell(world, (-1, 0)).unwrap();
+    s.edit(left, &[form("Location", wild)]).unwrap();
+    let far = s.place(rock, Site::World(world), spot(-100.0, 200.0, 0.0)).unwrap();
+    s.edit(far, &[form("LocationRefType", boss)]).unwrap();
+    s.tend_locations(false).unwrap();
+    assert_eq!(raw(&s, wild), [("LCSR".to_string(), row(&s, far, boss, world, [0, -1])), ("LCEC".into(), [&id(&s, world)[..], &0i16.to_le_bytes(), &(-1i16).to_le_bytes()].concat())]);
+    let r = again(&mut s, &d);
+    assert!(r.validate().iter().all(|i| i.sev != Severity::Error));
+    // Мод, сделанный до появления списков: обычное сохранение его не трогает, «Пересобрать» возвращает всё.
+    let mut old = r;
+    let (wild2, full) = (old.resolve("MyWilds").unwrap(), raw(&s, wild));
+    assert!(full.iter().any(|x| x.0 == "LCSR" && x.1.len() == 16));
+    old.edit(wild2, &[EOp::Remove("MasterSpecialReferences[0]".into())]).unwrap();
+    assert_ne!(raw(&old, wild2), full);
+    let mut old = again(&mut old, &d);
+    assert_eq!((old.tend_locations(false).unwrap(), old.tend_locations(true).unwrap()), (0, 1));
+    assert_eq!(raw(&old, wild2), full);
+    assert_eq!(old.tend_locations(true).unwrap(), 0);
+    old.save(&d.join("backups"), false).unwrap();
+
+    // Мод поверх этого: в правке чужой локации записано только добавленное.
+    let mut p = Session::load(&d, &order(&["Skyrim.esm", "My.esp"]), ActiveSpec::New { name: "Patch.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+    let (den, hall, boss) = (p.resolve("MyDen").unwrap(), p.resolve("MyHall").unwrap(), p.resolve("Boss").unwrap());
+    let more = p.place(rock, Site::Cell(hall), spot(0.0, 300.0, 0.0)).unwrap();
+    p.edit(more, &[form("LocationRefType", boss)]).unwrap();
+    p.tend_locations(false).unwrap();
+    assert_eq!(raw(&p, den), [("ACSR".to_string(), row(&p, more, boss, hall, inside))]);
+    // Копия локации чужих боссов себе не забирает.
+    let twin = p.duplicate(&[den]).unwrap()[0];
+    assert!(raw(&p, twin).is_empty());
+    let _ = room;
+}
+
+/// Моды, сделанные в CK: наши правила дают ровно те списки, что записал он.
+#[test]
+fn corpus_location_lists_match_those_of_ck() {
+    let Ok(dir) = std::env::var("FORGEKIT_CORPUS") else { return };
+    fn files(d: &Path, v: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { files(&p, v) } else if p.extension().is_some_and(|x| ["esp", "esm"].iter().any(|y| x.eq_ignore_ascii_case(y))) { v.push(p) }
+        }
+    }
+    let mut all = vec![];
+    files(Path::new(&dir), &mut all);
+    all.sort();
+    let lists = |s: &Session| -> std::collections::BTreeMap<Key, Vec<(fk_core::Sig, Vec<u8>)>> {
+        s.active.records.iter().filter(|r| r.1.h.sig == *b"LCTN").map(|(k, r)| (*k, r.subs().unwrap().into_iter().filter(|x| matches!(&x.sig, b"ACPR" | b"LCPR" | b"ACSR" | b"LCSR" | b"ACID" | b"LCID" | b"ACEP" | b"LCEP" | b"ACEC" | b"LCEC")).map(|x| (x.sig, x.data)).collect())).collect()
+    };
+    let (mut same, mut filled, mut other) = (0, 0, 0);
+    for p in all {
+        let t = tempfile::tempdir().unwrap();
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        std::fs::copy(&p, t.path().join(&name)).unwrap();
+        let Ok((h, _)) = Header::read(&std::fs::read(&p).unwrap()) else { continue };
+        for m in &h.masters { if !t.path().join(m).exists() { save(t.path(), m, F_ESM, &[]) } }
+        let list: Vec<String> = h.masters.iter().cloned().chain([name.clone()]).collect();
+        let Ok(mut s) = Session::load(t.path(), &list, ActiveSpec::Existing(name.clone()), "english") else { continue };
+        let was = lists(&s);
+        if was.is_empty() { continue }
+        s.tend_locations(false).unwrap();
+        assert_eq!(lists(&s), was, "{name}: открытый и не тронутый мод изменился");
+        s.tend_locations(true).unwrap();
+        for (k, new) in lists(&s) {
+            let old = was.get(&k).cloned().unwrap_or_default();
+            if old == new { same += 1; if !old.is_empty() { filled += 1 } } else {
+                // Главных файлов здесь нет, и не видно, что локация уже перечисляет сама. Поэтому добавиться могло только чужое.
+                let me = h.masters.len() as u8;
+                for (sig, data) in &new {
+                    let was = old.iter().find(|x| x.0 == *sig).map_or(&[][..], |x| &x.1[..]);
+                    assert!(data.starts_with(was), "{name} {}: {} переписан", s.describe(k), fk_core::sig_str(*sig));
+                    let (wide, at) = match sig { b"ACSR" => (16, 4), b"ACPR" | b"ACEP" => (12, 0), b"ACID" => (4, 0), _ => continue };
+                    for c in data[was.len()..].chunks_exact(wide) { assert!(c[at + 3] < me, "{name} {}: лишний свой объект", s.describe(k)) }
+                }
+                other += 1;
+            }
+        }
+    }
+    println!("локаций без изменений {same}, из них со списками {filled}; дополнено чужим {other}");
+    assert!(filled >= 5 && other <= 3);
+}
+
+/// Вошедший появляется в комнате, а не за её стеной: с какой стороны комната, видно по вещам, а лучше — по навмешу.
+#[test]
+fn who_enters_stands_inside_the_room() {
+    let (_t, d) = game();
+    let mut s = new(&d);
+    let (gate, rock) = (s.create(*b"DOOR", "MyGate").unwrap(), s.resolve("Rock").unwrap());
+    let hall = s.create_cell("MyHall").unwrap();
+    let (south, north) = (s.place(gate, Site::Cell(hall), spot(0.0, -500.0, 0.0)).unwrap(), s.place(gate, Site::Cell(hall), spot(0.0, 500.0, 0.0)).unwrap());
+    for x in [-300.0, 0.0, 300.0] { s.place(rock, Site::Cell(hall), spot(x, 0.0, 0.0)).unwrap(); }
+    s.join_doors(south, north).unwrap();
+    let y = |s: &Session, k: Key| { let t = s.placed(k).unwrap().door.unwrap().1; (t.pos[1].round(), (t.rot[2].to_degrees().round() as i32).rem_euclid(360)) };
+    // Дверь хранит место у парной: войдя в южную, выходят у северной, лицом в комнату.
+    assert_eq!((y(&s, south), y(&s, north)), ((436.0, 180), (-436.0, 0)));
+    // Навмеш только снаружи южной двери: он важнее вещей.
+    let mut n = s.blank_nav(hall);
+    let v: Vec<u16> = [[-200.0, -900.0, 0.0], [200.0, -900.0, 0.0], [0.0, -510.0, 0.0]].map(|p| n.add_vertex(p).unwrap()).to_vec();
+    n.add_face([v[0], v[1], v[2]]).unwrap();
+    s.create_nav(Site::Cell(hall), &n).unwrap();
+    s.join_doors(south, north).unwrap();
+    assert_eq!(y(&s, north), (-564.0, 180));
 }
 
 /// Настоящие моды: расстановка в каждом, где есть свои объекты, и отмена до исходных байтов.
@@ -737,7 +897,15 @@ fn objects_are_hunted_in_a_world_or_everywhere() {
     assert_eq!(s.hunt("pebble rock", None), [fk_core::hunt::Found { cell: room, key: new, base: Some(rock) }]);
     let id = s.form_id(new);
     assert_eq!(ids(&s, &id, None), [id.clone()]);
+    // Имя объекта мира годится там, где запись называют словами: в массовой правке.
+    assert!(s.resolve("Pebble").is_err() && s.resolve_any(" pebble ").unwrap() == new && s.resolve_any("Rock").unwrap() == rock);
+    assert!(s.resolve_any("NoSuchPebble").is_err() && s.resolve_any("").is_err());
+    let list = s.create(*b"FLST", "MyList").unwrap();
+    s.edit(list, &[EOp::Add("Forms".into())]).unwrap();
+    s.bulk(&[list], "Forms[0]", &fk_core::edit::Bulk::Assign("Pebble".into())).unwrap();
+    assert_eq!(s.form_of(list, "Forms[0]"), Some(new), "ссылка ведёт на объект мира");
     s.erase(&[new]).unwrap();
+    assert!(s.resolve_any("Pebble").is_err(), "удалённого объекта больше нет");
     assert!(s.hunt("pebble", None).is_empty());
 }
 
@@ -760,12 +928,13 @@ fn only_plain_statics_go_into_a_pile() {
     s.set_enable_parent(&[door], far, false).unwrap();
     assert!(s.unpilable(far).is_some(), "на него ссылается дверь");
     let box_ = [[-1.5, 0.0, -2.0], [1.2, 3.0, 4.0]];
+    let body = fk_core::pile::Body { model: "scol\\x.nif".into(), bounds: box_, ..Default::default() };
     let was = s.revision;
     for (keys, name) in [(vec![a, c], "P1"), (vec![a], "P2"), (vec![a, out], "P3"), (vec![a, b], "Stone")] {
-        assert!(s.pile(&keys, name, "scol\\x.nif", box_, spot(0.0, 0.0, 0.0)).is_err(), "{name}");
+        assert!(s.pile(&keys, name, &body, spot(0.0, 0.0, 0.0)).is_err(), "{name}");
     }
     assert_eq!(s.revision, was);
-    let p = s.pile(&[a, b], "Heap", "scol\\x.nif", box_, spot(1.5, 0.0, 0.0)).unwrap();
+    let p = s.pile(&[a, b], "Heap", &body, spot(1.5, 0.0, 0.0)).unwrap();
     let heap = k(&s, "Heap");
     assert!(s.placed(a).is_none() && s.placed(b).is_none() && s.placed(p).unwrap().base == Some(heap));
     assert_eq!(s.look(heap).bounds, [[-2.0, 0.0, -2.0], [2.0, 3.0, 4.0]]);

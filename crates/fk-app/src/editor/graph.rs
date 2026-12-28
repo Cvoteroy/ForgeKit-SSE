@@ -1,8 +1,10 @@
 //! Граф диалогов: темы-узлы, реплики-строки, связи «реплика → тема».
 use super::quest::short;
 use super::*;
+use crate::jobs::{Job, Poll};
 use eframe::egui::epaint::CubicBezierShape;
 use eframe::egui::{pos2, vec2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use fk_core::conds::{fails, Forced, Said, Speller};
 use fk_core::quest::{Link, Parts, TopicNode};
 
 const W: f32 = 270.0;
@@ -10,9 +12,38 @@ const HEAD: f32 = 26.0;
 const ROW: f32 = 20.0;
 const GAP: f32 = 90.0;
 
+/// Чьи условия показать рядом: четыре переключателя окна CK «Dialogue Connections».
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Scope {
+    #[default]
+    One,
+    Up,
+    Down,
+    All,
+}
+/// Условия всех реплик квеста словами и вопросы, которые в них встречаются.
+#[derive(Default)]
+pub struct Told {
+    by: HashMap<Key, Vec<Said>>,
+}
 pub struct Graph {
-    built: Option<(Key, u64)>,
+    /// Квест, ревизия, вокруг какой темы и что спрятано.
+    built: Option<(Key, u64, Option<Key>, u64)>,
+    /// Все темы квеста, а в `nodes` — показанные.
+    all: Vec<(TopicNode, String)>,
+    whole: Option<(Key, u64)>,
     nodes: Vec<(TopicNode, String)>,
+    told: Option<((Key, u64), Arc<Told>)>,
+    telling: Option<((Key, u64), Job<Told>)>,
+    /// Окно условий под графом: чьи показывать, поиск и что предположено.
+    pub asks: bool,
+    pub scope: Scope,
+    ask_q: String,
+    pub forced: Forced,
+    /// Только разговор вокруг выбранной темы.
+    pub near: bool,
+    /// Спрятать темы, где говорить нечего.
+    pub hide: bool,
     /// Узлы, передвинутые вручную; остальные расставляются сами.
     moved: HashMap<Key, Pos2>,
     pos: HashMap<Key, Pos2>,
@@ -28,11 +59,11 @@ pub struct Graph {
     /// Что при этом не прозвучит и почему; ключ — для чего посчитано.
     pub mute: (Option<Mood>, HashMap<Key, String>),
 }
-/// Квест, ревизия записей, говорящий, стадия и готов ли список людей.
-type Mood = (Key, u64, Option<Key>, Option<i64>, bool);
+/// Квест, ревизия записей, говорящий, стадия, готов ли список людей и предположения.
+type Mood = (Key, u64, Option<Key>, Option<i64>, bool, u64);
 impl Default for Graph {
     fn default() -> Graph {
-        Graph { built: None, nodes: vec![], moved: HashMap::new(), pos: HashMap::new(), pan: vec2(20.0, 20.0), zoom: 1.0, drag: None, focus: None, fit: false, who: None, stage: None, mute: Default::default() }
+        Graph { built: None, all: vec![], whole: None, told: None, telling: None, asks: false, scope: Scope::One, ask_q: String::new(), forced: Forced::new(), near: false, hide: false, nodes: vec![], moved: HashMap::new(), pos: HashMap::new(), pan: vec2(20.0, 20.0), zoom: 1.0, drag: None, focus: None, fit: false, who: None, stage: None, mute: Default::default() }
     }
 }
 
@@ -89,9 +120,32 @@ pub fn layout(nodes: &[&TopicNode]) -> HashMap<Key, Pos2> {
     out
 }
 
+fn hash(x: &impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    x.hash(&mut h);
+    h.finish()
+}
+/// Темы, от которых разговор приходит к этой, и темы, куда он идёт дальше. Она сама входит всегда.
+fn kin(all: &[(TopicNode, String)], from: Key, up: bool, down: bool) -> HashSet<Key> {
+    let mut to: HashMap<Key, Vec<Key>> = HashMap::new();
+    let mut back: HashMap<Key, Vec<Key>> = HashMap::new();
+    for (n, _) in all {
+        for (t, _) in n.infos.iter().flat_map(|i| &i.links) { to.entry(n.key).or_default().push(*t); back.entry(*t).or_default().push(n.key); }
+    }
+    let mut out = HashSet::from([from]);
+    for next in [up.then_some(&back), down.then_some(&to)].into_iter().flatten() {
+        let mut seen = HashSet::from([from]);
+        let mut q = vec![from];
+        while let Some(k) = q.pop() { for t in next.get(&k).into_iter().flatten() { if seen.insert(*t) { q.push(*t) } } }
+        out.extend(seen);
+    }
+    out
+}
+
 impl Editor {
     pub(super) fn graph_ui(&mut self, ui: &mut Ui, q: Key, parts: &Parts) {
-        if self.qw.graph.built != Some((q, self.s.revision)) {
+        if self.qw.graph.whole != Some((q, self.s.revision)) {
             let nodes = self.s.dialog_graph(parts);
             let v: Vec<(TopicNode, String)> = nodes
                 .into_iter()
@@ -106,13 +160,26 @@ impl Editor {
                 })
                 .collect();
             let g = &mut self.qw.graph;
-            g.nodes = v;
-            g.pos = layout(&g.nodes.iter().map(|n| &n.0).collect::<Vec<_>>());
-            g.pos.extend(g.moved.iter().filter(|(k, _)| g.nodes.iter().any(|n| n.0.key == **k)).map(|(k, p)| (*k, *p)).collect::<Vec<_>>());
-            g.built = Some((q, self.s.revision));
+            (g.all, g.whole) = (v, Some((q, self.s.revision)));
         }
         self.graph_mood(q);
+        // Спрятанное зависит от того, что погасло, и от выбранной темы.
+        let g = &self.qw.graph;
+        let around = if g.near { self.current_topic().filter(|t| g.all.iter().any(|n| n.0.key == *t)) } else { None };
+        let gone = if g.hide { let mut v: Vec<Key> = g.mute.1.keys().copied().collect(); v.sort_unstable(); hash(&v) | 1 } else { 0 };
+        if g.built != Some((q, self.s.revision, around, gone)) {
+            let g = &mut self.qw.graph;
+            let keep: Option<HashSet<Key>> = around.map(|t| kin(&g.all, t, true, true));
+            g.nodes = g.all.iter().filter(|(n, _)| keep.as_ref().is_none_or(|k| k.contains(&n.key)) && (!g.hide || n.infos.iter().any(|i| !g.mute.1.contains_key(&i.key)))).cloned().collect();
+            g.pos = layout(&g.nodes.iter().map(|n| &n.0).collect::<Vec<_>>());
+            g.pos.extend(g.moved.iter().filter(|(k, _)| g.nodes.iter().any(|n| n.0.key == **k)).map(|(k, p)| (*k, *p)).collect::<Vec<_>>());
+            g.built = Some((q, self.s.revision, around, gone));
+        }
         self.graph_bar(ui, q);
+        if self.qw.graph.asks {
+            let room = ui.available_height();
+            egui::Panel::bottom("talk conditions").resizable(true).default_size(190.0).max_size(room * 0.7).show(ui, |ui| self.graph_asks(ui, q));
+        }
         let mut g = std::mem::take(&mut self.qw.graph);
         let (area, bg) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let z0 = g.zoom;
@@ -239,7 +306,10 @@ impl Editor {
             }
         }
         if g.nodes.is_empty() {
-            painter.text(area.center(), egui::Align2::CENTER_CENTER, t!("В квесте нет диалогов. «+ Ветка» создаст ветку, начальную тему и первую реплику."), FontId::proportional(14.0), Color32::from_gray(150));
+            // Панель бывает узкой: текст переносится по словам.
+            let c = Color32::from_gray(150);
+            let text = painter.layout(t!("В квесте нет диалогов. «+ Ветка» создаст ветку, начальную тему и первую реплику.").into(), FontId::proportional(14.0), c, (area.width() - 24.0).max(80.0));
+            painter.galley(area.center() - text.size() / 2.0, text, c);
         }
         if let Some(k) = unmoved {
             g.moved.remove(&k);
@@ -266,16 +336,111 @@ impl Editor {
         v.dedup();
         v
     }
+    /// Тема, выбранная в графе или таблице: сама или через свою реплику.
+    fn current_topic(&self) -> Option<Key> {
+        let k = self.current?;
+        match &self.s.sig_of(k)? { b"DIAL" => Some(k), b"INFO" => self.s.parent(k).map(|p| p.0), _ => None }
+    }
+    /// Условия реплик словами. Собираются в фоне: у больших квестов их тысячи.
+    fn graph_told(&mut self, q: Key) -> Option<Arc<Told>> {
+        let at = (q, self.s.revision);
+        let g = &mut self.qw.graph;
+        if let Some((for_, j)) = g.telling.take() {
+            match j.poll() {
+                Poll::Wait => g.telling = Some((for_, j)),
+                Poll::Ready(t) => g.told = Some((for_, Arc::new(t))),
+                Poll::Dead => {}
+            }
+        }
+        if let Some((_, t)) = g.told.as_ref().filter(|t| t.0 == at) { return Some(t.clone()) }
+        if g.telling.as_ref().is_none_or(|t| t.0 != at) {
+            let (s, keys) = (self.s.share(), g.all.iter().flat_map(|n| n.0.infos.iter().map(|i| i.key)).collect::<Vec<_>>());
+            let job = Job::spawn(&self.work.ctx, move || { let mut w = Speller::new(&s); Told { by: keys.into_iter().map(|k| (k, w.of(k))).collect() } });
+            // Маленький квест успевает сразу: незачем мигать.
+            match job.wait(Duration::from_millis(15)) {
+                Poll::Ready(t) => { let t = Arc::new(t); self.qw.graph.told = Some((at, t.clone())); return Some(t) }
+                Poll::Wait => self.qw.graph.telling = Some((at, job)),
+                Poll::Dead => {}
+            }
+        }
+        None
+    }
+    /// Под графом: слева условия реплик, справа вопросы, на которые можно ответить за игру.
+    fn graph_asks(&mut self, ui: &mut Ui, q: Key) {
+        let told = self.graph_told(q);
+        let cur = self.current_topic();
+        let one = self.current.filter(|k| self.s.sig_of(*k) == Some(*b"INFO"));
+        let g = &mut self.qw.graph;
+        ui.horizontal_wrapped(|ui| {
+            for (s, t, h) in [(Scope::One, t!("Выбранной"), t!("Условия выбранной реплики или темы")), (Scope::Up, t!("И предков"), t!("Вместе с темами, которые к ней ведут")), (Scope::Down, t!("И продолжений"), t!("Вместе с темами, куда разговор идёт дальше")), (Scope::All, t!("Всех"), t!("Условия всех показанных реплик"))] {
+                ui.radio_value(&mut g.scope, s, t).on_hover_text(h);
+            }
+            named(ui.add(egui::TextEdit::singleline(&mut g.ask_q).hint_text(t!("Найти условие")).desired_width(170.0)), t!("Найти условие"));
+            if !g.forced.is_empty() && ui.button(t!("Забыть предположения")).clicked() { g.forced.clear() }
+        });
+        let Some(told) = told else { ui.spinner(); return };
+        let topics: HashSet<Key> = match (g.scope, cur) {
+            (Scope::All, _) => g.nodes.iter().map(|n| n.0.key).collect(),
+            (_, None) => { ui.weak(t!("Выберите тему или реплику в графе")); return }
+            (Scope::One, Some(t)) => [t].into_iter().collect(),
+            (s, Some(t)) => kin(&g.all, t, s == Scope::Up, s == Scope::Down),
+        };
+        let words = g.ask_q.to_lowercase();
+        let fit = |c: &Said| words.is_empty() || c.text().to_lowercase().contains(&words);
+        // Строки: заголовок реплики и её условия.
+        let mut rows: Vec<(Key, Option<&Said>, String)> = vec![];
+        let mut calls: std::collections::BTreeMap<&str, usize> = Default::default();
+        for (n, title) in g.all.iter().filter(|n| topics.contains(&n.0.key)) {
+            for i in n.infos.iter().filter(|i| g.scope != Scope::One || one.is_none_or(|k| k == i.key)) {
+                let v: Vec<&Said> = told.by.get(&i.key).into_iter().flatten().filter(|c| fit(c)).collect();
+                if v.is_empty() { continue }
+                rows.push((i.key, None, format!("{} · {}", short(title, 30), if i.text.is_empty() { t!("(без текста)").to_string() } else { short(&i.text, 60) })));
+                for c in v { *calls.entry(&c.call).or_default() += 1; rows.push((i.key, Some(c), String::new())) }
+            }
+        }
+        let (mut go, mut forced) = (None, g.forced.clone());
+        let room = ui.available_width();
+        egui::Panel::right("talk guesses").resizable(true).default_size(room * 0.45).max_size(room * 0.7).show(ui, |ui| {
+            ui.strong(t!("Допустим, что")).on_hover_text(t!("Что вернёт функция, решает игра. Поставьте галочку и значение: реплики, которым это мешает, погаснут. В CK: Forced function evaluations"));
+            // Предположенное видно всегда, даже если в этих репликах его нет.
+            let mut list: Vec<(String, usize)> = forced.keys().filter(|k| !calls.contains_key(k.as_str())).map(|k| (k.clone(), 0)).collect();
+            list.extend(calls.iter().map(|(k, n)| (k.to_string(), *n)));
+            egui::ScrollArea::vertical().id_salt("guesses").auto_shrink(false).show_rows(ui, 20.0, list.len(), |ui, r| for (c, n) in &list[r] {
+                ui.horizontal(|ui| {
+                    let mut on = forced.contains_key(c);
+                    if named(ui.checkbox(&mut on, ""), &tf!("Допустить: {c}")).changed() { if on { forced.insert(c.clone(), 1.0); } else { forced.remove(c); } }
+                    if let Some(v) = forced.get_mut(c) { named(ui.add(egui::DragValue::new(v).speed(1.0)), &tf!("Значение: {c}")); }
+                    ui.add(egui::Label::new(c).truncate()).on_hover_text(tf!("{c}\nвстречается: {n}"));
+                });
+            });
+        });
+        // Ниже списка ставить ничего нельзя: он занимает всю высоту, и панель росла бы с каждым кадром.
+        if rows.is_empty() { ui.weak(t!("Условий нет")); }
+        egui::ScrollArea::vertical().id_salt("told").auto_shrink(false).show_rows(ui, 18.0, rows.len(), |ui, r| for (k, c, title) in &rows[r] {
+            match c {
+                None => if ui.link(title).clicked() { go = Some(*k) },
+                Some(c) => {
+                    let known = g.forced.get(&c.call).and_then(|x| c.holds(*x));
+                    let t = RichText::new(format!("    {}{}", c.text(), if c.or() { t!("  или") } else { "" })).monospace();
+                    ui.add(egui::Label::new(match known { Some(true) => t.color(OKC), Some(false) => t.color(ERR), None => t }).truncate());
+                }
+            }
+        });
+        g.forced = forced;
+        if let Some(k) = go { self.open(k) }
+    }
     /// Что не прозвучит при выбранном говорящем и стадии.
     fn graph_mood(&mut self, q: Key) {
         let (who, stage) = (self.qw.graph.who, self.qw.graph.stage);
-        if who.is_none() && stage.is_none() { return self.qw.graph.mute = Default::default() }
+        if who.is_none() && stage.is_none() && self.qw.graph.forced.is_empty() { return self.qw.graph.mute = Default::default() }
         let cast = if who.is_some() { self.people() } else { None };
-        let now = (q, self.s.revision, who, stage, cast.is_some());
+        let told = if self.qw.graph.forced.is_empty() { None } else { self.graph_told(q) };
+        let guess = self.qw.graph.forced.iter().map(|(k, v)| (k.clone(), v.to_bits())).collect::<Vec<_>>();
+        let now = (q, self.s.revision, who, stage, cast.is_some(), if told.is_some() { hash(&guess) } else { 0 });
         if self.qw.graph.mute.0 == Some(now) { return }
         let mut out = HashMap::new();
-        for i in self.qw.graph.nodes.iter().flat_map(|n| &n.0.infos) {
-            let why = stage.and_then(|s| self.s.blocked_at(i.key, q, s)).or_else(|| {
+        for i in self.qw.graph.all.iter().flat_map(|n| &n.0.infos) {
+            let why = stage.and_then(|s| self.s.blocked_at(i.key, q, s)).or_else(|| fails(told.as_ref()?.by.get(&i.key)?, &self.qw.graph.forced)).or_else(|| {
                 let v = cast.as_ref()?.cast.voices(&self.s, i.key);
                 (v.known && !v.people.contains(&who?)).then(|| t!("это говорит другой").to_string())
             });
@@ -334,8 +499,11 @@ impl Editor {
                 for s in &stages { ui.selectable_value(&mut g.stage, Some(*s), s.to_string()); }
             });
             named(r.response, t!("Стадия квеста"));
-            if g.who.is_some() || g.stage.is_some() {
-                let all: usize = g.nodes.iter().map(|n| n.0.infos.len()).sum();
+            ui.checkbox(&mut g.near, t!("Вокруг темы")).on_hover_text(t!("Только темы, связанные с выбранной: откуда к ней приходят и куда ведёт разговор"));
+            ui.checkbox(&mut g.hide, t!("Без пустых")).on_hover_text(t!("Спрятать темы, где говорить нечего: без реплик или где все погасли"));
+            ui.toggle_value(&mut g.asks, t!("Условия")).on_hover_text(t!("Условия реплик словами и «что если»: какие реплики пропадут, если функция вернёт такое-то значение"));
+            if g.who.is_some() || g.stage.is_some() || !g.forced.is_empty() {
+                let all: usize = g.all.iter().map(|n| n.0.infos.len()).sum();
                 ui.weak(tf!("прозвучат {} из {all}", all - g.mute.1.len())).on_hover_text(t!("Проверяются говорящий и стадия этого квеста. Остальные условия без игры не проверить, они считаются выполненными"));
                 if g.who.is_some() && g.mute.0.is_some_and(|m| !m.4) { ui.spinner(); }
             }

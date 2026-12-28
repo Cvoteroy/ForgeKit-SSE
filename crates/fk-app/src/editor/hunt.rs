@@ -104,7 +104,7 @@ impl Editor {
         let here = self.world_here();
         let Some(mut f) = self.world.find.take() else { return };
         let (mut open, mut next, mut every, mut swap, mut go) = (true, 0, false, false, None);
-        egui::Window::new(t!("Найти и заменить объекты")).id(egui::Id::unique("hunt")).open(&mut open).collapsible(false).default_size([460.0, 380.0]).default_pos(ctx.content_rect().center() - egui::vec2(230.0, 60.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Найти и заменить объекты"), egui::Id::unique("hunt"), &mut open).collapsible(false).default_size([460.0, 380.0]).default_pos(ctx.content_rect().center() - egui::vec2(230.0, 60.0)).show(ctx, |ui| {
             egui::Grid::new("find").num_columns(2).show(ui, |ui| {
                 ui.label(t!("Найти:"));
                 let r = named(ui.add(egui::TextEdit::singleline(&mut f.what).hint_text(t!("базовый объект, имя, тип или FormID")).desired_width(300.0)), t!("Найти объект"));

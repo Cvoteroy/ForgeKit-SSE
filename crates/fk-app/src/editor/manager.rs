@@ -23,6 +23,8 @@ pub enum Which {
     Own,
     /// Все, у кого исходник лежит в папке.
     All,
+    /// Скрипты одного квеста: его самого, реплик, сцен и пакетов.
+    Quest(Key),
 }
 pub struct Item {
     pub name: String,
@@ -47,6 +49,8 @@ pub struct Manager {
     pub which: Which,
     q: String,
     pub list: Vec<Item>,
+    /// Собрать, как только список готов.
+    at_once: bool,
     listing: Option<Job<Vec<Item>>>,
     building: Option<(usize, Arc<Course>, Job<Vec<Outcome>>)>,
     pub built: Vec<Outcome>,
@@ -78,6 +82,7 @@ fn list(s: &Session, data: &std::path::Path, lib: &Library, which: Which, open: 
     let mut names = match which {
         Which::Changed => scripts::stale(data).into_iter().chain(open.iter().cloned()).collect(),
         Which::Own => s.own_scripts(),
+        Which::Quest(q) => s.scripts_among(&s.quest_scripted(q, &s.quest_parts(q, None))),
         Which::All => dirs.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()).filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".psc")?.to_string())).collect::<Vec<_>>(),
     };
     names.sort_by_cached_key(|x| x.to_lowercase());
@@ -118,6 +123,13 @@ impl Editor {
         self.manager.page = p;
         if p == Page::Build { self.list_scripts() }
         if self.manager.name.is_empty() || p != Page::Build { if let Some(n) = self.code.current() { self.manager.name = n } }
+    }
+    /// «Recompile All Papyrus Scripts» окна квеста.
+    pub fn build_quest(&mut self, q: Key) {
+        self.manager.which = Which::Quest(q);
+        self.open_manager(Page::Build);
+        // Список скриптов мог быть ещё не прочитан: тогда собирать начнёт сам пользователь.
+        self.manager.at_once = self.manager.listing.is_some();
     }
     pub fn list_scripts(&mut self) {
         let Some(lib) = self.lib.clone() else { return self.manager.said = Some((t!("Список скриптов ещё читается, повторите через пару секунд").into(), true)) };
@@ -193,7 +205,14 @@ impl Editor {
         if let Some(j) = m.listing.take() {
             match j.poll() {
                 Poll::Wait => m.listing = Some(j),
-                Poll::Ready(v) => m.list = v,
+                Poll::Ready(v) => {
+                    m.list = v;
+                    if std::mem::take(&mut m.at_once) {
+                        if !m.list.iter().any(|x| x.on) { m.said = Some((t!("Собирать нечего: у скриптов квеста нет исходников").into(), true)) }
+                        self.build_scripts();
+                        return;
+                    }
+                }
                 Poll::Dead => m.said = Some((t!("Поиск прервался, подробности в crash.log").into(), true)),
             }
         }
@@ -235,7 +254,7 @@ impl Editor {
         let (mut open, mut again, mut build, mut find, mut rename) = (true, false, false, false, false);
         let (mut go, mut show) = (None, None);
         let (rev, heavy) = (self.s.revision, self.heavy());
-        egui::Window::new(t!("Скрипты мода")).open(&mut open).collapsible(false).default_width(760.0).default_height(520.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Скрипты мода"), egui::Id::unique("mod scripts"), &mut open).default_pos(below_menu(ctx)).collapsible(false).default_width(760.0).default_height(520.0).show(ctx, |ui| {
             let (m, s) = (&mut self.manager, &self.s);
             ui.horizontal(|ui| for (p, n) in [(Page::Build, t!("Сборка")), (Page::Uses, t!("Где используется")), (Page::Rename, t!("Переименование"))] { ui.selectable_value(&mut m.page, p, n); });
             ui.separator();
@@ -245,6 +264,7 @@ impl Editor {
                     for (w, n, h) in [(Which::Changed, t!("Изменённые"), t!("Исходник новее собранного файла или ещё не собран")), (Which::Own, t!("Из плагина"), t!("Скрипты, которые названы в активном плагине")), (Which::All, t!("Все исходники"), t!("Всё, что лежит в папке исходников"))] {
                         again |= ui.selectable_value(&mut m.which, w, n).on_hover_text(h).changed();
                     }
+                    if let Which::Quest(q) = m.which { ui.selectable_value(&mut m.which, Which::Quest(q), tf!("Квест {}", s.row(q).map_or(String::new(), |r| r.edid.to_string()))); }
                     again |= ui.small_button(t!("Обновить")).clicked();
                     ui.add(egui::TextEdit::singleline(&mut m.q).hint_text(t!("Найти скрипт")).desired_width(160.0));
                 });
@@ -323,7 +343,7 @@ impl Editor {
     fn alias_window(&mut self, ctx: &egui::Context) {
         let Some(a) = &self.alias_uses else { return };
         let (mut open, mut go) = (true, None);
-        egui::Window::new(&a.title).id(egui::Id::unique("alias-uses")).open(&mut open).collapsible(false).default_width(560.0).default_height(360.0).show(ctx, |ui| match &a.list {
+        crate::windows::window(ctx, &a.title, egui::Id::unique("alias-uses"), &mut open).default_pos(below_menu(ctx)).collapsible(false).default_width(560.0).default_height(360.0).show(ctx, |ui| match &a.list {
             None => { ui.spinner(); }
             Some(v) if v.is_empty() => { ui.weak(t!("Нигде не используется.")); }
             Some(v) => {

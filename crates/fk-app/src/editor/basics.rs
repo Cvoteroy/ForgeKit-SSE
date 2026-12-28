@@ -30,7 +30,7 @@ impl Editor {
         }).collect();
         let (mut open, mut pick, mut set, mut go) = (true, None, None, None);
         let room = ctx.content_rect();
-        egui::Window::new(t!("Объекты по умолчанию")).id(egui::Id::unique("basics")).open(&mut open).default_size([room.width().min(1040.0) - 40.0, room.height().min(760.0) - 60.0]).default_pos(room.min + egui::vec2(60.0, 40.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Объекты по умолчанию"), egui::Id::unique("basics"), &mut open).default_size([room.width().min(1040.0) - 40.0, room.height().min(760.0) - 60.0]).default_pos(room.min + egui::vec2(60.0, 40.0)).show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 named(ui.add(egui::TextEdit::singleline(&mut w.find).hint_text(t!("Назначение или запись")).desired_width(240.0)), t!("Назначение или запись"));
                 let label = |k: Option<Sig>| k.map_or(t!("любой тип").to_string(), |k| format!("{} {}", sig_str(k), schema().get(k).map_or("", |d| d.label)));

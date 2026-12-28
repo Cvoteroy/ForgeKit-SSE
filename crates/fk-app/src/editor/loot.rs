@@ -1,7 +1,7 @@
 //! Карточка «Что выпадет» у списков уровней, сундуков, комплектов одежды и NPC.
 use super::*;
 use crate::jobs::{Job, Poll};
-use fk_core::loot::{Haul, Loot};
+use fk_core::loot::{Haul, Loot, Worth};
 
 /// Дольше список в карточке не показывается: остальное прячет таблицу полей.
 const SHOWN: usize = 200;
@@ -10,7 +10,7 @@ pub struct LootView {
     pub level: i64,
     seed: u64,
     /// Для чего посчитано: запись, ревизия, уровень, бросок.
-    made: Option<((Key, u64, i64, u64), Vec<Loot>, Vec<String>)>,
+    made: Option<((Key, u64, i64, u64), Vec<Loot>, Vec<String>, Vec<[Worth; 2]>)>,
     /// Добыча зоны: для какой записи, ревизии и уровня.
     pub haul: Option<((Key, u64, i64), Haul)>,
     digging: Option<((Key, u64, i64), Job<Haul>)>,
@@ -40,15 +40,29 @@ impl Editor {
             let key = (k, self.s.revision, w.level, w.seed);
             if w.made.as_ref().is_none_or(|m| m.0 != key) {
                 let (v, notes) = self.s.loot(k, w.level, w.seed);
-                w.made = Some((key, v, notes));
+                let sums = v.iter().map(|l| self.s.burden(l)).collect();
+                w.made = Some((key, v, notes, sums));
             }
-            let Some((_, v, notes)) = &w.made else { return };
+            let Some((_, v, notes, sums)) = &w.made else { return };
+            // Сколько вещей вмещает сундук: «Encumbrance 115/200» в его окне.
+            let room = (self.s.sig_of(k) == Some(*b"CONT")).then(|| self.s.f32_at(k, "Data.Weight")).flatten().filter(|x| *x > 0.0);
+            // «Export» в окне «Preview Calculated Result»: вся таблица, а не только видимая часть.
+            if v.iter().any(|l| !l.shares.is_empty()) && ui.button(t!("Копировать таблицу")).on_hover_text(t!("С табуляцией: вставляется в Excel")).clicked() {
+                let mut t = format!("{}\t{}\t{}\t{}\n", t!("Список"), t!("Запись"), t!("Шанс, %"), t!("В среднем"));
+                for l in v { for x in &l.shares { t += &format!("{}\t{}\t{:.3}\t{:.3}\n", l.title, self.s.describe(x.key), x.chance * 100.0, x.mean) } }
+                ui.ctx().copy_text(t);
+            }
             for n in notes { ui.colored_label(ACCENT, n); }
             let name = |k: Key| self.s.row(k).map_or_else(|| self.s.describe(k), |r| if r.name.is_empty() { r.edid.to_string() } else { r.name.to_string() });
             for (n, l) in v.iter().enumerate() {
                 if !l.title.is_empty() { ui.strong(l.title); }
                 let sample = l.sample.iter().map(|(k, n)| if *n > 1 { format!("{} ×{n}", name(*k)) } else { name(*k) }).collect::<Vec<_>>().join(", ");
                 ui.label(tf!("Пример: {}", if sample.is_empty() { t!("ничего").to_string() } else { sample }));
+                let [a, b] = sums[n];
+                if a != Worth::default() || b != Worth::default() {
+                    let most = room.map_or(String::new(), |r| tf!(" · вмещает {:.0}", r));
+                    ui.weak(tf!("Вес {:.1}, цена {:.0} · в среднем {:.1} и {:.0}{most}", a.weight, a.value, b.weight, b.value));
+                }
                 if l.nothing > 0.0 { ui.weak(tf!("Ничего не выпадет: {}%", percent(l.nothing))); }
                 egui::ScrollArea::vertical().id_salt(("loot rows", n)).max_height(220.0).show(ui, |ui| {
                     egui::Grid::new(("loot", n)).num_columns(3).striped(true).show(ui, |ui| {

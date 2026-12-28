@@ -159,7 +159,7 @@ impl Editor {
         let from = self.lod.order.world.map(|w| (w, lender(&self.s, w))).filter(|x| x.0 != x.1).map(|x| self.s.describe(x.1));
         let (mut open, mut go, mut stop) = (true, false, false);
         let mut act: Option<fn(&mut Editor)> = None;
-        egui::Window::new(t!("Дальняя земля (LOD)")).open(&mut open).collapsible(false).default_width(520.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Дальняя земля (LOD)"), egui::Id::unique("lod"), &mut open).default_pos(below_menu(ctx)).collapsible(false).default_width(520.0).show(ctx, |ui| {
             let l = &mut self.lod;
             ui.label(t!("Плитки, которые игра показывает там, где ячейки ещё не загружены."));
             let busy = l.work.is_some();

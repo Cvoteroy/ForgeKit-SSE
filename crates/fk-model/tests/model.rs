@@ -346,9 +346,7 @@ fn a_mod_is_packed_with_everything_it_needs_and_nothing_else() {
     arm(&mut s, "MyLost", "My\\Lost.nif");
     let far = s.create(*b"STAT", "MyFar").unwrap();
     let _ = s.edit(far, &[EOp::Add("DistantLOD".into())]);
-    let mut path = b"LOD\\My_lod.nif".to_vec();
-    path.resize(260, 0);
-    s.edit(far, &[EOp::Set("DistantLOD.Level0".into(), EVal::Val(Val::Bytes(path)))]).unwrap();
+    s.edit(far, &[EOp::Set("DistantLOD.Level0".into(), EVal::Val(Val::Str("LOD\\My_lod.nif".into())))]).unwrap();
     let book = s.create(*b"BOOK", "MyBook").unwrap();
     let _ = s.edit(book, &[EOp::Add("Description".into())]);
     set(&mut s, book, "Description", "Текст <img src='img://Textures/Book/pic.dds' width='1'>");
@@ -419,4 +417,38 @@ fn a_model_is_written_back_byte_for_byte() {
     });
     println!("переписано без изменений: {same}, отличаются {}: {:?}", odd.len(), odd.iter().take(4).collect::<Vec<_>>());
     assert!(same > 100 && odd.is_empty());
+}
+
+/// Граф поведения: событие начинает то движение, которое назвал автор мода. Списки `FNIS_*_List.txt` — независимый от нас
+/// источник: в них событие и файл движения записаны словами, а граф по ним собрала другая программа.
+#[test]
+fn events_start_the_animations_their_authors_named() {
+    use std::path::{Path, PathBuf};
+    let Ok(d) = std::env::var("FORGEKIT_CORPUS") else { return };
+    fn files(d: &Path, v: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { files(&p, v) } else { v.push(p) }
+        }
+    }
+    let mut all = vec![];
+    files(Path::new(&d), &mut all);
+    let name = |p: &Path| p.file_name().unwrap().to_string_lossy().to_lowercase();
+    let (mut graphs, mut same, mut bad) = (0, 0, vec![]);
+    for p in all.iter().filter(|p| name(p).starts_with("fnis_") && name(p).ends_with("_behavior.hkx")) {
+        let list = name(p).replace("_behavior.hkx", "_list.txt");
+        let Some(l) = all.iter().find(|q| name(q) == list) else { continue };
+        let g = fk_model::hkx::Hkx::read(&std::fs::read(p).unwrap()).unwrap();
+        graphs += 1;
+        for line in String::from_utf8_lossy(&std::fs::read(l).unwrap()).lines() {
+            // «вид [-ключи] событие файл.hkx [предметы]»; у цепочек (`s`, `+`) событие начинает только первое движение.
+            let w: Vec<&str> = line.split_whitespace().filter(|w| !w.starts_with('-')).collect();
+            let [kind, event, file, ..] = w[..] else { continue };
+            if !matches!(kind, "b" | "s" | "fu" | "o") || !file.to_lowercase().ends_with(".hkx") { continue }
+            let got = g.plays.get(&event.to_lowercase()).cloned().unwrap_or_default();
+            if got.len() == 1 && got[0].to_lowercase().ends_with(&format!("\\{}", file.to_lowercase())) { same += 1 } else { bad.push(format!("{} {event} → {file}: {got:?}", name(p))) }
+        }
+    }
+    println!("графов {graphs}, событий совпало {same}, нет {}", bad.len());
+    assert!(graphs == 3 && same > 40 && bad.is_empty(), "{:#?}", &bad[..bad.len().min(12)]);
 }

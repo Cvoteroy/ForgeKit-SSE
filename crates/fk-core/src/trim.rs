@@ -260,10 +260,18 @@ impl Web {
 /// Острее этого упрощение треугольники не делает.
 const KEEN: f32 = 12.0;
 /// Лежит ли точка на границе внешних ячеек.
-fn on_border(home: crate::nav::Home) -> impl Fn(V3) -> bool {
+pub(crate) fn on_border(home: crate::nav::Home) -> impl Fn(V3) -> bool {
     move |p| matches!(home, crate::nav::Home::World(..)) && (0..2).any(|i| (p[i] / CELL - (p[i] / CELL).round()).abs() * CELL < 0.02)
 }
 
+/// Только повернуть общие стороны, чтобы треугольники были менее острыми. Возвращает, сколько треугольников изменилось.
+pub fn even(d: &mut Draft, only: Option<&FxHashSet<usize>>, s: &Slack) -> usize {
+    let mut w = Web::new(d.clone());
+    w.balance(s, &|f| only.is_none_or(|o| o.contains(&f)));
+    let n = w.d.faces.iter().zip(&d.faces).filter(|(a, b)| a.v != b.v).count();
+    if n > 0 { *d = w.close() }
+    n
+}
 /// Упростить сетку: «Balance for Optimization» из CK. `only` — трогать лишь эти треугольники. Двери, укрытия, переходы
 /// и границы участков с разными свойствами остаются на месте. Возвращает, сколько треугольников ушло.
 pub fn simplify(d: &mut Draft, only: Option<&FxHashSet<usize>>, s: &Slack) -> usize {

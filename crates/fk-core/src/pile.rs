@@ -16,7 +16,84 @@ pub struct Piece {
     pub base: Key,
     pub spot: Spot,
 }
+/// Что записывается в статику сборки.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Body {
+    pub model: String,
+    pub bounds: [[f32; 3]; 2],
+    /// Модели для дальней земли по уровням; пустая строка — уровня нет.
+    pub far: [String; 4],
+    /// Как сборка входит в построение навмеша; `None` — оставить прежние флаги.
+    pub nav: Option<u32>,
+}
+/// Флаги записи статики: своя дальняя модель, препятствие и «NavMesh Generation Import Option».
+pub const HAS_FAR: u32 = 1 << 15;
+pub const OBSTACLE: u32 = 1 << 25;
+pub const NAV_SKIP: u32 = 1 << 26;
+pub const NAV_BOX: u32 = 1 << 27;
+pub const NAV_GROUND: u32 = 1 << 30;
+/// Под имя модели одного уровня в записи отведено столько байт.
+const FAR_NAME: usize = 260;
+
 impl Session {
+    /// Модели статики для дальней земли, по уровням.
+    pub fn far_of(&self, k: Key) -> [String; 4] {
+        let Ok((_, d)) = self.decode_winner(k) else { return Default::default() };
+        std::array::from_fn(|i| match crate::tree::find(&d.nodes, &format!("DistantLOD.Level{i}")).and_then(|n| n.val()) {
+            Some(Val::Str(t)) => t.clone(),
+            _ => String::new(),
+        })
+    }
+    /// Правки, которые задают статике дальние модели; пустые строки убирают их.
+    fn far_ops(&self, k: Key, far: &[String; 4]) -> Result<Vec<EOp>> {
+        ensure!(far.iter().all(|f| f.len() < FAR_NAME), t!("слишком длинное имя дальней модели"));
+        let any = far.iter().any(|f| !f.is_empty());
+        let had = self.decode_winner(k).is_ok_and(|(_, d)| crate::tree::find(&d.nodes, "DistantLOD.Level0").is_some_and(|n| n.val().is_some()));
+        let mut ops = if any && !had { vec![EOp::Add("DistantLOD".into())] } else { vec![] };
+        if any || had { ops.extend(far.iter().enumerate().map(|(i, f)| EOp::Set(format!("DistantLOD.Level{i}"), EVal::Val(Val::Str(f.clone()))))) }
+        Ok(ops)
+    }
+    /// Флаг «Has Distant LOD»: без него игра и CK дальние модели не берут. В игре он стоит у всех 824 статик с ними.
+    /// Ставится по самим полям после любой их правки.
+    pub(crate) fn mark_far(&mut self, k: Key) -> Result<()> {
+        let mut r = (*self.ensure_active(k)?).clone();
+        let on = if self.far_of(k).iter().any(|f| !f.is_empty()) { HAS_FAR } else { 0 };
+        if r.h.flags & HAS_FAR != on {
+            r.h.flags = r.h.flags & !HAS_FAR | on;
+            self.put(k, Some(r));
+        }
+        Ok(())
+    }
+    /// Задать статике дальние модели: «Specify distant LOD meshes…» в CK.
+    pub fn set_far(&mut self, k: Key, far: &[String; 4]) -> Result<()> {
+        ensure!(self.sig_of(k) == Some(*b"STAT"), t!("дальние модели бывают только у статики"));
+        self.txn(tf!("{}: дальние модели", self.describe(k)), None, |s| {
+            let ops = s.far_ops(k, far)?;
+            s.apply_ops(k, &ops)?;
+            s.mark_far(k)
+        })
+    }
+    /// Записать в статику новую модель, габариты и всё, что из них следует.
+    fn dress_in(&mut self, b: Key, body: &Body) -> Result<()> {
+        let mut ops = vec![EOp::Set("Model".into(), EVal::Val(Val::Str(body.model.clone())))];
+        for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
+            for (side, v) in [(1, body.bounds[0][i].floor()), (2, body.bounds[1][i].ceil())] {
+                ops.push(EOp::Set(format!("Bounds.{axis}{side}"), EVal::Val(Val::Int(v.clamp(-32768.0, 32767.0) as i64))));
+            }
+        }
+        ops.extend(self.far_ops(b, &body.far)?);
+        self.apply_ops(b, &ops)?;
+        self.mark_far(b)?;
+        let mut r = (*self.ensure_active(b)?).clone();
+        if let Some(n) = body.nav { r.h.flags = r.h.flags & !(OBSTACLE | NAV_SKIP | NAV_BOX | NAV_GROUND) | n }
+        self.put(b, Some(r));
+        Ok(())
+    }
+    /// Дать сборке модель, собранную заново: все её копии в мире меняются сразу.
+    pub fn repile(&mut self, b: Key, body: &Body) -> Result<()> {
+        ensure!(self.sig_of(b) == Some(*b"STAT"), t!("это не статика"));
+        self.txn(tf!("{}: пересобрать модель", self.describe(b)), None, |s| s.dress_in(b, body))
+    }
     /// Имя записи, которое не зависит от порядка загрузки: «Skyrim.esm|01AB23».
     pub fn stable(&self, k: Key) -> String {
         format!("{}|{:06X}", self.plugin(key_plugin(k)).name, key_id(k))
@@ -47,20 +124,15 @@ impl Session {
         })
     }
     /// Заменить объекты одним: новая статика с этой моделью и границами встаёт в `spot`, исходные убираются.
-    pub fn pile(&mut self, keys: &[Key], edid: &str, model: &str, bounds: [[f32; 3]; 2], spot: Spot) -> Result<Key> {
+    pub fn pile(&mut self, keys: &[Key], edid: &str, body: &Body, spot: Spot) -> Result<Key> {
         ensure!(keys.len() > 1, t!("для сборки нужны хотя бы два объекта"));
         if let Some((k, why)) = keys.iter().find_map(|k| Some((k, self.unpilable(*k)?))) { anyhow::bail!("{}: {why}", self.describe_nested(*k)) }
         self.check_edid(edid)?;
         let to = self.site_of(keys)?;
         self.txn(tf!("Собрать в одну статику ({})", keys.len()), None, |s| {
             let b = s.create_in(*b"STAT", edid, None)?;
-            let mut ops = vec![EOp::Add("Model".into()), EOp::Set("Model".into(), EVal::Val(Val::Str(model.into())))];
-            for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                for (side, v) in [(1, bounds[0][i].floor()), (2, bounds[1][i].ceil())] {
-                    ops.push(EOp::Set(format!("Bounds.{axis}{side}"), EVal::Val(Val::Int(v.clamp(-32768.0, 32767.0) as i64))));
-                }
-            }
-            s.apply_ops(b, &ops)?;
+            s.apply_ops(b, &[EOp::Add("Model".into())])?;
+            s.dress_in(b, body)?;
             let k = s.place_in(b, to, spot, None)?;
             s.erase_in(keys)?;
             Ok(k)

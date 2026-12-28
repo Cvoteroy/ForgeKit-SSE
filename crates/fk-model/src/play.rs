@@ -46,7 +46,7 @@ pub struct Player {
 }
 
 /// Модель показывается уже «разгоревшейся»: дым и искры успели вылететь.
-pub(crate) const WARM: f32 = 2.0;
+pub const WARM: f32 = 2.0;
 const STEP: f32 = 1.0 / 30.0;
 
 #[derive(Default)]
@@ -110,6 +110,11 @@ impl Player {
     /// Имена последовательностей по порядку файла.
     pub fn sequences(&self) -> Vec<(usize, &str)> {
         self.nif.blocks.iter().enumerate().filter_map(|(i, b)| if let Block::Sequence(s) = b { Some((i, s.name.as_str())) } else { None }).collect()
+    }
+    /// Движение, с которым предмет просто стоит: знамя на ветру, фонарь на цепи. **[П]** Игра крутит его сама: последовательность
+    /// с таким именем есть у 151 модели игры, и у всех она идёт по кругу. Остальные (`Open`, `Stage1`) запускает событие.
+    pub fn idle(&self) -> Option<&str> {
+        self.nif.blocks.iter().find_map(|b| if let Block::Sequence(s) = b { (s.name.eq_ignore_ascii_case("SpecialIdle") && s.cycle == 0 && s.stop > s.start).then_some(s.name.as_str()) } else { None })
     }
     /// Включить последовательность и узнать, сколько она длится.
     pub fn choose(&mut self, name: Option<&str>) -> Option<f32> {

@@ -343,6 +343,46 @@ pub fn by_hand(data: &Path, file: &Path) -> Option<Need> {
     Some(Need { size: std::fs::metadata(file).ok()?.len(), how: How::Loose, why: t!("добавлен вручную").into(), from: From::File(PathBuf::from(file)), path: p })
 }
 
+/// Список файлов архива, как его выгружает окно «Archive Browser» CK: файл `.achlist`, массив строк JSON.
+///
+/// **[П]** Каждый путь начинается с `Data\\`: образца из CK под рукой нет, поэтому при чтении приставка не обязательна.
+pub fn write_list(paths: &[String]) -> String {
+    let rows: Vec<String> = paths.iter().map(|p| format!("\t\"Data\\\\{}\"", p.replace('\\', "\\\\").replace('"', "\\\""))).collect();
+    format!("[\r\n{}\r\n]\r\n", rows.join(",\r\n"))
+}
+/// Прочитать такой список: JSON или просто пути по одному в строке. Пути приводятся к виду, в котором их держит программа.
+pub fn read_list(text: &str) -> Vec<String> {
+    let text = text.trim_start_matches('\u{feff}');
+    let mut out: Vec<String> = vec![];
+    if text.trim_start().starts_with('[') {
+        let mut it = text.chars();
+        while it.by_ref().any(|c| c == '"') {
+            let mut s = String::new();
+            while let Some(c) = it.next().filter(|c| *c != '"') {
+                match if c == '\\' { it.next() } else { None } {
+                    // «\\» в JSON — это одна черта; одиночная перед буквой встречается в списках, набранных руками.
+                    Some(e @ ('\\' | '/' | '"')) => s.push(e),
+                    Some(e) => s.extend(['\\', e]),
+                    None => s.push(c),
+                }
+            }
+            out.push(s);
+        }
+    } else {
+        out.extend(text.lines().map(String::from));
+    }
+    for p in &mut out {
+        let l = p.trim().trim_matches('"').replace('/', "\\").to_lowercase();
+        // Полный путь с диска тоже годится: важно то, что после папки Data.
+        let from = if let Some(r) = l.strip_prefix("data\\") { r } else { l.rfind("\\data\\").map_or(&l[..], |i| &l[i + 6..]) };
+        *p = from.trim_start_matches('\\').to_string();
+    }
+    out.retain(|p| !p.is_empty());
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|p| seen.insert(p.clone()));
+    out
+}
+
 impl Nif {
     /// Все названные в модели файлы.
     pub fn files(&self) -> Vec<String> {
@@ -358,5 +398,22 @@ impl Nif {
         }
         v.retain(|t| !t.trim().is_empty());
         v
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lists_of_files_survive_a_round_trip() {
+        let v: Vec<String> = ["meshes\\my\\a.nif", "scripts\\it's \"b\".pex"].map(String::from).to_vec();
+        let t = write_list(&v);
+        assert_eq!(t, "[\r\n\t\"Data\\\\meshes\\\\my\\\\a.nif\",\r\n\t\"Data\\\\scripts\\\\it's \\\"b\\\".pex\"\r\n]\r\n");
+        assert_eq!(read_list(&t), v);
+        // Набранное руками: без удвоения черты, без приставки, с полным путём, с повтором, с другим регистром; и просто строки.
+        for t in ["[\"Data\\Textures\\n.dds\", \"scripts/b.pex\", \"D:\\\\Game\\\\Data\\\\Meshes\\\\A.nif\", \"SCRIPTS\\\\B.pex\"]", "\u{feff}Data\\Textures\\n.dds\r\nscripts/b.pex\r\n\r\nD:\\Game\\Data\\Meshes\\A.nif\nscripts\\b.pex"] {
+            assert_eq!(read_list(t), ["textures\\n.dds", "scripts\\b.pex", "meshes\\a.nif"]);
+        }
+        assert!(read_list("[]").is_empty() && read_list("").is_empty() && write_list(&[]).starts_with('['));
     }
 }

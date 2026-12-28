@@ -48,6 +48,9 @@ enum Do {
     Open(Key),
     Write(String, Vec<Star>),
     Pick([f32; 2]),
+    /// Другой перк и другой связанный навык узла.
+    Swap(u32),
+    Kin(u32),
     New([f32; 2]),
     Require(Key, Key),
 }
@@ -69,6 +72,14 @@ impl Editor {
         });
         if let Some(i) = self.done(r, |_| None) { self.stars.cur = Some(i) }
     }
+    /// Поправить один узел дерева.
+    pub(super) fn alter_star(&mut self, skill: Key, index: u32, what: &str, f: impl FnOnce(&mut Star)) {
+        let r = self.s.stars(skill).and_then(|mut v| {
+            f(v.iter_mut().find(|s| s.index == index).ok_or_else(|| anyhow::anyhow!(t!("такого узла в дереве нет")))?);
+            self.s.set_stars(skill, what, &v)
+        });
+        self.done(r, |_| None);
+    }
     pub(super) fn stars_window(&mut self, ctx: &egui::Context) {
         if !self.stars.open { return }
         let mut w = std::mem::take(&mut self.stars);
@@ -82,7 +93,7 @@ impl Editor {
         }
         let (mut open, mut act) = (true, None);
         let room = ctx.content_rect();
-        egui::Window::new(t!("Навыки и перки")).id(egui::Id::unique("stars")).open(&mut open).default_size([room.width().min(1200.0) - 40.0, room.height().min(820.0) - 60.0]).default_pos(room.min + vec2(20.0, 30.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Навыки и перки"), egui::Id::unique("stars"), &mut open).default_size([room.width().min(1200.0) - 40.0, room.height().min(820.0) - 60.0]).default_pos(room.min + vec2(20.0, 30.0)).show(ctx, |ui| {
             egui::Panel::left("skills").resizable(true).default_size(200.0).min_size(150.0).show(ui, |ui| self.skill_list(ui, &mut w));
             let Some(((k, _), v, flaws)) = &w.made else { ui.centered_and_justified(|ui| ui.weak(t!("Выберите навык слева"))); return };
             let (k, flaws) = (*k, flaws.clone());
@@ -100,6 +111,8 @@ impl Editor {
         match act {
             Some(Do::Open(k)) => self.open(k),
             Some(Do::Write(what, v)) => if let Some(k) = skill { let r = self.s.set_stars(k, &what, &v); self.done(r, |_| None); },
+            Some(Do::Swap(i)) => if let Some(k) = skill { self.picker = Some(Picker::new(Target::StarPerk(k, i), &[*b"PERK"])) },
+            Some(Do::Kin(i)) => if let Some(k) = skill { self.picker = Some(Picker::new(Target::StarSkill(k, i), &[*b"AVIF"])) },
             Some(Do::Pick(at)) => if let Some(k) = skill { self.picker = Some(Picker::new(Target::Star(k, at), &[*b"PERK"])) },
             Some(Do::New(at)) => if let Some(k) = skill { self.ask = Some(Ask::new(AskKind::Perk(k, at), String::new())) },
             Some(Do::Require(perk, up)) => { let r = self.s.require_perk(perk, up); self.done(r, |_| Some(t!("Условие добавлено").into())); }
@@ -200,6 +213,13 @@ impl Editor {
             }
         }
         ui.separator();
+        if s.perk.is_some() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(t!("Другой перк…")).on_hover_text(t!("Заменить перк в этом узле. Место и линии останутся. В CK: Change Perk")).clicked() { *act = Some(Do::Swap(s.index)) }
+                let kin = s.skill.and_then(|k| self.s.row(k)).map_or(t!("не задан").to_string(), |r| if r.name.is_empty() { r.edid.to_string() } else { r.name.to_string() });
+                if ui.button(tf!("Навык: {kin}")).on_hover_text(t!("Связанный навык узла. В CK: Set Associated Skill")).clicked() { *act = Some(Do::Kin(s.index)) }
+            });
+        }
         if ui.button(t!("Убрать из дерева")).on_hover_text(t!("Сама запись перка останется")).clicked() {
             let mut x = v.to_vec();
             match stars::drop(&mut x, s.index) {

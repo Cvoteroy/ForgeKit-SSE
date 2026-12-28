@@ -10,6 +10,54 @@ const NAME_W: f32 = 150.0;
 const PHASE_W: f32 = 130.0;
 const HEAD: f32 = 28.0;
 const LANE: f32 = 26.0;
+/// Флаг сцены: показывать текст реплик.
+const SHOW_TEXT: i64 = 4;
+
+/// Таблица «Edit Actor Behavior» и «Edit Actor Flags»: что прерывает сцену у каждого актёра. Возвращает правки.
+fn behaviour(ui: &mut Ui, actors: &[tree::Node], names: &[String]) -> Vec<EOp> {
+    // Событие и его биты: пауза и конец. Паузы по смерти игра не знает.
+    let what = [(t!("Смерть"), 0i64, 2i64), (t!("Бой"), 4, 8), (t!("Диалог"), 16, 32), (t!("Видит бой"), 64, 128)];
+    let title = |v: i64, pause: i64, end: i64| if v & end != 0 { t!("конец") } else if v & pause != 0 { t!("пауза") } else { t!("играет дальше") };
+    let mut ops = vec![];
+    let put = |i: usize, v: i64| EOp::Set(format!("Actors[{i}].BehaviourFlags"), EVal::Val(Val::Int(v)));
+    let pick = |ui: &mut Ui, id: String, name: String, now: &str, pause: i64| -> Option<i64> {
+        let mut out = None;
+        named(egui::ComboBox::from_id_salt(id).width(110.0).selected_text(now).show_ui(ui, |ui| for (n, t) in [(0, t!("играет дальше")), (1, t!("пауза")), (2, t!("конец"))] {
+            if (n != 1 || pause != 0) && ui.selectable_label(t == now, t).clicked() { out = Some(n) }
+        }).response, &name);
+        out
+    };
+    ui.strong(t!("Что будет со сценой, если актёр…"));
+    egui::Grid::new("behaviour").num_columns(7).striped(true).show(ui, |ui| {
+        ui.label("");
+        for (t, ..) in what { ui.weak(t); }
+        ui.weak(t!("Игрок не активирует")).on_hover_text("No Player Activation");
+        ui.weak(t!("Необязателен")).on_hover_text("Optional");
+        ui.end_row();
+        for (i, a) in actors.iter().enumerate() {
+            let (v, f) = (int(a, "BehaviourFlags"), int(a, "Flags"));
+            ui.label(&names[i]);
+            for (t, pause, end) in what {
+                if let Some(n) = pick(ui, format!("b{i}{end}"), format!("{t}: {}", names[i]), title(v, pause, end), pause) { ops.push(put(i, v & !(pause | end) | [0, pause, end][n as usize])) }
+            }
+            for (bit, t) in [(1i64, t!("Игрок не активирует")), (2, t!("Необязателен"))] {
+                let mut on = f & bit != 0;
+                if named(ui.checkbox(&mut on, ""), &format!("{t}: {}", names[i])).changed() { ops.push(EOp::Set(format!("Actors[{i}].Flags"), EVal::Val(Val::Int(f ^ bit)))) }
+            }
+            ui.end_row();
+        }
+        if actors.len() > 1 {
+            ui.strong(t!("Всем сразу"));
+            for (t, pause, end) in what {
+                if let Some(n) = pick(ui, format!("all{end}"), tf!("{t}: всем"), "—", pause) {
+                    ops.extend(actors.iter().enumerate().map(|(i, a)| put(i, int(a, "BehaviourFlags") & !(pause | end) | [0, pause, end][n as usize])));
+                }
+            }
+            ui.end_row();
+        }
+    });
+    ops
+}
 
 impl Editor {
     pub(super) fn scenes_ui(&mut self, ui: &mut Ui, q: Key, parts: &Parts) {
@@ -50,6 +98,8 @@ impl Editor {
         let Ok(d) = &*dec else { return };
         let list = |k: &str| tree::find(&d.nodes, k).map(|n| n.children.as_slice()).unwrap_or_default();
         let (phases, actors, actions) = (list("Phases"), list("Actors"), list("Actions"));
+        let flags = d.nodes.iter().find(|n| n.key == "Flags").and_then(|n| match n.val() { Some(Val::Int(i)) => Some(*i), _ => None }).unwrap_or(0);
+        let mut loud = flags & SHOW_TEXT != 0;
         let aliases = self.s.aliases(q);
         let alias = |id: i64| aliases.iter().find(|a| a.0 == id).map_or(tf!("алиас {id}?"), |a| a.1.clone());
         let ids: Vec<i64> = actors.iter().map(|a| int(a, "ActorID")).collect();
@@ -68,6 +118,12 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             if ui.button(t!("+ Фаза")).clicked() {
                 ops = Some(vec![EOp::Add("Phases".into())]);
+            }
+            if let ScenePick::Phase(i) = self.qw.pick {
+                if i < phases.len() && ui.button(tf!("+ Фаза перед {}", i + 1)).on_hover_text(t!("Действия и код следующих фаз сдвинутся вместе с ними. В CK: Insert Phase Before")).clicked() {
+                    let r = self.s.insert_phase(sc, i);
+                    self.done(r, |_| None);
+                }
             }
             ui.menu_button(t!("+ Актёр"), |ui| {
                 for (id, n, _) in aliases.iter().filter(|a| !a.2 && !ids.contains(&a.0)) {
@@ -88,6 +144,16 @@ impl Editor {
                     }
                 }
             }
+            if let ScenePick::Action(i) = self.qw.pick {
+                if i < actions.len() && ui.button(t!("Копировать действие")).on_hover_text(t!("Вставить его можно и в другую сцену. В CK: Copy Action")).clicked() { self.qw.taken = Some((sc, i)) }
+            }
+            if let Some((from, i)) = self.qw.taken.filter(|t| self.s.exists(t.0)) {
+                if ui.add_enabled(sel_actor.is_some() && !phases.is_empty(), egui::Button::new(t!("Вставить действие"))).on_hover_text(t!("Выбранному актёру, начиная с выбранной фазы. В CK: Paste Action")).clicked() {
+                    let r = self.s.copy_action(from, i, sc, sel_actor.unwrap(), sel_phase);
+                    if let Some(n) = self.done(r, |_| None) { self.qw.pick = ScenePick::Action(n) }
+                }
+            }
+            if ui.checkbox(&mut loud, t!("Весь текст")).on_hover_text(t!("На полосках сами слова, а не имена тем. Хранится в сцене: Show All Text")).changed() { ops = Some(vec![EOp::Set("Flags".into(), EVal::Val(Val::Int(flags ^ SHOW_TEXT)))]) }
             let del = match self.qw.pick {
                 ScenePick::Action(i) if i < actions.len() => Some(tf!("Удалить действие {}", i + 1)),
                 ScenePick::Phase(i) if i < phases.len() => Some(tf!("Удалить фазу {}", i + 1)),
@@ -184,7 +250,10 @@ impl Editor {
                             painter.rect_stroke(r, 4.0, Stroke::new(2.0, ACCENT), egui::StrokeKind::Inside);
                         }
                         let t = self.action_label(a, p, ty);
-                        text(r, &t, Color32::from_gray(235));
+                        // Флаг сцены «Show All Text»: на полоске сами слова, а не имя темы.
+                        let said = if ty == 0 { self.action_text(a, p) } else { String::new() };
+                        text(r, if loud && !said.is_empty() { &said } else { &t }, Color32::from_gray(235));
+                        let t = if said.is_empty() { t } else { format!("{t}\n«{said}»") };
                         let body = hit(ui, r, ("action", i), tf!("Действие {}: {t}", i + 1), Sense::click_and_drag()).on_hover_text(tf!("{t}\nФазы {}–{}. Тяните, чтобы сдвинуть; правый край меняет длину", b + 1, e + 1));
                         let edge = ui.interact(Rect::from_min_max(pos2(r.right() - 8.0, r.top()), r.max), ui.scope_id().with(("edge", i)), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
                         if body.clicked() {
@@ -228,6 +297,12 @@ impl Editor {
                     ui.weak(t!("Щёлкните фазу, актёра или действие. Код начала и конца всей сцены:"));
                     self.fragment_box(ui, sc, Slot::Begin, t!("При начале сцены"));
                     self.fragment_box(ui, sc, Slot::End, t!("При завершении сцены"));
+                    if !actors.is_empty() {
+                        ui.separator();
+                        let names: Vec<String> = ids.iter().map(|i| alias(*i)).collect();
+                        let set = behaviour(ui, actors, &names);
+                        if !set.is_empty() { let r = self.s.edit(sc, &set); self.done(r, |_| None); }
+                    }
                     return;
                 }
             };
@@ -244,6 +319,12 @@ impl Editor {
         });
     }
 
+    /// Что говорят в этом действии: ответы всех реплик темы подряд.
+    fn action_text(&self, a: &tree::Node, plugin: u16) -> String {
+        let Some(Val::Form(f)) = child(a, "Topic").and_then(|c| c.val()) else { return String::new() };
+        let Some(t) = self.s.global(plugin, *f) else { return String::new() };
+        self.s.ordered_infos(t).into_iter().flat_map(|i| self.s.lines(i)).map(|l| l.text).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" / ")
+    }
     fn action_label(&self, a: &tree::Node, plugin: u16, ty: i64) -> String {
         let n = txt(a, "Name");
         let form = |x: Option<&Val>| if let Some(Val::Form(f)) = x { self.s.global(plugin, *f) } else { None };

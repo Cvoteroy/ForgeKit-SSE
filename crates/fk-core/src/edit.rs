@@ -16,6 +16,10 @@ pub enum Op {
     AddScript(String, String),
     /// Добавить свойство скрипту: путь скрипта, имя, тип (1–5, 11–15).
     AddProp(String, String, u8),
+    /// Поставить элемент списка (`Conditions[2]`) на другое место.
+    Move(String, usize),
+    /// Вставить в список готовый элемент на место с этим номером: его подзаписи, а у массива — одна, с байтами элемента.
+    Insert(String, usize, Vec<Sub>),
 }
 
 pub fn put_int(i: Int, v: i64) -> Result<Vec<u8>> {
@@ -41,6 +45,15 @@ fn encode(ty: &Ty, v: &Val) -> Result<Vec<u8>> {
             [s.as_bytes(), b"\0"].concat()
         }
         (Ty::LenStr4, Val::Str(s)) => [&(s.len() as u32).to_le_bytes(), s.as_bytes()].concat(),
+        (Ty::Chars(n), Val::Str(s)) => {
+            // Путь кончается нулём, а код из четырёх букв занимает поле целиком.
+            let most = if *n > 4 { n - 1 } else { *n };
+            ensure!(!s.contains('\0'), t!("строка содержит нулевой символ"));
+            ensure!(s.len() <= most, tf!("строка слишком длинная: {} из {most} знаков", s.len()));
+            let mut b = s.as_bytes().to_vec();
+            b.resize(*n, 0);
+            b
+        }
         (Ty::LenStr2, Val::Str(s)) => {
             ensure!(s.len() <= 0xFFFF, t!("строка слишком длинная"));
             [&(s.len() as u16).to_le_bytes(), s.as_bytes()].concat()
@@ -65,6 +78,7 @@ fn default_bytes(ty: &'static Ty, def: f64, subs: &mut Vec<Sub>, si: usize, base
         Ty::CondOp | Ty::ZStr | Ty::LStr => vec![0],
         Ty::CondFn | Ty::LenStr2 | Ty::CArray2(_) => vec![0; 2],
         Ty::Bytes(n) => vec![0; n.unwrap_or(0)],
+        Ty::Chars(n) => vec![0; *n],
         Ty::Marker | Ty::Nothing | Ty::Array(_) => vec![],
         Ty::NArray(n, t) => {
             for _ in 0..*n {
@@ -331,6 +345,39 @@ pub fn apply(def: &'static RecordDef, mut subs: Vec<Sub>, op: &Op, cx: &Cx) -> R
                 _ => bail!(t!("это поле обязательно, удалить его нельзя")),
             }
         }
+        Op::Move(path, to) => {
+            let (up, i) = split_parent(path).context(t!("переставить можно только элемент списка"))?;
+            let list = node(up)?;
+            let (a, b) = (list.children.get(i), list.children.get(*to));
+            let (Some(a), Some(b)) = (a, b) else { bail!(t!("в списке нет такого места")) };
+            match &list.kind {
+                Kind::List(_) => shift(&mut subs, a.loc.sub..a.loc.sub_end, b.loc.sub..b.loc.sub_end),
+                Kind::Array(..) => shift(&mut subs[a.loc.sub].data, a.loc.off..a.loc.off + a.loc.len, b.loc.off..b.loc.off + b.loc.len),
+                _ => bail!(t!("переставить можно только элемент списка")),
+            }
+        }
+        Op::Insert(path, at, new) => {
+            let n = node(path)?;
+            match &n.kind {
+                Kind::List(_) => {
+                    let i = n.children.get(*at).map_or(n.loc.sub_end, |c| c.loc.sub);
+                    subs.splice(i..i, new.iter().cloned());
+                }
+                Kind::Array(_, counted) => {
+                    let [x] = &new[..] else { bail!(t!("сюда нельзя добавить элемент")) };
+                    let i = n.children.get(*at).map_or(n.loc.off + n.loc.len, |c| c.loc.off);
+                    let s = &mut subs[n.loc.sub];
+                    splice(s, i, 0, &x.data);
+                    bump(s, n.loc.off, *counted, 1)?;
+                }
+                // Списка ещё нет: подзапись состоит из одного этого элемента.
+                Kind::Missing(Item::Sub { sig, field, .. }) if matches!(field.ty, Ty::Array(_)) => {
+                    let [x] = &new[..] else { bail!(t!("сюда нельзя добавить элемент")) };
+                    subs.insert(n.loc.sub, Sub { sig: *sig, data: x.data.clone() });
+                }
+                _ => bail!(t!("сюда нельзя добавить элемент")),
+            }
+        }
         Op::AddScript(path, name) => {
             ensure!(valid_name(name, ":"), tf!("недопустимое имя скрипта «{name}»"));
             let n = node(path)?;
@@ -376,6 +423,12 @@ pub fn apply(def: &'static RecordDef, mut subs: Vec<Sub>, op: &Op, cx: &Cx) -> R
     }
     fix_counts(def, &mut subs)?;
     Ok(subs)
+}
+/// Переставить отрезок `from` списка на место отрезка `to`.
+fn shift<T: Clone>(v: &mut Vec<T>, from: std::ops::Range<usize>, to: std::ops::Range<usize>) {
+    let part: Vec<T> = v.drain(from.clone()).collect();
+    let at = if to.start > from.start { to.end - part.len() } else { to.start };
+    v.splice(at..at, part);
 }
 
 
@@ -494,6 +547,30 @@ fn level_counts(items: &'static [Item], lv: &Level, subs: &[Sub], out: &mut Vec<
     Ok(())
 }
 
+/// Шаги дерева процедур: у ветви есть `PRCB` с числом детей, у процедуры его нет, зато есть `FNAM`. Так у всех 31 ветви и 62 процедур
+/// открытых модов. Лишний `PRCB` превращает процедуру в пустую ветвь: по нему их и различают.
+fn procedure_steps(subs: &mut Vec<Sub>) {
+    let Some(mut i) = subs.iter().position(|s| s.sig == *b"XNAM") else { return };
+    while let Some(at) = subs[i..].iter().position(|s| matches!(&s.sig, b"ANAM" | b"UNAM" | b"POBA")).map(|x| x + i).filter(|a| subs[*a].sig == *b"ANAM") {
+        let end = subs[at + 1..].iter().position(|s| matches!(&s.sig, b"ANAM" | b"UNAM" | b"POBA")).map_or(subs.len(), |x| x + at + 1);
+        let find = |s: &[Sub], sig: &[u8; 4]| s[at..end].iter().position(|x| x.sig == *sig).map(|x| x + at);
+        let kind = subs[at].data.split(|b| *b == 0).next().unwrap_or_default().to_vec();
+        match (kind.as_slice(), find(subs, b"PRCB")) {
+            (b"Procedure", root) => {
+                if let (Some(p), None) = (find(subs, b"PNAM"), find(subs, b"FNAM")) { subs.insert(p + 1, Sub::new(b"FNAM", vec![0; 4])) }
+                // Ветвь с детьми не трогаем: без счётчика они остались бы ничьими.
+                if let Some(r) = root.filter(|r| subs[*r].data.iter().take(4).all(|b| *b == 0)) { subs.remove(r); }
+            }
+            (b"", _) | (_, Some(_)) => {}
+            (_, None) => {
+                let to = (at..end).rev().find(|x| matches!(&subs[*x].sig, b"ANAM" | b"CITC" | b"CTDA" | b"CIS1" | b"CIS2")).unwrap_or(at) + 1;
+                subs.insert(to, Sub::new(b"PRCB", vec![0; 8]));
+            }
+        }
+        i = at + 1;
+    }
+}
+
 /// Привести в соответствие счётчики (KSIZ, LLCT, COCT, SPCT, PRKZ, CITC, DEST, контрэффекты…).
 fn fix_counts(def: &'static RecordDef, subs: &mut Vec<Sub>) -> Result<()> {
     let (lv, _) = match_level(&def.items, subs, 0, true, true);
@@ -523,6 +600,44 @@ fn fix_counts(def: &'static RecordDef, subs: &mut Vec<Sub>) -> Result<()> {
             d.data[20..22].copy_from_slice(&n.to_le_bytes());
         }
     }
+    let long = |s: &[Sub], sig: &[u8; 4]| s.iter().find(|x| x.sig == *sig).map_or(0, |x| x.data.len() / 4);
+    if def.sig == *b"COLL" {
+        let n = long(subs, b"CNAM") as u32;
+        if let Some(d) = subs.iter_mut().find(|s| s.sig == *b"INTV" && s.data.len() == 4) { d.data = n.to_le_bytes().to_vec() }
+    }
+    // «Активируется вместе с…»: перед списком всегда стоит признак `XAPD`. Без него список некому прочесть.
+    if !subs.iter().any(|s| s.sig == *b"XAPD") {
+        if let Some(i) = subs.iter().position(|s| s.sig == *b"XAPR") { subs.insert(i, Sub::new(b"XAPD", vec![0])) }
+    }
+    // Алиас, который создаёт предмет: рядом всегда записан уровень сложности.
+    if def.sig == *b"QUST" {
+        let mut i = 0;
+        while let Some(at) = subs[i..].iter().position(|s| s.sig == *b"ALCO").map(|x| x + i) {
+            let end = subs[at..].iter().position(|s| s.sig == *b"ALED").map_or(subs.len(), |x| x + at);
+            if !subs[at..end].iter().any(|s| s.sig == *b"ALCL") {
+                let to = subs[at..end].iter().position(|s| s.sig == *b"ALCA").map_or(at, |x| x + at) + 1;
+                subs.insert(to, Sub::new(b"ALCL", vec![0; 4]));
+            }
+            i = end;
+        }
+    }
+    // Связанные комнаты и течения: в игре счётчик равен длине списка у всех 1 991 комнаты и 149 течений.
+    if matches!(&def.sig, b"REFR" | b"CELL") {
+        let rooms = count(subs, b"XLRM") as u8;
+        if let Some(d) = subs.iter_mut().find(|s| s.sig == *b"XRMR" && !s.data.is_empty()) { d.data[0] = rooms }
+        let flows = subs.iter().find(|x| x.sig == *b"XWCU").map(|x| (x.data.len() / 16) as u32);
+        if let (Some(n), Some(d)) = (flows, subs.iter_mut().find(|s| matches!(&s.sig, b"XWCN" | b"XWCS") && s.data.len() == 4)) { d.data = n.to_le_bytes().to_vec() }
+    }
+    // Сумма пяти счётчиков шагов равна длине списка. Разница достаётся последним видам движения: правильно раскладывает `Session::set_steps`.
+    if def.sig == *b"FSTS" {
+        let n = long(subs, b"DATA") as i64;
+        if let Some(d) = subs.iter_mut().find(|s| s.sig == *b"XCNT" && s.data.len() == 20) {
+            let mut c: Vec<i64> = d.data.chunks_exact(4).map(|x| u32at(x, 0) as i64).collect();
+            let mut more = n - c.iter().sum::<i64>();
+            for x in c.iter_mut().rev() { let new = (*x + more).max(0); more -= new - *x; *x = new; }
+            d.data = c.iter().flat_map(|x| (*x as u32).to_le_bytes()).collect();
+        }
+    }
     // Число анимаций и число входных данных пакета: во всех оригинальных файлах равны длине списков.
     if matches!(&def.sig, b"PACK" | b"IDLM") {
         let n = subs.iter().find(|s| s.sig == *b"IDLA").map_or(0, |s| s.data.len() / 4);
@@ -531,6 +646,7 @@ fn fix_counts(def: &'static RecordDef, subs: &mut Vec<Sub>) -> Result<()> {
         }
     }
     if def.sig == *b"PACK" {
+        procedure_steps(subs);
         let end = subs.iter().position(|s| s.sig == *b"XNAM").unwrap_or(subs.len());
         let n = count(&subs[..end], b"ANAM") as u32;
         if let Some(c) = subs[..end].iter_mut().find(|s| s.sig == *b"PKCU" && s.data.len() >= 4) {
@@ -626,7 +742,7 @@ pub fn parse_val(ty: &Ty, t: &str) -> Result<Val> {
         }
         Ty::Div(..) => Val::Div(parse_num(t)?),
         Ty::F32 => Val::F32(parse_num(t)? as f32),
-        Ty::ZStr | Ty::LStr | Ty::LenStr2 | Ty::LenStr4 => Val::Str(t.to_string()),
+        Ty::ZStr | Ty::LStr | Ty::LenStr2 | Ty::LenStr4 | Ty::Chars(_) => Val::Str(t.to_string()),
         _ => bail!(t!("это поле нельзя задать текстом")),
     })
 }

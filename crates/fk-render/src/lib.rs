@@ -13,4 +13,4 @@ pub mod water;
 #[cfg(windows)]
 mod d3d;
 #[cfg(windows)]
-pub use d3d::{Flora, Heaven, Item, Model, Renderer, Shelf, Smooth};
+pub use d3d::{Flora, Heaven, Item, Model, Picture, Renderer, Shelf, Smooth};

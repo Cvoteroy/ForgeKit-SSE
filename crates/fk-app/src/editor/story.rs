@@ -1,87 +1,84 @@
-//! Менеджер сюжетов: какие квесты запускает событие.
+//! Менеджер сюжетов: какие квесты запускает событие. Дерево то же, что у анимаций и путей камеры: порядок решает, кто первый.
+use super::boughs::Do;
 use super::*;
-
-#[derive(Default)]
-pub struct Story {
-    tree: Option<(u64, fk_core::quest::StoryTree)>,
-}
 
 impl Editor {
     pub(super) fn story_ui(&mut self, ui: &mut Ui) {
-        if self.story.tree.as_ref().is_none_or(|t| t.0 != self.s.revision) {
-            self.story.tree = Some((self.s.revision, self.s.story_tree()));
-        }
-        let cur = self.current.filter(|k| matches!(self.s.sig_of(*k), Some(s) if matches!(&s, b"SMEN" | b"SMBN" | b"SMQN")));
-        ui.horizontal(|ui| {
-            let sig = cur.and_then(|k| self.s.sig_of(k));
-            let parent = matches!(sig, Some(s) if s != *b"SMQN");
+        let sig = *b"SMEN";
+        let mut w = std::mem::take(&mut self.story);
+        w.open = Some(sig);
+        let g = w.fresh(&self.s);
+        // Событий немного: сначала они раскрыты.
+        if w.first() { w.expand(g.of(None).iter().copied()) }
+        let mut act = None;
+        let cur = w.cur.filter(|k| self.s.exists(*k));
+        ui.horizontal_wrapped(|ui| {
+            let node = cur.and_then(|k| self.s.sig_of(k)).unwrap_or_default();
+            let up = matches!(&node, b"SMEN" | b"SMBN");
             for (t, s) in [(t!("+ Ветка"), *b"SMBN"), (t!("+ Узел квестов"), *b"SMQN")] {
-                if ui.add_enabled(parent, egui::Button::new(t)).on_disabled_hover_text(t!("Сначала выберите событие или ветку")).clicked() {
+                if ui.add_enabled(up, egui::Button::new(t)).on_disabled_hover_text(t!("Сначала выберите событие или ветку")).clicked() {
                     self.ask = Some(Ask::new(AskKind::Story(s, cur.unwrap()), String::new()));
                 }
             }
-            if ui.add_enabled(sig == Some(*b"SMQN"), egui::Button::new(t!("+ Квест в узел"))).on_disabled_hover_text(t!("Сначала выберите узел квестов")).clicked() {
+            if ui.add_enabled(node == *b"SMQN", egui::Button::new(t!("+ Квест в узел"))).on_disabled_hover_text(t!("Сначала выберите узел квестов")).clicked() {
                 self.picker = Some(Picker::new(Target::StoryQuest(cur.unwrap()), &[*b"QUST"]));
             }
-            ui.weak(t!("Игра идёт по дереву сверху вниз и запускает первый подходящий квест"));
+            if ui.button(t!("Раскрыть всё")).clicked() { w.expand(g.kin.keys().copied()) }
+            if ui.button(t!("Свернуть всё")).clicked() { w.collapse() }
         });
-        ui.separator();
-        let tree = self.story.tree.take().unwrap();
-        let mut go = None;
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            let roots = tree.1.get(&None).cloned().unwrap_or_default();
-            if roots.is_empty() {
-                ui.weak(t!("В загруженных плагинах нет узлов менеджера сюжетов: корневые события находятся в Skyrim.esm."));
+        if g.of(None).is_empty() {
+            ui.weak(t!("В загруженных плагинах нет узлов менеджера сюжетов: корневые события находятся в Skyrim.esm."));
+            w.keep(g);
+            self.story = w;
+            return;
+        }
+        egui::Panel::right("story node").resizable(true).default_size(360.0).max_size(ui.available_width() * 0.6).show(ui, |ui| egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match cur {
+            Some(k) => self.story_card(ui, k, &g, &mut act),
+            None => { ui.weak(t!("Выберите событие, ветку или узел: здесь будут условия и свойства")); }
+        }));
+        self.bough_bar(ui, sig, &mut w, &g, &mut act);
+        let roots = g.of(None).to_vec();
+        self.bough_tree(ui, sig, &mut w, &g, &roots, &mut act);
+        w.keep(g);
+        self.story = w;
+        match act {
+            Some(Do::Move(k, up, after)) => {
+                let r = self.s.graft(k, up, after);
+                self.done(r, |_| None);
+                self.story.point(k);
             }
-            for k in roots {
-                self.story_node(ui, &tree.1, k, 0, &mut go);
-            }
-        });
-        self.story.tree = Some(tree);
-        if let Some(k) = go {
-            self.open(k);
+            Some(Do::Open(k)) if self.s.sig_of(k) == Some(*b"QUST") => self.open_quest(k),
+            Some(Do::Open(k)) => self.open(k),
+            Some(Do::Edit(k, ops)) => { let r = self.s.edit(k, &ops); self.done(r, |_| None); }
+            Some(Do::Remove(k)) => self.confirm = Some(Confirm::Remove(vec![k])),
+            _ => {}
         }
     }
-    fn story_node(&self, ui: &mut Ui, t: &fk_core::quest::StoryTree, k: Key, depth: usize, go: &mut Option<Key>) {
-        // Замкнутое дерево в повреждённом плагине не должно зациклить окно.
-        if depth > 40 {
-            return;
+    /// Рамки «Node Properties» и «Node Conditions» окна CK, у узла — ещё и его квесты по порядку.
+    fn story_card(&mut self, ui: &mut Ui, k: Key, g: &fk_core::boughs::Grove, act: &mut Option<Do>) {
+        ui.strong(self.s.describe(k));
+        if ui.button(t!("Открыть запись")).clicked() { *act = Some(Do::Open(k)) }
+        if let Some(t) = g.odd.get(&k) { ui.add(egui::Label::new(RichText::new(t).color(ACCENT)).wrap()); }
+        ui.separator();
+        let quests = self.s.story_quests(k);
+        if self.s.sig_of(k) == Some(*b"SMQN") {
+            ui.strong(tf!("Квесты по порядку ({})", quests.len()));
+            for (i, q) in quests.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.weak(format!("{}", i + 1));
+                    let t = self.s.row(*q).map_or_else(|| self.s.form_id(*q), |r| r.edid.to_string());
+                    if ui.link(&t).clicked() { *act = Some(Do::Open(*q)) }
+                    let mut go = |on: bool, ui: &mut Ui, text: &str, name: String, op: EOp| if named(ui.add_enabled(on, egui::Button::new(text).small()), &name).clicked() { *act = Some(Do::Edit(k, vec![op])) };
+                    go(i > 0, ui, "▲", tf!("Раньше: {t}"), EOp::Move(format!("Quests[{i}]"), i.saturating_sub(1)));
+                    go(i + 1 < quests.len(), ui, "▼", tf!("Позже: {t}"), EOp::Move(format!("Quests[{i}]"), i + 1));
+                    go(true, ui, "✕", tf!("Убрать из узла: {t}"), EOp::Remove(format!("Quests[{i}]")));
+                });
+            }
+            ui.separator();
         }
-        let kids = t.get(&Some(k)).map(|v| v.as_slice()).unwrap_or_default();
-        let sig = self.s.sig_of(k).unwrap_or_default();
-        let icon = match &sig {
-            b"SMEN" => t!("Событие"),
-            b"SMBN" => t!("Ветка"),
-            _ => t!("Квесты"),
-        };
-        let quests = if sig == *b"SMQN" { self.s.story_quests(k) } else { vec![] };
-        let line = |ui: &mut Ui, go: &mut Option<Key>| {
-            ui.weak(icon);
-            if ui.selectable_label(self.current == Some(k), self.s.describe(k)).clicked() {
-                *go = Some(k);
-            }
-            let n = self.s.int_at(k, "ConditionCount").unwrap_or(0);
-            if n > 0 {
-                ui.weak(tf!("условий: {n}"));
-            }
-        };
-        if kids.is_empty() && quests.is_empty() {
-            ui.horizontal(|ui| {
-                ui.add_space(18.0);
-                line(ui, go);
-            });
-            return;
-        }
-        let id = ui.make_persistent_id(("story", k));
-        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, depth < 2).show_header(ui, |ui| line(ui, go)).body(|ui| {
-            for q in quests {
-                if ui.link(self.s.describe(q)).clicked() {
-                    *go = Some(q);
-                }
-            }
-            for &c in kids {
-                self.story_node(ui, t, c, depth + 1, go);
-            }
-        });
+        let Some((_, _, p, _, dec, _)) = self.decoded(k) else { return };
+        let Ok(d) = &*dec else { return };
+        let v: Vec<(&tree::Node, String)> = d.nodes.iter().filter(|n| !matches!(n.key, "ParentNode" | "PreviousNode" | "ConditionCount")).map(|n| (n, n.key.to_string())).collect();
+        self.nodes_form(ui, k, p, &v, vec![]);
     }
 }

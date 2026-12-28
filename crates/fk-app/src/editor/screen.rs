@@ -134,7 +134,7 @@ impl Editor {
         }
         let (mut open, mut act) = (true, None);
         let room = ctx.content_rect();
-        egui::Window::new(t!("Эффекты экрана")).id(egui::Id::unique("screens")).open(&mut open).default_size([room.width().min(1160.0) - 40.0, room.height().min(860.0) - 60.0]).default_pos(room.min + vec2(50.0, 30.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Эффекты экрана"), egui::Id::unique("screens"), &mut open).default_size([room.width().min(1160.0) - 40.0, room.height().min(860.0) - 60.0]).default_pos(room.min + vec2(50.0, 30.0)).show(ctx, |ui| {
             egui::Panel::left("screen list").resizable(true).default_size(190.0).show(ui, |ui| {
                 if ui.button(t!("+ Новый эффект…")).clicked() { act = Some(Do::New) }
                 if let Some(k) = self.shelf(ui, *b"IMAD", &mut w.find, w.cur) { (w.cur, w.time, w.pick, w.made) = (Some(k), 0.0, None, None) }

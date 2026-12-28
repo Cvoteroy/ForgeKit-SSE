@@ -27,11 +27,11 @@ pub fn volume_half(v: &fk_core::world::Volume) -> [f32; 3] {
     }
 }
 /// Всё, из чего строится навмеш сцены, и нашёлся ли пол у входов. `solids` читает столкновения моделей.
-pub fn whole(s: &Stage, square: Option<(i32, i32)>, layers: &FxHashSet<u32>, seeds: &[V3], start: bool, solids: &mut dyn FnMut(&[Arc<Look>]) -> FxHashMap<u64, Arc<Solids>>) -> (Terrain, bool) {
+pub fn whole(s: &Stage, square: Option<(i32, i32)>, layers: &FxHashSet<u32>, seeds: &[V3], start: bool, land: bool, solids: &mut dyn FnMut(&[Arc<Look>]) -> FxHashMap<u64, Arc<Solids>>) -> (Terrain, bool) {
     let mut take = |start: bool| {
         let things = solid_things(s, square, start);
         let known = solids(&looks(&things));
-        terrain(s, square, &things, &known, layers, seeds.to_vec(), start)
+        terrain(s, square, &things, &known, layers, seeds.to_vec(), start, land)
     };
     let t = take(start);
     // Дом, который игрок ещё не построил: в начале игры у входа нет даже пола. Тогда берём всё, что не выключено само.
@@ -100,7 +100,8 @@ pub fn block(at: &Transform, half: V3) -> (Vec<V3>, Vec<[u32; 3]>) {
     (v, vec![[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
 }
 /// Собрать всё вместе. `seeds` — места, где появляются вошедшие.
-pub fn terrain(s: &Stage, square: Option<(i32, i32)>, things: &[Stand], solids: &FxHashMap<u64, Arc<Solids>>, layers: &FxHashSet<u32>, seeds: Vec<V3>, start: bool) -> Terrain {
+#[allow(clippy::too_many_arguments)]
+pub fn terrain(s: &Stage, square: Option<(i32, i32)>, things: &[Stand], solids: &FxHashMap<u64, Arc<Solids>>, layers: &FxHashSet<u32>, seeds: Vec<V3>, start: bool, land: bool) -> Terrain {
     let mut t = Terrain { seeds, ..Default::default() };
     // В начале игры варианты уже разведены; иначе в сцене стоят все сразу, и сравнивать нужно зависимое со всем, что
     // стоит на том же месте.
@@ -143,7 +144,7 @@ pub fn terrain(s: &Stage, square: Option<(i32, i32)>, things: &[Stand], solids: 
             t.add(&v, &k);
         }
     }
-    for l in s.land.iter().filter(|l| square.is_none_or(|g| (l.grid.0 - g.0).abs() <= 1 && (l.grid.1 - g.1).abs() <= 1)) {
+    for l in s.land.iter().filter(|_| land).filter(|l| square.is_none_or(|g| (l.grid.0 - g.0).abs() <= 1 && (l.grid.1 - g.1).abs() <= 1)) {
         let v: Vec<V3> = (0..SIDE * SIDE).map(|i| l.point(i % SIDE, i / SIDE)).collect();
         t.add(&v, &l.triangles(false));
     }
@@ -188,7 +189,7 @@ mod tests {
         fn new() -> Yard { Yard { s: blank(), solids: Default::default() } }
         fn put(&mut self, class: Class, all: Vec<Solid>, f: impl FnOnce(&mut Look, &mut Thing)) {
             let id = self.s.things.len() as u64 + 1;
-            let mut look = Look { id, key: id as Key, sig: *b"STAT", name: String::new(), path: "a.nif".into(), swaps: vec![], actor: None, water: None, bulb: None, class, decal: None, sign: false, bounds: [[0.0; 3]; 2], breaks: false, rule: Rule::Shape };
+            let mut look = Look { id, key: id as Key, sig: *b"STAT", name: String::new(), path: "a.nif".into(), swaps: vec![], actor: None, dust: None, water: None, bulb: None, class, decal: None, sign: false, bounds: [[0.0; 3]; 2], breaks: false, rule: Rule::Shape };
             let at = Placed { key: id as Key, spot: Spot { scale: 1.0, ..Default::default() }, ..Default::default() };
             let mut t = Thing { at, on: true, look: Arc::new(look.clone()) };
             f(&mut look, &mut t);
@@ -199,7 +200,7 @@ mod tests {
         fn tris(&self, start: bool) -> usize {
             let layers = (0..64).collect();
             let v = solid_things(&self.s, None, start);
-            terrain(&self.s, None, &v, &self.solids, &layers, vec![], start).tris.len()
+            terrain(&self.s, None, &v, &self.solids, &layers, vec![], start, true).tris.len()
         }
     }
     const BOX: usize = 12;
@@ -291,7 +292,7 @@ mod tests {
             y.put(Class::Furniture, table(), |l, t| { l.rule = rule; l.bounds = [[-55.0, -55.0, 0.0], [55.0, 55.0, 62.0]]; t.at.spot.pos = [1000.0, 0.0, 10.0] });
             let layers = (0..64).collect();
             let v = solid_things(&y.s, None, true);
-            let t = terrain(&y.s, None, &v, &y.solids, &layers, vec![], true);
+            let t = terrain(&y.s, None, &v, &y.solids, &layers, vec![], true, true);
             (t.tris.len(), t.verts.iter().map(|p| p[2]).fold(f32::MAX, f32::min), t.verts.iter().map(|p| p[0]).fold(f32::MIN, f32::max))
         };
         assert_eq!(low(Rule::Skip).0, 0);

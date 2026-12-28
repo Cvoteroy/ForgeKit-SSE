@@ -117,3 +117,46 @@ fn scripts_of_other_mods_are_told_from_own() {
     assert!(l.foreign("actor", "Fill.esp") && l.foreign("quest", "Fill.esp"), "отдельный файл рядом ничего не меняет");
     assert!(!l.foreign("myquest", "Fill.esp") && l.foreign("myquest", "Other.esp") && !l.foreign("nothing", "Fill.esp"));
 }
+
+/// «Add Script Property»: строка встаёт в исходник, он собирается, а в записи свойство начинает со значения из скрипта.
+#[test]
+fn a_property_is_added_to_the_source_and_starts_with_its_default() {
+    use fk_core::pexfile::V;
+    let t = data();
+    let src = t.path().join("Source/Scripts/Other.psc");
+    let text = "ScriptName Other extends Quest \\\n  Hidden ; моё\n{Описание}\nImport Form\nInt busy = 1\nFunction Hi() global\nEndFunction\n\n\n";
+    let p = |ty: &str, name: &str, init: &str| NewProp { ty: ty.into(), name: name.into(), init: init.into(), ..Default::default() };
+    let mut v = with_property(text, &p("Int", "Count", "7")).unwrap();
+    // Пометка Conditional дописывается и самому скрипту: в перенесённую часть строки, перед примечанием, один раз.
+    v = with_property(&v, &NewProp { conditional: true, hidden: true, doc: "Сколько ждать".into(), ..p("Float", "Wait", "1,5") }).unwrap();
+    v = with_property(&v, &NewProp { conditional: true, ..p("bool", "On", "1") }).unwrap();
+    v = with_property(&v, &p("String", "Say", "он сказал \"да\"\\нет")).unwrap();
+    v = with_property(&v, &NewProp { array: true, ..p("Keyword", "Words", "") }).unwrap();
+    v = with_property(&v, &p("Keyword", "Word", "none")).unwrap();
+    assert!(v.contains("  Hidden Conditional ; моё\n") && v.matches("Conditional ;").count() == 1, "{v}");
+    assert!(v.ends_with("EndFunction\n\nInt Property Count = 7 Auto\n\nFloat Property Wait = 1.5 Auto Hidden Conditional\n{Сколько ждать}\n\nbool Property On = True Auto Conditional\n\nString Property Say = \"он сказал \\\"да\\\"\\\\нет\" Auto\n\nKeyword[] Property Words Auto\n\nKeyword Property Word Auto\n"), "{v}");
+    for (bad, why) in [(p("Int", "count", "1"), "занятое имя"), (p("Int", "Busy", ""), "имя переменной"), (p("Int", "A", "1.5"), "дробь"), (p("Bool", "A", "да"), "не Bool"), (p("Keyword", "A", "1"), "у ссылки"), (p("In t", "A", ""), "тип"), (p("Int", "1A", ""), "имя"), (NewProp { doc: "a}b".into(), ..p("Int", "A", "") }, "скобка"), (NewProp { array: true, ..p("Int", "A", "1") }, "у массива")] {
+        assert!(with_property(&v, &bad).is_err(), "{why}");
+    }
+    assert!(with_property("ScriptName Other\nInt x = +\n", &p("Int", "A", "")).is_err(), "в исходнике с ошибкой ничего не меняется");
+    std::fs::write(&src, &v).unwrap();
+    let b = build(&t, &BASE.iter().map(|b| b.0).collect::<Vec<_>>());
+    assert!(b.iter().all(|b| b.pex.is_some()), "{:?}", b.iter().map(|b| (&b.name, &b.diags)).collect::<Vec<_>>());
+    let lib = Library::scan(t.path());
+    let props = lib.props("Other").0;
+    assert_eq!(props.iter().map(|p| format!("{} {}={}", p.ty, p.name, p.default_text())).collect::<Vec<_>>(), ["Int Count=7", "Float Wait=1.5", "Bool On=True", "String Say=\"он сказал \"да\"\\нет\"", "keyword[] Words=", "keyword Word="], "имена типов сборщик пишет строчными, как компилятор CK");
+    assert_eq!(props[1].doc, "Сколько ждать");
+    let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "Prop.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let q = s.create(*b"QUST", "PropQuest").unwrap();
+    s.edit(q, &[EOp::AddScript("Scripts".into(), "Other".into())]).unwrap();
+    let steps = s.history().count();
+    for p in &props { s.give_prop(q, "Scripts.Script[0]", &p.name, p.code(), &p.init).unwrap(); }
+    assert_eq!(s.history().count(), steps + props.len(), "одно свойство — один шаг отмены");
+    let (_, d) = s.decode_winner(q).unwrap();
+    let n = find(&d.nodes, "Scripts.Script[0]").unwrap();
+    assert_eq!(n.children.iter().take(4).map(|c| c.val().cloned().unwrap()).collect::<Vec<_>>(), [Val::Int(7), Val::F32(1.5), Val::Int(1), Val::Str("он сказал \"да\"\\нет".into())]);
+    assert!(Session::unset(&lib, "Other", &["count", "WAIT"]).iter().map(|p| p.name.as_str()).eq(["On", "Say", "Words", "Word"]));
+    assert!(s.give_prop(q, "Scripts.Script[0]", "Count", 3, &V::Int(1)).is_err(), "дважды одно свойство не задать");
+    s.undo();
+    assert_eq!(find(&s.decode_winner(q).unwrap().1.nodes, "Scripts.Script[0]").unwrap().children.len(), props.len() - 1);
+}

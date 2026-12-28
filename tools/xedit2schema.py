@@ -295,7 +295,7 @@ class Ev:
         sig, name, r = s.sn(a); return node('leaf', sig=sig, name=name, ty='zstr')
     def b_wbstring(s, *a):
         sig, name, r = s.sn(a); n = r[0] if r and isinstance(r[0], int) else 0
-        return node('leaf', sig=sig, name=name, ty=f'bytes({n})' if n else 'zstr', req=len(r) > 2 and r[2] is True)
+        return node('leaf', sig=sig, name=name, ty=f'chars({n})' if n else 'zstr', req=len(r) > 2 and r[2] is True)
     def b_wbstringforward(s, *a): return s.b_wbstring(*a)
     b_wbstringkc = b_wbstringt = b_wbstring
     def b_wblstring(s, *a): return s.leaf('lstr', a, 2)

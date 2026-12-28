@@ -15,7 +15,7 @@ use fk_model::particles::inverse;
 use fk_model::scene::{Material, Mesh, Scene};
 use fk_physics::pick::Shape;
 #[cfg(windows)]
-use fk_render::{Flora, Heaven, Item, Model, Renderer, Shelf};
+use fk_render::{Flora, Heaven, Item, Model, Picture, Renderer, Shelf};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeSet, HashMap};
@@ -33,6 +33,7 @@ const TREES: f32 = 18.0;
 #[derive(Clone, Debug, PartialEq)]
 enum Job {
     Sky,
+    Rain(String),
     Grass(usize),
     Far(Block, Option<Hole>),
     Trees(Block, Option<Hole>),
@@ -43,7 +44,10 @@ enum Job {
 pub struct Scenery {
     stage: Option<Arc<Stage>>,
     /// Небо и погода, для которой оно собрано.
-    sky: Option<(usize, Option<Arc<Heaven>>)>,
+    /// Погода и фазы лун, для которых сделано небо.
+    sky: Option<((usize, [u8; 2]), Option<Arc<Heaven>>)>,
+    /// Текстура дождя или снега; `None` вместо картинки — файла нет.
+    rain: Option<(String, Option<Picture>)>,
     grass: FxHashMap<usize, Option<Flora>>,
     tufts: HashMap<String, Arc<Vec<(String, Vec<Vert>)>>>,
     /// Какие куски дальней земли есть у этого мира: с вырезанной серединой и без.
@@ -229,7 +233,10 @@ impl Scenery {
         let mut out = vec![];
         let outside = matches!(s.area, Area::Outside(..));
         if let (true, true, Some(w)) = (outside, v.sky, &v.weather) {
-            if self.sky.as_ref().is_none_or(|x| x.0 != Arc::as_ptr(w) as usize) { out.push(Job::Sky) }
+            if self.sky.as_ref().is_none_or(|x| x.0 != (Arc::as_ptr(w) as usize, v.phases)) { out.push(Job::Sky) }
+        }
+        if let (true, true, Some(f)) = (outside, v.rain, v.weather.as_ref().and_then(|w| w.0.fall.as_ref())) {
+            if self.rain.as_ref().is_none_or(|x| x.0 != f.texture) { out.push(Job::Rain(f.texture.clone())) }
         }
         if v.decals { out.extend(self.near.iter().filter(|(k, h)| self.decals.get(k).is_none_or(|d| d.0 != *h)).map(|(k, h)| Job::Decal(*k, *h))) }
         if v.grass { out.extend(s.grass.iter().enumerate().filter(|(_, g)| !self.grass.contains_key(&(Arc::as_ptr(g) as usize))).map(|g| Job::Grass(g.0))) }
@@ -255,12 +262,16 @@ impl Scenery {
                 let scene = |p: &str| open(assets, p).map(|n| Scene::new(&n)).ok();
                 let air: Vec<(usize, String)> = w.0.layers();
                 let stars = if w.1.stars.is_empty() { None } else { scene(&Assets::normal(&w.1.stars, "meshes")) };
-                let h = r.heaven(scene("meshes\\sky\\atmosphere.nif").as_ref(), scene("meshes\\sky\\clouds.nif").as_ref(), stars.as_ref(), &air, [&w.1.sun, &w.1.glare], shelf, read);
+                let h = r.heaven(scene("meshes\\sky\\atmosphere.nif").as_ref(), scene("meshes\\sky\\clouds.nif").as_ref(), stars.as_ref(), &air, [&w.1.sun, &w.1.glare], v.phases, shelf, read);
                 let h = match h {
                     Ok(h) => { notes.extend(h.missing.iter().map(|m| tf!("Небо: {m}"))); Some(Arc::new(h)) }
                     Err(e) => { notes.insert(tf!("Небо: {e:#}")); None }
                 };
-                self.sky = Some((Arc::as_ptr(w) as usize, h));
+                self.sky = Some(((Arc::as_ptr(w) as usize, v.phases), h));
+            }
+            Job::Rain(t) => {
+                let p = r.picture(&t, shelf, read).map_err(|e| { notes.insert(tf!("Осадки: {e:#}")); }).ok();
+                self.rain = Some((t, p));
             }
             Job::Grass(i) => {
                 let g = s.grass[i].clone();
@@ -343,7 +354,12 @@ impl Scenery {
     }
     pub fn heaven(&self, v: &Sight) -> Option<Arc<Heaven>> {
         let w = v.weather.as_ref().filter(|_| v.sky && self.outside())?;
-        self.sky.as_ref().filter(|s| s.0 == Arc::as_ptr(w) as usize)?.1.clone()
+        self.sky.as_ref().filter(|s| s.0 .0 == Arc::as_ptr(w) as usize)?.1.clone()
+    }
+    /// Текстура осадков, если они идут и их просили показать.
+    pub fn drop(&self, v: &Sight) -> Option<Picture> {
+        let f = v.weather.as_ref().filter(|_| v.rain && self.outside())?.0.fall.as_ref()?;
+        self.rain.as_ref().filter(|r| r.0 == f.texture)?.1.clone()
     }
     pub fn outside(&self) -> bool {
         self.stage.as_ref().is_some_and(|s| matches!(s.area, Area::Outside(..)))

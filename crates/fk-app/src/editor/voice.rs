@@ -6,8 +6,9 @@ use crate::sound::{self, Audio, Tools, TONGUES};
 use fk_core::log;
 use fk_core::voice::{Cast, Line, Voices, EMOTIONS};
 use fk_model::assets::Assets;
+use fk_model::echo::{self, Room};
 use fk_model::sound as files;
-use fk_model::sound::Pcm;
+use fk_model::sound::{Cue, Pcm};
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -90,13 +91,17 @@ pub struct VoiceWin {
     mics: Vec<String>,
     /// Куда пойдёт запись с микрофона.
     record: Option<(usize, Key)>,
+    /// Голоса, выбранные вручную: для реплик, чьи условия говорящего не называют.
+    pub extra: Vec<(Key, Key)>,
+    /// Плагины, чью озвучку разрешено заменять.
+    pub allowed: HashSet<u16>,
     taking: Option<(usize, Key, Receiver<anyhow::Result<Pcm>>)>,
     writing: Option<(usize, Arc<Course>, Job<anyhow::Result<Done>>)>,
     pub said: Option<(String, bool)>,
 }
 impl Default for VoiceWin {
     fn default() -> VoiceWin {
-        VoiceWin { book: None, making: None, q: String::new(), place: Where::Mine, player: false, missing: false, neutral: false, npc: None, voice: None, view: (None, vec![]), sel: None, scroll: false, choice: None, mics: vec![], record: None, taking: None, writing: None, said: None }
+        VoiceWin { book: None, making: None, q: String::new(), place: Where::Mine, player: false, missing: false, neutral: false, npc: None, voice: None, view: (None, vec![]), sel: None, scroll: false, choice: None, mics: vec![], record: None, extra: vec![], allowed: Default::default(), taking: None, writing: None, said: None }
     }
 }
 /// Что записано и чего при этом не получилось.
@@ -105,6 +110,8 @@ pub struct Done {
     /// Ключи списка файлов и что теперь есть.
     files: Vec<(String, u8)>,
     notes: Vec<String>,
+    /// Сколько пропущено, потому что губы уже были.
+    kept: usize,
 }
 /// Одна работа: звук, текст и место.
 pub struct Task {
@@ -119,6 +126,8 @@ pub enum Source {
     File(PathBuf),
     /// Уже готовая озвучка: меняются только губы, звук остаётся байт в байт.
     Ready(Vec<u8>),
+    /// То же, но файл лежит на своём месте и читается, когда до него дойдёт очередь. `true` — заново, даже если губы есть.
+    Lips(bool),
 }
 
 /// Записать файл; прежний сначала копируется.
@@ -147,6 +156,7 @@ pub fn produce(data: &Path, spare: &Path, tools: &Tools, c: &Choice, t: Task) ->
             (sound::decode(&b, Some(tools))?.0, None, true)
         }
         Source::Pcm(p) => (p, None, true),
+        Source::Lips(_) => unreachable!("relip"),
     };
     let pcm = if c.trim && mine { pcm.trimmed() } else { pcm };
     let lip = match tools.lips(&pcm, &t.text, TONGUES[c.tongue.min(TONGUES.len() - 1)], c.force) {
@@ -176,6 +186,27 @@ pub fn produce(data: &Path, spare: &Path, tools: &Tools, c: &Choice, t: Task) ->
             Ok((WAV | LOOSE | if lip.is_empty() { 0 } else { LIP }, notes))
         }
     }
+}
+
+/// Губы готовой озвучке, лежащей отдельным файлом: «Facial Animation…» из CK. `.fuz` получает их внутрь, `.wav` и `.xwm` — рядом, файлом
+/// `.lip`, как их кладёт CK. Звук не меняется. `None` — губы уже есть, а `again` не просят.
+pub fn relip(data: &Path, spare: &Path, tools: &Tools, c: &Choice, t: &Task, again: bool) -> anyhow::Result<Option<u8>> {
+    use anyhow::Context;
+    let base = format!("{}\\{}", t.dir, t.stem);
+    let at = |e: &str| format!("{base}.{e}").split('\\').fold(data.to_path_buf(), |p, x| env::subdir(&p, x));
+    let (kind, b) = ["fuz", "xwm", "wav"].iter().find_map(|e| Some((*e, std::fs::read(at(e)).ok()?))).context(t!("файл озвучки не найден"))?;
+    let fuz = if kind == "fuz" { Some(files::fuz(&b)?) } else { None };
+    let has = match &fuz { Some(f) => !f.lip.is_empty(), None => at("lip").is_file() };
+    if has && !again { return Ok(None) }
+    let raw = fuz.as_ref().map_or(&b[..], |f| f.sound);
+    let pcm = sound::decode(raw, Some(tools))?.0;
+    let lip = tools.lips(&pcm, &t.text, TONGUES[c.tongue.min(TONGUES.len() - 1)], c.force)?;
+    if fuz.is_some() {
+        put(data, spare, &format!("{base}.fuz"), &files::make_fuz(&lip, raw))?;
+        return Ok(Some(FUZ | LOOSE));
+    }
+    put(data, spare, &format!("{base}.lip"), &lip)?;
+    Ok(Some(LIP | LOOSE | if kind == "wav" { WAV } else { XWM }))
 }
 
 impl Book {
@@ -229,6 +260,9 @@ fn show(m: u8) -> String {
     format!("{}{}", v.join(" + "), if m & LOOSE != 0 { "" } else { t!(" в архиве") })
 }
 
+/// Имя пробного щелчка в проигрывателе.
+const CLAP: &str = "reverb test";
+
 impl Editor {
     pub fn audio(&mut self) -> &Audio {
         let ctx = self.work.ctx.clone();
@@ -239,10 +273,55 @@ impl Editor {
     }
     /// Прослушать файл из `Data`: отдельный или из архива. В записях часто указан `.wav`, а лежит сжатый `.xwm`.
     pub(super) fn listen(&mut self, path: &str) {
+        let load = self.sound_file(path);
+        self.audio().play(path, load);
+    }
+    /// «Play» окон Sound Descriptor и Reverb Settings: какой-то из файлов записи со своей громкостью, частотой и петлёй. Каждый
+    /// запуск другой, как в игре. Громкость категории и расстояние до слушателя сюда не входят.
+    pub fn audition(&mut self, k: Key, room: Option<Room>) {
+        // Старая запись SOUN только ссылается на описание.
+        let k = if self.s.sig_of(k) == Some(*b"SOUN") { self.descriptor(k).unwrap_or(k) } else { k };
+        let files = self.heard(k);
+        if files.is_empty() { return self.say(t!("У этой записи нет звукового файла"), false) }
+        let throw = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), k);
+        let dice = |n: u32| (throw >> (n * 16) & 0xFFFF) as f32 / 65536.0;
+        let i = (dice(0) * files.len() as f32) as usize;
+        let mut note = if files.len() > 1 { tf!("файл {} из {}", i + 1, files.len()) } else { String::new() };
+        let (mut shape, mut looped) = ((0.0, 1.0), false);
+        if self.s.sig_of(k) == Some(*b"SNDR") {
+            let v = |p: &str| self.number_at(k, &format!("Values2.{p}")) as f32;
+            let c = Cue { shift: v("FrequencyShift"), spread: v("FrequencyVariance"), quiet: v("StaticAttenuationDb"), sway: v("DbVariance") };
+            shape = c.roll(dice(1), dice(2));
+            looped = self.s.int_at(k, "Values.Looping") == Some(8);
+            if shape.0.abs() > 0.05 { note += &format!(" · {}", tf!("громкость {:+.1} дБ", shape.0)) }
+            if (shape.1 - 1.0).abs() > 0.002 { note += &format!(" · {}", tf!("частота {:+.0}%", (shape.1 - 1.0) * 100.0)) }
+            if looped { note += &format!(" · {}", t!("петля")) }
+        }
+        let load = self.sound_file(&files[i]);
+        self.cards.heard = Some((files[i].clone(), note.trim_start_matches(" · ").to_string()));
+        self.audio().play(&files[i], move || {
+            let mut p = load()?.shaped(shape.0, shape.1);
+            // Настоящая петля не кончается; здесь её обрывает «Стоп», а забытая стихнет сама.
+            if looped { p = p.repeated(60.0) }
+            Ok(match room { Some(r) => echo::echo(&p, &r), None => p })
+        });
+    }
+    fn descriptor(&self, k: Key) -> Option<Key> {
+        let (p, d) = self.s.decode_winner(k).ok()?;
+        let mut v = None;
+        tree::leaves(&d.nodes, &mut |_, n| if let Some(tree::Val::Form(f)) = n.val() { v = v.or(self.s.global(p, *f).filter(|x| self.s.sig_of(*x) == Some(*b"SNDR"))) });
+        v
+    }
+    /// Щелчок в этом помещении: «Test» окна Reverb Settings.
+    pub(super) fn clap(&mut self, room: Room) {
+        self.cards.heard = None;
+        self.audio().play(CLAP, move || Ok(echo::echo(&echo::click(), &room)));
+    }
+    fn sound_file(&self, path: &str) -> impl FnOnce() -> anyhow::Result<Pcm> + Send + 'static {
         let (sounds, data, tools) = (self.sounds.clone(), self.data(), self.tools());
         let plugins = self.plugins();
         let name = path.to_string();
-        self.audio().play(path, move || {
+        move || {
             let a = sounds.get_or_init(|| Assets::only(&data, &plugins, &["sound\\", "music\\"]));
             let l = Assets::normal(&name, if name.to_lowercase().contains("music\\") { "music" } else { "sound" });
             let stem = l.rsplit_once('.').map_or(l.as_str(), |x| x.0);
@@ -250,7 +329,7 @@ impl Editor {
                 if let Some(b) = a.read(&p)? { return Ok(sound::decode(&b, Some(&tools))?.0) }
             }
             anyhow::bail!(tf!("файла нет: {l}"))
-        });
+        }
     }
     /// Звуки записи: файлы описания, дорожки музыки, озвучка реплики.
     pub(super) fn heard(&self, k: Key) -> Vec<String> {
@@ -287,6 +366,17 @@ impl Editor {
     pub(super) fn people(&mut self) -> Option<Arc<Book>> {
         self.poll_voice();
         self.voice.book.as_ref().filter(|b| b.0 == self.s.revision).map(|b| b.1.clone())
+    }
+    /// Реплики одного квеста: «Calculate voice assets» окна квеста.
+    pub fn open_quest_voice(&mut self, q: Key) {
+        self.qw.key = Some(q);
+        (self.voice.place, self.voice.player, self.voice.q) = (Where::Quest, false, String::new());
+        self.go(Mode::Voice);
+    }
+    /// Файлов озвучки у квеста: сколько нужно и сколько есть. `None`, пока реплики сборки не разобраны.
+    pub(super) fn quest_assets(&self, q: Key) -> Option<(usize, usize)> {
+        let b = &self.voice.book.as_ref().filter(|b| b.0 == self.s.revision)?.1;
+        Some(b.rows.iter().filter(|r| r.line.quest == Some(q)).fold((0, 0), |a, r| (a.0 + r.voices.list.len(), a.1 + b.ready(&self.s, r))))
     }
     pub fn open_voice(&mut self, info: Option<Key>) {
         if let Some(k) = info {
@@ -328,10 +418,12 @@ impl Editor {
             };
             match r {
                 Ok(d) => {
-                    let ok = d.files.len();
+                    let (ok, kept) = (d.files.len(), d.kept);
                     d.notes.iter().for_each(|n| log::warn(tf!("озвучка: {n}")));
                     let more = if d.notes.is_empty() { String::new() } else { tf!(". Замечаний {}: {}", d.notes.len(), d.notes[0]) };
-                    self.voice.said = Some((tf!("Готово файлов: {ok}{}{more}", if ok < n { tf!(" из {n}") } else { String::new() }), ok == 0 || ok < n));
+                    let all = ok + kept;
+                    let had = if kept > 0 { tf!(", губы уже были: {kept}") } else { String::new() };
+                    self.voice.said = Some((tf!("Готово файлов: {ok}{}{more}", if all < n { tf!(" из {n}{had}") } else { had }), all == 0 || all < n));
                     // Книга общая с фоном: пересобирать её ради нескольких файлов незачем.
                     if let Some((_, b)) = &mut self.voice.book {
                         if let Some(b) = Arc::get_mut(b) { d.files.into_iter().for_each(|(k, m)| { b.files.insert(k, m); }) } else { self.voice.book = None }
@@ -359,8 +451,13 @@ impl Editor {
             for (k, t) in tasks {
                 if mine.stop.load(Ordering::Relaxed) { d.notes.push(t!("остановлено").into()); break }
                 let stem = t.stem.clone();
-                match produce(&data, &spare, &tools, &c, t) {
-                    Ok((m, notes)) => { d.files.push((k, m)); d.notes.extend(notes) }
+                let made = match t.sound {
+                    Source::Lips(again) => relip(&data, &spare, &tools, &c, &t, again).map(|m| m.map(|m| (m, vec![]))),
+                    _ => produce(&data, &spare, &tools, &c, t).map(Some),
+                };
+                match made {
+                    Ok(Some((m, notes))) => { d.files.push((k, m)); d.notes.extend(notes) }
+                    Ok(None) => d.kept += 1,
                     Err(e) if n == 1 => return Err(e),
                     Err(e) => d.notes.push(format!("{stem}: {e:#}")),
                 }
@@ -368,6 +465,31 @@ impl Editor {
             }
             Ok(d)
         })));
+    }
+    /// «Facial Animation…» из CK: губы всем показанным ответам, у которых есть отдельный файл озвучки. `again` — заново и тем, у кого они есть.
+    pub fn voice_lips(&mut self, again: bool) {
+        let Some((_, b)) = self.voice.book.clone() else { return };
+        if self.tools().lips.is_none() {
+            self.voice.said = Some((t!("Нет LipGenerator.exe: он ставится вместе с Creation Kit, папка Tools\\LipGen").into(), true));
+            return;
+        }
+        let (mut list, mut packed) = (vec![], 0);
+        for i in self.voice.view.1.iter().map(|i| *i as usize) {
+            let r = &b.rows[i];
+            for v in &r.voices.list {
+                match b.state(&self.s, &r.line, *v) {
+                    m if m & (FUZ | WAV | XWM) == 0 => {}
+                    // Озвучка в архиве — чужая или уже выпущенная: рядом легли бы тысячи файлов поверх неё.
+                    m if m & LOOSE == 0 => packed += 1,
+                    _ => list.push((i, *v, Source::Lips(again))),
+                }
+            }
+        }
+        if list.is_empty() {
+            self.voice.said = Some((if packed > 0 { tf!("Отдельных файлов озвучки среди показанных нет, в архивах: {packed}") } else { t!("У показанных ответов нет озвучки").into() }, true));
+            return;
+        }
+        self.voice_task(list);
     }
     fn voice_choice(&mut self) -> Choice {
         self.voice.choice.get_or_insert_with(Choice::load).clone()
@@ -515,13 +637,19 @@ impl Editor {
                 v
             }
         };
-        let (mut folder, mut stop, mut out) = (false, false, false);
+        let (mut folder, mut stop, mut out, mut lips) = (false, false, false, None);
         ui.horizontal_wrapped(|ui| {
             ui.label(tf!("Ответов: {} · файлов нужно {} · есть {} · нет {}", view.len(), sum[0], sum[1], sum[0] - sum[1])).on_hover_text(t!("Файлов нужно столько, сколько голосов может произнести каждый ответ. Условия, которых без игры не проверить, считаются выполненными"));
             if sum[2] > 0 { ui.weak(tf!("голос не определён: {}", sum[2])).on_hover_text(t!("Условия не называют говорящего. Добавьте GetIsID, GetIsVoiceType или GetIsAliasRef")) ; }
             ui.separator();
             let busy = self.voice.writing.is_some();
             folder = ui.add_enabled(!busy, egui::Button::new(t!("Записи из папки…"))).on_hover_text(t!("Файлы .wav с именами озвучки: каждый получит губы и станет .fuz. Голос — имя папки, где лежит файл")).clicked();
+            // Без переноса слов: в конце строки кнопка меню сжалась бы в столбик букв.
+            let button = egui::Button::new(t!("Губы всем")).wrap_mode(egui::TextWrapMode::Extend);
+            if busy { ui.add_enabled(false, button); } else { egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                if ui.button(t!("Только у кого их нет")).on_hover_text(t!("Показанным ответам, чья озвучка лежит отдельными файлами. Звук не меняется")).clicked() { lips = Some(false) }
+                if ui.button(t!("Заново всем показанным")).on_hover_text(t!("И тем, у кого губы уже есть. Прежние файлы останутся в резервных копиях. В CK — Facial Animation…, ответ «Да»")).clicked() { lips = Some(true) }
+            }); }
             out = ui.button(t!("Выгрузить…")).on_hover_text(t!("Показанные реплики таблицей, столбцы как у Export Dialogue в CK")).clicked();
             if let Some((n, c, _)) = &self.voice.writing {
                 let k = c.done.load(Ordering::Relaxed);
@@ -534,6 +662,7 @@ impl Editor {
         if stop { if let Some((_, c, _)) = &self.voice.writing { c.stop.store(true, Ordering::Relaxed) } }
         if folder { if let Some(d) = rfd::FileDialog::new().pick_folder() { self.voice_folder(&d) } }
         if out { self.voice_export(b) }
+        if let Some(again) = lips { self.voice_lips(again) }
     }
     fn voice_table(&mut self, ui: &mut Ui, b: &Arc<Book>, picked: Option<usize>) {
         let view = std::mem::take(&mut self.voice.view.1);
@@ -593,6 +722,10 @@ impl Editor {
             ui.label(RichText::new(if l.text.is_empty() { t!("(без текста)") } else { &l.text }).strong());
             if !l.notes.is_empty() { ui.weak(format!("({})", l.notes)); }
         });
+        // Выбранный вручную голос живёт до закрытия программы: в записи его хранить негде.
+        let more: Vec<Key> = self.voice.extra.iter().filter(|x| x.0 == l.info && !r.voices.list.contains(&x.1)).map(|x| x.1).collect();
+        let shown: Vec<Key> = r.voices.list.iter().copied().chain(more).collect();
+        let mut add = None;
         ui.horizontal_wrapped(|ui| {
             ui.monospace(&l.stem);
             if ui.small_button(t!("Копировать имя")).clicked() { ui.ctx().copy_text(l.stem.clone()) }
@@ -609,6 +742,9 @@ impl Editor {
                 });
                 named(t.response, t!("Микрофон"));
             }
+            named(egui::ComboBox::from_id_salt("other voice").width(200.0).height(360.0).selected_text(t!("+ Другой голос")).show_ui(ui, |ui| for k in b.cast.all() {
+                if let Some(r) = self.s.row(*k).filter(|_| !shown.contains(k)) { if ui.selectable_label(false, &*r.edid).clicked() { add = Some(*k) } }
+            }).response, t!("+ Другой голос")).on_hover_text(t!("Записать реплику голосом, который условия не называют. Файл ляжет в папку этого голоса"));
         });
         if tools.lips.is_none() || tools.squeeze.is_none() {
             ui.colored_label(ACCENT, t!("Creation Kit не найден рядом с игрой: губ и .fuz не будет, запись сохранится как .wav"));
@@ -616,15 +752,21 @@ impl Editor {
         if let Some(e) = &now.error { ui.colored_label(ERR, e); }
         // Файл ложится в папку плагина, где реплика создана: у чужой он заменит прежнюю озвучку.
         let home = &*self.s.plugin(key_plugin(l.info)).name;
-        if home != self.s.active_name() { ui.colored_label(ACCENT, tf!("Реплика из {home}: новая запись заменит её озвучку в игре")); }
+        // CK молча затирает чужую озвучку; здесь на это нужно согласие, одно на плагин.
+        let from = key_plugin(l.info);
+        let mut may = home == self.s.active_name() || self.voice.allowed.contains(&from);
+        if home != self.s.active_name() {
+            let r = ui.checkbox(&mut may, RichText::new(tf!("Реплика из {home}: новая запись заменит её озвучку в игре. Заменять")).color(ACCENT));
+            if r.changed() { if may { self.voice.allowed.insert(from); } else { self.voice.allowed.remove(&from); } }
+        }
         if !r.voices.known { ui.weak(t!("Условия не называют говорящего, поэтому голос не определён. Подойдут GetIsID, GetIsVoiceType, GetIsAliasRef или говорящий в самой реплике.")); }
         if let Some(d) = self.s.form_of(l.info, "SharedInfo") { ui.weak(tf!("Звук берётся у общей реплики {}", self.s.describe(d))); }
-        let mut act = None;
+        let (mut act, mut who) = (None, None);
         let height = ui.spacing().interact_size.y;
-        for &v in &r.voices.list {
+        for &v in &shown {
             // Голосов бывает больше сотни: невидимые строки только занимают место.
             let row = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
-            if r.voices.list.len() > 30 && !ui.is_rect_visible(row) { ui.allocate_space(row.size()); continue }
+            if shown.len() > 30 && !ui.is_rect_visible(row) { ui.allocate_space(row.size()); continue }
             let name = self.s.row(v).map_or("", |r| &r.edid).to_string();
             let m = b.state(&self.s, l, v);
             let heard = m & (FUZ | WAV | XWM) != 0;
@@ -634,13 +776,23 @@ impl Editor {
                 ui.add_sized([210.0, height], egui::Label::new(&name).truncate());
                 let t = RichText::new(show(m));
                 ui.add_sized([120.0, height], egui::Label::new(if heard { t.color(OKC) } else { t.weak() }).truncate());
+                // «View Valid NPCs for this voice type»: кто именно это скажет. Список считается, когда его раскрывают.
+                if !r.voices.people.is_empty() {
+                    let b = ui.menu_button(t!("Кто"), |ui| egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                        let mut v: Vec<(String, Key)> = r.voices.people.iter().filter(|k| b.cast.of(**k).contains(&v)).map(|k| (self.s.describe(*k), *k)).collect();
+                        v.sort();
+                        ui.weak(tf!("NPC с голосом {name}: {}", v.len()));
+                        for (t, k) in v { if ui.button(t).clicked() { who = Some(k); ui.close() } }
+                    }));
+                    named(b.response, &tf!("Кто говорит голосом {name}"));
+                }
                 if self.voice.record == Some((i, v)) {
                     let (t, loud) = now.recording.unwrap_or_default();
                     if ui.button(RichText::new(t!("■ Готово")).color(ERR)).clicked() { act = Some((v, 2)) }
                     ui.add(egui::ProgressBar::new(loud.sqrt()).desired_width(120.0).text(tf!("{t:.1} с")));
                     if ui.button(t!("Отмена")).clicked() { act = Some((v, 5)) }
                 } else {
-                    let free = !busy && self.voice.record.is_none();
+                    let free = may && !busy && self.voice.record.is_none();
                     if ui.add_enabled(free, egui::Button::new(t!("● Записать"))).on_hover_text(t!("Записать с микрофона. Прежний файл останется в резервных копиях")).clicked() { act = Some((v, 1)) }
                     if ui.add_enabled(free, egui::Button::new(t!("Из файла…"))).on_hover_text(t!("Готовая запись: .wav, .xwm или .fuz")).clicked() { act = Some((v, 3)) }
                     if ui.add_enabled(free && heard, egui::Button::new(t!("Губы"))).on_hover_text(t!("Создать губы заново по звуку и тексту; сам звук не меняется")).clicked() { act = Some((v, 4)) }
@@ -648,6 +800,8 @@ impl Editor {
                 }
             });
         }
+        if let Some(v) = add { self.voice.extra.push((l.info, v)) }
+        if let Some(k) = who { self.open(k) }
         if c != was {
             self.voice.choice = Some(c.clone());
             let r = std::fs::create_dir_all(env::config_dir()).and_then(|_| std::fs::write(Choice::file(), ron::to_string(&c).unwrap()));
@@ -682,6 +836,7 @@ impl Editor {
         }
     }
     fn voice_export(&mut self, b: &Book) {
+        if self.voice.view.1.is_empty() { self.voice.said = Some((t!("Выгружать нечего: в списке нет ни одной реплики").into(), true)); return }
         let Some(to) = rfd::FileDialog::new().set_file_name("dialogueExport.txt").add_filter(t!("Таблица"), &["txt"]).save_file() else { return };
         let lines: Vec<(&Line, &Voices)> = self.voice.view.1.iter().map(|i| { let r = &b.rows[*i as usize]; (&r.line, &*r.voices) }).collect();
         let t = fk_core::export::lines(&self.s, &lines, &|l, v| b.state(&self.s, l, v) & (FUZ | WAV | XWM) != 0);
@@ -723,6 +878,28 @@ mod tests {
         let e = produce(&data, &spare, &tools, &c, task(Source::Ready(was.clone()))).unwrap_err();
         assert!(format!("{e:#}").contains("файл не тронут"), "{e:#}");
         assert_eq!(std::fs::read(&f).unwrap(), was);
+    }
+    /// Губы для готовой озвучки: у кого они есть, того не трогаем, а без LipGenerator не меняется ничего.
+    #[test]
+    fn lips_for_ready_voice_are_only_added_where_missing() {
+        let t = tempfile::tempdir().unwrap();
+        let (data, spare) = (t.path().join("Data"), t.path().join("spare"));
+        let tools = Tools::find(&data, t.path().join("work"));
+        let dir = data.join("Sound/Voice/Talk.esp/FemaleNord");
+        std::fs::create_dir_all(&dir).unwrap();
+        let go = |again: bool| relip(&data, &spare, &tools, &Choice::default(), &task(Source::Lips(again)), again);
+        assert!(format!("{:#}", go(false).unwrap_err()).contains("не найден"));
+        std::fs::write(dir.join("A_B_00000801_1.wav"), tone().wav()).unwrap();
+        // Губ нет — нужна программа CK; есть — пропускаем, а заново снова нужна программа.
+        assert!(format!("{:#}", go(false).unwrap_err()).contains("LipGenerator"));
+        std::fs::write(dir.join("A_B_00000801_1.lip"), b"lips").unwrap();
+        assert_eq!(go(false).unwrap(), None);
+        assert!(go(true).is_err() && std::fs::read(dir.join("A_B_00000801_1.lip")).unwrap() == b"lips");
+        // У .fuz губы внутри: пустые считаются за их отсутствие.
+        std::fs::write(dir.join("A_B_00000801_1.fuz"), files::make_fuz(b"", &tone().wav())).unwrap();
+        assert!(go(false).is_err());
+        std::fs::write(dir.join("A_B_00000801_1.fuz"), files::make_fuz(b"0123456789abcdef", &tone().wav())).unwrap();
+        assert_eq!(go(false).unwrap(), None);
     }
     /// Программы CK заменяет сценарий с теми же ключами: проверяется, что и как им передаётся.
     #[cfg(unix)]

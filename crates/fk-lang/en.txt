@@ -3836,7 +3836,7 @@ EditorID мира	EditorID of the world
 после {x} нужно значение	{x} needs a value
 уровень — число от 1 до 255	the level is a number from 1 to 255
 уровни: 4, 8, 16, 32 через запятую	levels: 4, 8, 16, 32 separated by commas
-ForgeKit без окна.\n\nПроверки, файлы не меняются:\n  verify Data | Мод.esp        читаются ли плагины\n  check Data Мод.esp           ошибки плагина\n  navmesh Data Мод.esp         ошибки навмешей\n  report Data Мод.esp ОТЧЁТ    {} [--all] [--interiors] [--level N] [--out файл]\n\nСборка мода, прежние файлы копируются в backups:\n  faces Data Мод.esp           лица NPC, которых нет или которые устарели [--all]\n  lod Data Мод.esp МИР         дальняя земля [--whole] [--levels 4,8,16,32] [--no-trees]\n  seq Data Мод.esp             квесты, которые стартуют вместе с игрой\n  pack Data Мод.esp            архив BSA [--sources] [--one] [--plain]\n  texts Data Мод.esp ПАПКА     выгрузки в таблицы [имена] [--all]\n  esl Data Мод.esp             сделать плагин лёгким\n\nБольшой мир: world Data Мод.esp МИР ДЕЙСТВИЕ, вместо мира можно rooms — помещения\n  {}\n  Ячейки: правленные плагином, --cells запад,юг,восток,север или --whole\n  navmesh [--over empty|auto|all] [--covers]; join [--force]; no-… [--auto]\n  move --by восток,север[,вверх] [--what refs,navs,land,cell]; map-in ФАЙЛ [--black N --white N]\n  mesh-out, mesh-in ФАЙЛ.obj --cell x,y [--level 4]\n\nЯзык: --lang ru или --lang en. Код выхода: 0 — всё в порядке, 1 — найдены ошибки, 2 — не вышло.	ForgeKit without a window.\n\nChecks, no files are changed:\n  verify Data | Mod.esp        can the plugins be read\n  check Data Mod.esp           errors of the plugin\n  navmesh Data Mod.esp         errors of the navmeshes\n  report Data Mod.esp REPORT   {} [--all] [--interiors] [--level N] [--out file]\n\nBuilding a mod, previous files are copied to backups:\n  faces Data Mod.esp           NPC faces that are missing or stale [--all]\n  lod Data Mod.esp WORLD       distant land [--whole] [--levels 4,8,16,32] [--no-trees]\n  seq Data Mod.esp             quests that start with the game\n  pack Data Mod.esp            BSA archive [--sources] [--one] [--plain]\n  texts Data Mod.esp FOLDER    exports to tables [names] [--all]\n  esl Data Mod.esp             make the plugin light\n\nLarge world: world Data Mod.esp WORLD ACTION, use rooms instead of a world for interiors\n  {}\n  Cells: changed by the plugin, --cells west,south,east,north or --whole\n  navmesh [--over empty|auto|all] [--covers]; join [--force]; no-… [--auto]\n  move --by east,north[,up] [--what refs,navs,land,cell]; map-in FILE [--black N --white N]\n  mesh-out, mesh-in FILE.obj --cell x,y [--level 4]\n\nLanguage: --lang ru or --lang en. Exit code: 0 fine, 1 errors were found, 2 failed.
+ForgeKit без окна.\n\nПроверки, файлы не меняются:\n  verify Data | Мод.esp        читаются ли плагины\n  check Data Мод.esp           ошибки плагина\n  navmesh Data Мод.esp         ошибки навмешей\n  report Data Мод.esp ОТЧЁТ    {} [--all] [--interiors] [--level N] [--out файл]\n\nСборка мода, прежние файлы копируются в backups:\n  faces Data Мод.esp           лица NPC, которых нет или которые устарели [--all]\n  lod Data Мод.esp МИР         дальняя земля [--whole] [--levels 4,8,16,32] [--no-trees]\n  seq Data Мод.esp             квесты, которые стартуют вместе с игрой\n  pack Data Мод.esp            архив BSA [--sources] [--one] [--plain]\n  texts Data Мод.esp ПАПКА     выгрузки в таблицы [имена] [--all]\n  esl Data Мод.esp             сделать плагин лёгким\n  locations Data Мод.esp       списки локаций у всего плагина\n\nБольшой мир: world Data Мод.esp МИР ДЕЙСТВИЕ, вместо мира можно rooms — помещения\n  {}\n  Ячейки: правленные плагином, --cells запад,юг,восток,север или --whole\n  navmesh [--over empty|auto|all] [--covers]; join [--force]; no-… [--auto]\n  move --by восток,север[,вверх] [--what refs,navs,land,cell]; map-in ФАЙЛ [--black N --white N]\n  mesh-out, mesh-in ФАЙЛ.obj --cell x,y [--level 4]\n\nЯзык: --lang ru или --lang en. Код выхода: 0 — всё в порядке, 1 — найдены ошибки, 2 — не вышло.	ForgeKit without a window.\n\nChecks, no files are changed:\n  verify Data | Mod.esp        can the plugins be read\n  check Data Mod.esp           errors of the plugin\n  navmesh Data Mod.esp         errors of the navmeshes\n  report Data Mod.esp REPORT   {} [--all] [--interiors] [--level N] [--out file]\n\nBuilding a mod, previous files are copied to backups:\n  faces Data Mod.esp           NPC faces that are missing or stale [--all]\n  lod Data Mod.esp WORLD       distant land [--whole] [--levels 4,8,16,32] [--no-trees]\n  seq Data Mod.esp             quests that start with the game\n  pack Data Mod.esp            BSA archive [--sources] [--one] [--plain]\n  texts Data Mod.esp FOLDER    exports to tables [names] [--all]\n  esl Data Mod.esp             make the plugin light\n  locations Data Mod.esp       location lists of the whole plugin\n\nLarge world: world Data Mod.esp WORLD ACTION, use rooms instead of a world for interiors\n  {}\n  Cells: changed by the plugin, --cells west,south,east,north or --whole\n  navmesh [--over empty|auto|all] [--covers]; join [--force]; no-… [--auto]\n  move --by east,north[,up] [--what refs,navs,land,cell]; map-in FILE [--black N --white N]\n  mesh-out, mesh-in FILE.obj --cell x,y [--level 4]\n\nLanguage: --lang ru or --lang en. Exit code: 0 fine, 1 errors were found, 2 failed.
 Ничего не найдено	Nothing found
 Вещь	Item
 Состояние, %	Condition, %
@@ -4634,3 +4634,754 @@ Image Space и объёмный свет	Image space and volumetric lighting
 Оси самого объекта вместо осей мира	The axes of the object instead of the world axes
 Высоты, текстуры и цвет земли	Terrain heights, textures and color
 Скелет	Skeleton
+материал покрытия не прочитан: снег или мох сверху не показан	the covering material could not be read: snow or moss on top is not shown
+покрытие: в файле шейдеров нет нужного варианта	covering: the shader file has no suitable variant
+Свечение ярких мест	Glow of bright places
+Порог и сила — из записи IMGS (Bloom). Привыкания глаз к свету нет, поэтому сила приблизительная	The threshold and strength come from the IMGS record (Bloom). There is no eye adaptation, so the strength is approximate
+Дождь и снег	Rain and snow
+Осадки выбранной погоды вокруг камеры. Идут, когда включено движение. Под крышами и навесами сухо, деревья их не останавливают	Precipitation of the chosen weather around the camera. It falls while motion is on. It is dry under roofs and canopies; trees do not stop it
+Осадки: {e:#}	Precipitation: {e:#}
+Показать движение у этого предмета. В плагин ничего не записывается	Show a motion on this object. Nothing is written to the plugin
+В этой модели двигаться нечему	Nothing moves in this model
+Из самой камеры	From the camera itself
+Камера стоит на своём пути и смотрит на человека в начале координат. Второго участника здесь нет: где он стоит, решает игра	The camera moves along its path and looks at the person at the origin. The second participant is not shown: the game decides where they stand
+Время кадра	Shot time
+Рамки цвета слоя «{title}»	Frames in the colour of layer “{title}”
+Обвести объекты слоя его цветом. Рамки видны, пока открыто это окно	Outline the objects of the layer with its colour. The frames are shown while this window is open
+Цвет слоя «{title}»	Colour of layer “{title}”
+внутрь…	into…
+в «{}»	in “{}”
+Сам по себе	On its own
+Куда вложен слой «{title}»	Where layer “{title}” is nested
+Вложенный слой прячется и запирается вместе с внешним	A nested layer is hidden and locked together with the outer one
+слишком длинное имя дальней модели	the name of the distant model is too long
+{}: пересобрать модель	{}: rebuild the model
+, уровней для дали: {n}	, distant levels: {n}
+. В дальние не вошло: {}	. Left out of the distant models: {}
+Для навмеша:	For the navmesh:
+свои столкновения	its own collision
+ящик по габаритам	a box of its bounds
+не замечать	ignore it
+пол	ground
+Чем сборка считается для навмеша	What the collection is for the navmesh
+Препятствие	Obstacle
+Флаг Obstacle: NPC обходят этот предмет, даже если навмеш под ним сплошной	The Obstacle flag: NPCs walk around this object even if the navmesh under it is solid
+Пересборка статики	Rebuilding the static
+основы {n} нет среди загруженных плагинов	base {n} is not in the loaded plugins
+Пересобрано: {m}. Отмена — {z}	Rebuilt: {m}. Undo: {z}
+Пересобрать модель из частей	Rebuild the model from its parts
+в открытой ячейке навмеша нет	the open cell has no navmesh
+Указать место	Point at a place
+Затем щёлкните в окне мира: по полу, предмету или земле	Then click in the world window: a floor, an object or the ground
+Щёлкните место, от которого искать навмеш. Esc — отмена	Click the place to look for the navmesh from. Esc cancels
+Похожие	Similar
+Слова на этом языке не проверены: в Windows его нет. Добавить: Параметры → Время и язык → Язык и регион	Words in this language were not checked: Windows does not have it. Add it in Settings → Time and language → Language and region
+Правописание	Spelling
+Тексты активного плагина по словарю Windows. Слова, которые уже есть в других плагинах, верны. Правая кнопка: «Это верное слово»	The texts of the active plugin against the Windows dictionary. Words already used by other plugins are fine. Right click: “This word is correct”
+правописание проверяет Windows: на другой системе его нет	spelling is checked by Windows: other systems do not have it
+Это верное слово: «{}»	This word is correct: “{}”
+Словарь не записался: {e}	The dictionary was not written: {e}
+Границы регионов	Region borders
+Границы всех регионов мира, каждая своим цветом	The borders of all regions of the world, each in its own colour
+Слить близкие точки	Weld close vertices
+Убрать крутое	Remove steep
+Убрать наложения	Remove overlaps
+Убрать короткие стороны	Collapse short edges
+Разрезать длинные стороны	Split long edges
+Выровнять треугольники	Even out triangles
+Соединить ступени	Connect stairs
+Точки ближе этого расстояния становятся одной, пустые треугольники исчезают. В CK — Cleanup	Vertices closer than this become one; empty triangles vanish. In the CK: Cleanup
+Треугольники круче этого угла удаляются. В CK — Remove Unwalkable	Triangles steeper than this angle are removed. In the CK: Remove Unwalkable
+Где один пол лежит над другим ниже этой высоты, остаётся тот, по которому можно пройти. В CK — Remove Overlapping	Where one floor lies above another by less than this, the walkable one stays. In the CK: Remove Overlapping
+Концы стороны короче этого сходятся в одну точку. В CK — Collapse Short Edges	The ends of an edge shorter than this meet in one point. In the CK: Collapse Short Edges
+Сторона длиннее этого делится пополам. В CK — Balance Split Length	An edge longer than this is halved. In the CK: Balance Split Length
+Поворачивает общие стороны, чтобы треугольники не были узкими. В CK — Simplify Edge Swap и Balance	Swaps shared edges so that triangles are not narrow. In the CK: Simplify Edge Swap and Balance
+Края соседних ступеней сходятся посередине: первое число — перепад высоты, второе — зазор сверху. В CK — Connect Stairs	Edges of neighbouring steps meet halfway: the first number is the height difference, the second is the gap seen from above. In the CK: Connect Stairs
+Куда NPC убежит на заданное расстояние. С врагом — от него и не приближаясь к нему (в CK это Dodge Test), без врага — от своего места (Flee Test)	Where the NPC runs to over the given distance. With an enemy: away from it, never getting closer (Dodge Test in the CK); without one: away from its own place (Flee Test)
+Зелёные треугольники видны из начала, красные — нет. Со второй точкой — ещё и путь к ближайшему месту, откуда её видно	Green triangles are visible from the start, red ones are not. With a second point, also the path to the nearest place it can be seen from
+Ближайшая к отмеченному месту точка навмеша. С NPC — ближайшая из тех, до которых он дойдёт, и путь к ней	The navmesh point nearest to the marked place. With an NPC: the nearest one it can reach, and the path to it
+Уйдёт: путь {long:.0} единиц, от начала {off:.0}	Leaves: path {long:.0} units, {off:.0} from the start
+Убежит: путь {long:.0} единиц, от врага {off:.0}	Escapes: path {long:.0} units, {off:.0} from the enemy
+Уйти на {far:.0} некуда: дальше всего от начала {l:.0}	Nowhere to go {far:.0} away: the farthest from the start is {l:.0}
+. Ближе {far:.0} единиц нет места, откуда её видно	. No place within {far:.0} units it can be seen from
+. Откуда её видно: путь {:.0} единиц	. Where it can be seen from: path {:.0} units
+NPC подойдёт на {:.0} единиц, путь {long:.0}	The NPC gets within {:.0} units, path {long:.0}
+портал повёрнут относительно стены комнаты {name}, градусы	portal is turned against the wall of room {name}, degrees
+портал не в одной плоскости со стеной комнаты {name}: об этом предупреждает и CK	portal is not coplanar with the wall of room {name}: the CK warns about this too
+модель воды: первым в ней стоит {k}, а не BSMultiBoundNode	water model: its first child is {k}, not BSMultiBoundNode
+модель воды не читается: {e:#}	water model cannot be read: {e:#}
+модели воды нет	water model is missing
+модель пустая	the model is empty
+Наименьший кусок	Smallest piece
+Отмена — {}. Остальные проходы CK — в меню «Построить» и «Ячейка».	Undo: {}. The other CK passes are in the "Build" and "Cell" menus.
+Перепад ступени	Step height
+Зазор ступени	Step gap
+Поставленные руками останутся. В CK — Clear Generated Cover	Covers placed by hand stay. In the CK: Clear Generated Cover
+Проходы по сетке	Mesh passes
+Проходы по сетке…	Mesh passes…
+Размеры, с которых начинает Recast-Based Generation: отступ 32, рост 128, ступень 32, склон 45°. Наши подобраны по навмешам игры	The sizes Recast-Based Generation starts with: radius 32, height 128, step 32, slope 45°. Ours are fitted to the game's navmeshes
+Расстояние от камеры до середины ячейки, когда её открыли. 0 — подбирается само. В CK это Default Cell Distance, там стоит 256	Distance from the camera to the middle of the cell when it is opened. 0 picks it automatically. In the CK this is Default Cell Distance, set to 256
+Слить точки, соединить ступени, убрать крутое и наложения — по одному действию. В CK — Advanced NavMesh Generation	Weld vertices, connect stairs, remove steep and overlapping triangles, one action at a time. In the CK: Advanced NavMesh Generation
+Строить и по земле	Build on the landscape too
+Только сделанное программой	Only what the program made
+Убрать вторую точку: проба возможна и без неё	Remove the second point: the test works without it too
+Убрать найденные укрытия	Remove found covers
+по допуску пола из «Упростить»	uses the floor tolerance of "Simplify"
+по размеру места	by the size of the place
+Камера в открытой ячейке	Camera in an opened cell
+{}: изменено мест {n}, треугольников было {was}, стало {left}	{}: places changed {n}, triangles before {was}, after {left}
+Кусок меньше квадрата с такой стороной не нужен, если на нём никто не стоит	A piece smaller than a square with this side is dropped if nobody stands on it
+Выключите, чтобы навмеш лёг только на предметы: помост, мост, крышу. В CK — Include Landscape	Turn off to lay the navmesh on objects only: a platform, a bridge, a roof. In the CK: Include Landscape
+Как в CK	As in the CK
+Меняются выбранные треугольники	The selected triangles change
+Меняется весь навмеш ячейки. Выберите треугольники, чтобы менять только их	The whole navmesh of the cell changes. Select triangles to change only those
+Место:	Place:
+NPC здесь	NPC here
+Без неё	Without it
+Навмеши и острова — у построенного автоматически; укрытия — только найденные, поставленные руками останутся	Navmeshes and islands: of those built automatically; covers: only the found ones, those placed by hand stay
+файл озвучки не найден	voice file not found
+, губы уже были: {kept}	, already had lips: {kept}
+ из {n}{had}	 of {n}{had}
+Нет LipGenerator.exe: он ставится вместе с Creation Kit, папка Tools\\LipGen	LipGenerator.exe is missing: it is installed with the Creation Kit, folder Tools\\LipGen
+Отдельных файлов озвучки среди показанных нет, в архивах: {packed}	None of the lines shown has a loose voice file; in archives: {packed}
+У показанных ответов нет озвучки	The lines shown have no voice files
+Губы всем	Lips for all
+Только у кого их нет	Only where missing
+Показанным ответам, чья озвучка лежит отдельными файлами. Звук не меняется	For the lines shown whose voice files are loose. The sound does not change
+Заново всем показанным	Again for all shown
+И тем, у кого губы уже есть. Прежние файлы останутся в резервных копиях. В CK — Facial Animation…, ответ «Да»	Also for those that already have lips. The previous files are kept in backups. In the CK: Facial Animation…, answer Yes
+полная	full
+убывает, три четверти	waning, three quarters
+убывает, половина	waning, half
+убывает, серп	waning, crescent
+новая	new
+растёт, серп	waxing, crescent
+растёт, половина	waxing, half
+растёт, три четверти	waxing, three quarters
+Массер	Masser
+Секунда	Secunda
+Фаза луны. В игре она меняется по дням, здесь — только для просмотра; видно ночью	Moon phase. In the game it changes with the days; here it is for viewing only and shows at night
+строка слишком длинная: {} из {most} знаков	the text is too long: {} of {most} characters
+переставить можно только элемент списка	only an item of a list can be moved
+в списке нет такого места	the list has no such place
+скопировать можно только элемент списка	only an item of a list can be copied
+такого списка нет	there is no such list
+ничего не скопировано	nothing has been copied
+скопировано из списка «{}», а это «{}»	copied from the list "{}", but this one is "{}"
+{}: вставить ({})	{}: paste ({})
+{}: переставить {p}	{}: move {p}
+Уровень 0 (подробный)	Level 0 (detailed)
+Уровень 1	Level 1
+Уровень 2	Level 2
+Уровень 3 (грубый)	Level 3 (rough)
+Дальние модели	Distant models
+Коды движений	Movement type codes
+Выбираемый файл	The file being chosen
+Выше	Up
+Ниже	Down
+В начало	To the start
+В конец	To the end
+Копировать весь список ({n})	Copy the whole list ({n})
+Вставить после ({})	Paste after ({})
+Действия с элементом {}	Actions for item {}
+Порядок, копия, вставка	Order, copy, paste
+Скопированное — в конец списка	Puts the copied items at the end of the list
+Выбрать файл: {label}	Choose a file: {label}
+Выбрать файл из папки Data и архивов	Choose a file from the Data folder and the archives
+Скопировано: {}. Вставить — кнопкой у такого же списка этой или другой записи	Copied: {}. Paste with the button at the same kind of list, in this or another record
+Добавлено: {}	Added: {}
+Добавить отмеченные ({})	Add the marked ones ({})
+Enter или двойной щелчок — выбрать, Ctrl+щелчок — отметить несколько, Esc — закрыть	Enter or double click to choose, Ctrl+click to mark several, Esc to close
+картинка не читается	the picture cannot be read
+Список файлов не прочитался, подробности в crash.log	The list of files was not read, see crash.log
+Выбор текстуры	Choose a texture
+Выбор звука	Choose a sound
+Выбор файла	Choose a file
+часть пути: слова через пробел	part of the path: words separated by spaces
+Поиск файла	File search
+файлов: {}	files: {}
+Прочитать папку Data заново	Read the Data folder again
+Выберите файл, чтобы увидеть его	Choose a file to see it
+дальние модели бывают только у статики	only statics have distant models
+{}: дальние модели	{}: distant models
+нужны шаблон освещения и ячейка	a lighting template and a cell are needed
+у этой ячейки нет своего света	this cell has no lighting of its own
+у шаблона нет рассеянного света	the template has no ambient light
+нужны два разных набора ударов	two different impact data sets are needed
+Дополнить из набора…	Fill from another set…
+Добавить материалы, которых здесь нет, вместе с их ударами. Имеющиеся не меняются. В CK — Fill from default	Add the materials missing here together with their impacts. The present ones do not change. In the CK: Fill from default
+Полный круг лун: дней {}, по {days} на фазу	Complete moon cycle: {} days, {days} per phase
+Урон в секунду: {:.1}	Damage per second: {:.1}
+Урон, умноженный на скорость: для сравнения оружия между собой. Навыки, перки и крит не учтены	Damage times speed, for comparing weapons with each other. Skills, perks and criticals are not counted
+Дальние модели:	Distant models:
+нет, издалека статики не видно	none, the static is not visible from afar
+уровней {n} из 4	{n} of 4 levels
+Подобрать	Auto-populate
+По имени: «Имя_LOD_0.nif», «Имя_LOD_1.nif» или «Имя_LOD.nif» в папке meshes\\lod. В CK — Auto-populate	By name: "Name_LOD_0.nif", "Name_LOD_1.nif" or "Name_LOD.nif" in the folder meshes\\lod. In the CK: Auto-populate
+Нулевую — на все	Level 0 to all
+Та же модель на уровнях 1 и 2. В CK — Propagate L0	The same model on levels 1 and 2. In the CK: Propagate L0
+Как это прочитает игрок	How the player reads it
+[{name}: скрыт]	[{name}: hidden]
+У эффекта стоит «Скрыт в интерфейсе»	The effect has the "Hide in UI" flag
+[{name}: без описания]	[{name}: no description]
+У эффекта нет описания: игрок о нём не узнает	The effect has no description: the player will not learn about it
+Взять свет из ячейки…	Take the light from a cell…
+Цвета, туман и рассеянный свет по сторонам. В CK — Get values from cell	Colors, fog and directional ambient light. In the CK: Get values from cell
+Стороны — из рассеянного света	Sides from the ambient light
+Все шесть сторон станут одного цвета с рассеянным светом. В CK — Set From Ambient	All six sides get the color of the ambient light. In the CK: Set From Ambient
+Текстуры форм модели	Textures of the model's shapes
+файла модели нет	the model file is missing
+свои	its own
+Текстуры формы {name}	Textures of shape {name}
+Выбрать другой набор текстур для этой формы	Choose another texture set for this shape
+Вернуть собственные текстуры модели	Go back to the model's own textures
+Формы «{}» в модели нет	The model has no shape "{}"
+модель не читается, подробности в crash.log	the model cannot be read, see crash.log
+Дальних моделей с таким именем нет. Их можно выбрать вручную в разделе «Дальние модели»	There are no distant models with this name. You can choose them by hand in the "Distant models" section
+Дальние модели подобраны: {}	Distant models found: {}
+Свет взят из ячейки	The light was taken from the cell
+Все материалы того набора здесь уже есть	All materials of that set are already here
+Добавлено материалов: {n}	Materials added: {n}
+У того региона нет списка объектов	That region has no list of objects
+Добавлено объектов: {n}	Objects added: {n}
+Из другого региона…	From another region…
+Добавить объекты другого региона с их плотностью, склонами и разбросом. В CK — Copy Objects From Other Region	Add the objects of another region with their density, slopes and variance. In the CK: Copy Objects From Other Region
+Какая палитра	Which palette
+новая палитра	new palette
+Имя новой палитры	Name of the new palette
+Сохранить в файл…	Save to a file…
+Чтобы отдать палитру другому. В CK — Save As	To give the palette to somebody else. In the CK: Save As
+Палитра сохранена: {}	Palette saved: {}
+Добавить из файла…	Add from a file…
+Записи файла добавятся к этой палитре. В CK — Merge	The records of the file are added to this palette. In the CK: Merge
+Удалить эту палитру	Delete this palette
+Файлы и удаление	Files and deletion
+События движения: {}	Events of the motion: {}
+Поставить движение на это событие	Set the motion to this event
+Фон	Background
+Обычный фон	Default background
+Сетка пола	Floor grid
+Под самой нижней точкой модели; клетка 64 единицы, у мелочи 8, у зданий 512	Under the lowest point of the model; a square is 64 units, 8 for small things, 512 for buildings
+скорость	speed
+Скорость движения	Motion speed
+Фон, пол и скорость движения	Background, floor and motion speed
+Объектов	Objects
+Источников света	Lights
+Предметов	Items
+Отключено	Disabled
+Постоянных	Persistent
+Объекты по ячейкам	Objects by cell
+Сколько в каждой ячейке объектов, NPC, света и предметов. Самые населённые сверху	How many objects, NPCs, lights and items each cell has. The most crowded first
+Метки из файла .wav…	Marks from a .wav file…
+Взять Cue Points из меток звукового файла. В CK — Import Metadata	Take the cue points from the marks of a sound file. In the CK: Import Metadata
+В этом файле меток нет	This file has no marks
+Меток записано: {n}	Marks written: {n}
+Атаки из графа поведения	Attacks from the behavior graph
+файлов поведения этого существа нет	this creature has no behavior files
+В графе атак: {}, из них у расы заданы {}	Attacks in the graph: {}, set for the race: {}
+«{h}» в графе нет: такой удар не начнётся	"{h}" is not in the graph: such an attack will not start
+Добавить расе эту атаку	Add this attack to the race
+Атака добавлена: {e}	Attack added: {e}
+файлы поведения не читаются, подробности в crash.log	the behavior files cannot be read, see crash.log
+Шанс, %	Chance, %
+Ходьба	Walking
+Бег	Running
+Рывок	Sprinting
+Скрытный шаг	Sneaking
+Плавание	Swimming
+это не набор шагов	this is not a footstep set
+правится в «Шаги по видам движения»	edited in "Steps by kind of movement"
+Шаги по видам движения	Steps by kind of movement
+{title}: {}	{title}: {}
+Добавить шаг: {title}	Add a step: {title}
+Добавить шаг	Add a step
+Убрать шаг: {title} {}	Remove the step: {title} {}
+Модель экрана загрузки	Loading screen model
+порядок этого списка связан с номерами: добавляйте элементы по одному	the order of this list is tied to numbers: add its items one by one
+у этого списка то же имя, но элементы в нём устроены иначе	this list has the same name, but its items are built differently
+правописание проверяет Windows, а здесь её проверки нет	spelling is checked by Windows, and its checker is missing here
+Списки локаций ({n})	Location lists ({n})
+нет мастера	the master is missing
+Списки локаций: {e:#}	Location lists: {e:#}
+картинка не выбрана	no picture is chosen
+{n} · локация	{n} · location
+NPC (запись)	NPC record
+Анимация	Animation
+Базовая запись	Base record
+Вид записи	Form type
+Вид объекта локации	Location ref type
+Вид связи	Association type
+Входное значение	Package data
+Глобальная переменная	Global variable
+Действие игрока	Player action
+Заклинание или предмет	Spell or item
+Имя переменной	Variable name
+Крик	Shout
+Нрав	Alignment
+О ком событие	Event data
+О чём удар	VATS value
+Оберег	Ward state
+Ось	Axis
+Пакет	Package
+Поза	Furniture pose
+Преступление	Crime
+С какой стороны	Entry side
+С чем сравнить	Compare with
+Стадия смерти	Critical stage
+Статистика	Misc stat
+Чем применяет	Casting source
+Что известно	Knowable
+— никто —	— none —
+Кто именно	Who exactly
+Добрый	Good
+Нейтральный	Neutral
+Злой	Evil
+Очень добрый	Very Good
+Очень злой	Very Evil
+Кража	Steal
+Побег из тюрьмы	Escape Jail
+Превращение в оборотня	Werewolf Transformation
+Слизь: начало	Goo Start
+Слизь: конец	Goo End
+Распад: начало	Disintegrate Start
+Распад: конец	Disintegrate End
+Сидит	Sit
+Лежит	Lay
+Прислоняется	Lean
+Спереди	Front
+Сзади	Behind
+Справа	Right
+Слева	Left
+Сверху	Up
+Обычный удар	Normal Usage
+Силовой удар	Power Attack
+Удар щитом или рукоятью	Bash
+Замок открыт	Lockpick Success
+Отмычка сломана	Lockpick Broken
+Поглощает	Absorb
+Пробит	Break
+Оружие из списка	Weapon In List
+Цель из списка	Target In List
+Расстояние до цели	Target Distance
+Часть тела	Target Part
+Удачно	Is Success
+Эффект критического удара	Critical Effect Is
+Эффект критического удара из списка	Critical Effect In List
+Смертельно	Is Fatal
+Взорвать часть тела	Explode Part
+Оторвать часть тела	Dismember Part
+Искалечить часть тела	Cripple Part
+Вид оружия	Weapon Type Is
+Незнакомец	Is Stranger
+Парализующая ладонь	Is Paralyzing Palm
+Вид снаряда	Projectile Type Is
+Куда направлено	Delivery Type Is
+Способ применения	Casting Type Is
+Удар кулаком	Unarmed Attack
+Удар одноручным	One Hand Melee Attack
+Удар двуручным	Two Hand Melee Attack
+Выстрел	Ranged Attack
+Присесть	Crouch
+Встать	Stand
+Сменить оружие	Switch Weapon
+Достать или убрать оружие	Toggle Weapon Drawn
+Лечение	Heal
+Смерть игрока	Player Death
+Перезарядить оружие	Reload
+Скриптом или другим алиасом	By a script or another alias
+Конкретный объект	Specific reference
+Конкретная локация	Specific location
+Уникальный NPC	Unique actor
+Объект из алиаса локации	Reference in a location alias
+Локация объекта из алиаса	Location of a reference alias
+Алиас другого квеста	Alias of another quest
+Создать предмет или NPC	Create a reference to an object
+Найти подходящее	Find a matching one
+такого алиаса нет	there is no such alias
+так этот алиас не заполняется	this alias cannot be filled this way
+у квеста не выбрано событие: вкладка «Данные», поле «Событие»	the quest has no event: the “Data” tab, field “Event”
+Как заполняется	Fill type
+Алиас остаётся пустым, пока его не заполнит скрипт или другой алиас.	The alias stays empty until a script or another alias fills it.
+— не из события —	— not from the event —
+Участник события	From event
+у квеста не выбрано событие	the quest has no event
+Событие выбирается на вкладке «Данные»: тогда квест запускает менеджер сюжетов	Pick the event on the “Data” tab: the Story Manager then starts the quest
+— где угодно —	— anywhere —
+Связан с алиасом	Near alias
+Near Alias: искать только среди объектов, которые связаны с ним через Linked Ref	Near Alias: look only among the references linked to it by Linked Ref
+Условий нет: подойдёт первый попавшийся. Добавьте условия, иначе выбор случаен.	No conditions: anything will match. Add conditions, or the pick is random.
+события менеджера сюжетов стоят в корне	Story Manager events stay at the root
+Раскрыть всё	Expand all
+Свернуть всё	Collapse all
+Выберите событие, ветку или узел: здесь будут условия и свойства	Pick an event, a branch or a node: its conditions and properties appear here
+Квесты по порядку ({})	Quests in order ({})
+Убрать из узла: {t}	Remove from the node: {t}
+игра идёт по дереву сверху вниз и запускает первый подходящий квест · строку можно перетащить	the game walks the tree from top to bottom and starts the first quest that fits · a row can be dragged
+квестов: {n}	quests: {n}
+Собирать нечего: у скриптов квеста нет исходников	Nothing to build: the quest's scripts have no sources
+Квест {}	Quest {}
+Собрать скрипты квеста	Recompile quest scripts
+Скрипты самого квеста, его реплик, сцен и пакетов. В CK: Recompile All Papyrus Scripts	Scripts of the quest itself, its responses, scenes and packages. In CK: Recompile All Papyrus Scripts
+Диалоги в файл…	Dialogue to file…
+Все реплики квеста таблицей. В CK: Export Quest Dialogue	All lines of the quest as a table. In CK: Export Quest Dialogue
+Реплики сцен в файл…	Scene lines to file…
+По сценам и фазам, с предыдущей репликой. В CK: Export Scene Dialogue	By scene and phase, with the previous line. In CK: Export Scene Dialogue
+Озвучка квеста	Quest voice
+Реплики квеста, голоса и файлы. В CK: Calculate voice assets	Lines, voices and files of the quest. In CK: Calculate voice assets
+Ответов: {n} · файлов озвучки {have} из {need}	Responses: {n} · voice files {have} of {need}
+Ответов: {n}	Responses: {n}
+Весь код квеста ({})	All code of the quest ({})
+Найти в коде	Find in code
+Открыть это место	Open this place
+{} — открыть в редакторе	{} — open in the editor
+исходника нет	no source
+стадия {n}	stage {n}
+стадия {n}, запись {}	stage {n}, entry {}
+при начале	on begin
+при завершении	on end
+при смене	on change
+фаза {}, начало	phase {}, begin
+фаза {}, завершение	phase {}, end
+фаза {}	phase {}
+эффект {i}	effect {i}
+не запускается: флаг снят	never runs: the flag is off
+В окне CK помещается столько знаков. Более длинный текст игра прочитает, но в CK его целиком не набрать	The CK window takes this many characters. The game reads a longer text, but it cannot be typed whole in CK
+ или 	 or 
+Вокруг темы	Around the topic
+Только темы, связанные с выбранной: откуда к ней приходят и куда ведёт разговор	Only topics linked to the selected one: where the talk comes from and where it goes
+Без пустых	Hide empty
+Спрятать темы, где говорить нечего: без реплик или где все погасли	Hide topics with nothing to say: without responses or with all of them dimmed
+Условия реплик словами и «что если»: какие реплики пропадут, если функция вернёт такое-то значение	Conditions of the responses in words, and “what if”: which responses drop out if a function returns a given value
+Выбранной	Selected
+Условия выбранной реплики или темы	Conditions of the selected response or topic
+И предков	With parents
+Вместе с темами, которые к ней ведут	Together with the topics that lead to it
+И продолжений	With children
+Вместе с темами, куда разговор идёт дальше	Together with the topics the talk goes on to
+Всех	All
+Условия всех показанных реплик	Conditions of every response shown
+Найти условие	Find a condition
+Забыть предположения	Forget assumptions
+Выберите тему или реплику в графе	Pick a topic or a response in the graph
+Допустим, что	Assume that
+Что вернёт функция, решает игра. Поставьте галочку и значение: реплики, которым это мешает, погаснут. В CK: Forced function evaluations	What a function returns is up to the game. Tick it and set a value: responses it blocks are dimmed. In CK: Forced function evaluations
+Допустить: {c}	Assume: {c}
+Значение: {c}	Value: {c}
+{c}\nвстречается: {n}	{c}\nused: {n}
+  или	  or
+Условий нет	No conditions
+Начала веток	Top-level only
+Только темы, с которых игрок может начать разговор: Top-Level	Only topics the player can start with: Top-Level
+Этот квест	Current quest only
+Этот вид диалога	Current dialogue type only
+Той же категории и подтипа, что и нынешняя тема	The same category and subtype as the current topic
+Видит бой	Sees combat
+конец	end
+пауза	pause
+играет дальше	normal
+Что будет со сценой, если актёр…	What happens to the scene if the actor…
+Игрок не активирует	No player activation
+Необязателен	Optional
+Всем сразу	Set all
+{t}: всем	{t}: all
+Весь текст	Show all text
+На полосках сами слова, а не имена тем. Хранится в сцене: Show All Text	Bars show the words, not topic names. Stored in the scene: Show All Text
+Кто	Who
+NPC с голосом {name}: {}	NPCs with the voice {name}: {}
+Кто говорит голосом {name}	Who speaks with the voice {name}
++ Другой голос	+ Another voice
+Записать реплику голосом, который условия не называют. Файл ляжет в папку этого голоса	Record the line with a voice the conditions do not name. The file goes to that voice's folder
+Брать готовые данные пакета	Use existing data if available
+Процедура возьмёт входные значения того же вида, которые в пакете уже есть. Без галочки получит новые	The procedure takes package data of the same kind that is already there. Unticked, it gets new ones
+папок нет	no folders
+только изменённые	edited only
+Записи активного плагина: новые и изменённые. В CK: Show edited forms only	Records of the active plugin: new and changed. In CK: Show edited forms only
+Показать весь тип, а не одну папку	Show the whole type instead of one folder
+Укрытие стороны	Edge cover
+Выберите сторону у края навмеша	Pick a side at the rim of the navmesh
+Выбрана одна сторона	One side is selected
+Выбрано сторон: {n}	Sides selected: {n}
+Высота стены	Wall height
+В единицах игры. От 64 за стеной прячутся присев, от 128 — стоя	In game units. From 64 one hides crouching, from 128 standing
+Бока — по краю навмеша	Compute side cover
+Выглянуть можно там, где край навмеша сам обходит стену. В CK: Compute Side Cover	One can peek out where the navmesh rim itself goes around the wall. In CK: Compute Side Cover
+Выглядывать слева	Left side cover
+Выглядывать справа	Right side cover
+Если стоять лицом к стене. В CK: Left Side Cover	When facing the wall. In CK: Left Side Cover
+Если стоять лицом к стене. В CK: Right Side Cover	When facing the wall. In CK: Right Side Cover
+Поставить	Set
+Свойства треугольника	Triangle properties
+Выберите треугольник	Pick a triangle
+Выбрано треугольников: {}	Triangles selected: {}
+Треугольник №{i}, навмеш {}	Triangle {i}, navmesh {}
+Сосед {}:	Link {}:
+через границу	across the border
+спрыгнуть	jump down
+запрыгнуть	jump up
+оборван	broken
+укрытие {}{}{}	cover {}{}{}
+, слева	, left
+, справа	, right
+Под другим полом	Overlapping
+дверей: {doors}	doors: {doors}
+уклон {:.0}°	slope {:.0}°
+рост 	height 
+Радиус тела	Body radius
+Рост тела	Body height
+Проход, который уже двух радиусов, закрыт. 0 — не проверять. Меряется от края навмеша, а он сам уже отступает от стен	A passage narrower than two radii is closed. 0 — do not check. Measured from the navmesh rim, which already keeps away from the walls
+Под потолком ниже роста пройти нельзя. 0 — не проверять	One cannot pass under a ceiling lower than the height. 0 — do not check
+Как у выбранного NPC	As the selected NPC
+Выберите NPC в обычном режиме окна мира	Select an NPC in the normal mode of the world window
+обойти {}	avoid {}
+Радиус места {}	Radius of place {}
+Цена места {}	Cost of place {}
+Во сколько раз дороже идти через это место. В CK: Cost factor	How many times costlier it is to walk here. In CK: Cost factor
+Убрать место {}	Remove place {}
++ Обойти место	+ Avoid node
+Затем щёлкните в окне мира. То же — Ctrl и правая кнопка, пока окно открыто	Then click in the world window. The same with Ctrl and the right button while this window is open
+Камера к выбранному навмешу	Center on navmesh selection
+Укрытие…	Cover…
+Высота стены вдоль стороны и откуда из-за неё выглядывают	The wall height along the side and where one peeks out from
+Свойства…	Properties…
+Номер, соседи, признаки и укрытия. Открывается и двойным щелчком по треугольнику	Index, links, flags and cover. Also opens with a double click on a triangle
+Следующая ошибка	Next warning
+Удалить её треугольник	Delete warning triangle
+Треугольник ошибки, показанной последней	The triangle of the last shown error
+{} из {some}	{} of {some}
+выбранный	selected
+FormID навмеша	Navmesh FormID
+В открытых навмешах такого треугольника нет	The open navmeshes have no such triangle
+Остальные числа Recast	Other Recast numbers
+Шаг по высоте	Cell height
+Cell Height: высота клетки разбора. 0 — половина клетки	Cell Height: the height of a voxel. 0 — half a cell
+Сливать области	Region merge size
+Region Merge Size: область меньше квадрата с такой стороной присоединяется к соседней	Region Merge Size: a region smaller than a square with this side joins its neighbour
+Сторона края	Edge max length
+Edge Max Length: стороны по краю навмеша не длиннее этого. 0 — какие выйдут	Edge Max Length: sides along the rim are no longer than this. 0 — whatever comes out
+Сверка с полом	Detail sample distance
+Detail Mesh Sample Dist: через сколько единиц поверхность сверяется с полом. 0 — восемь клеток. Допуск — «Гладкость пола»	Detail Mesh Sample Dist: how often the surface is compared with the floor. 0 — eight cells. The tolerance is “Floor smoothness”
+Выключен в начале	Initially disabled
+Initially Disabled: навмеш выбранного треугольника появится, когда его включит скрипт	Initially Disabled: the navmesh of the selected triangle appears when a script enables it
+{}: выключен в начале	{}: initially disabled
+Щёлкните место, которое нужно обходить. Esc — отмена	Click the place to avoid. Esc cancels
+Картинка	Picture
+Картинка фона	Background picture
+Любая текстура из папки Data за моделью. В CK: Background texture	Any texture of the Data folder behind the model. In CK: Background texture
+Без картинки	No picture
+Поверхность	Solid
+Точки модели	Points
+высота пола	floor height
+Высота пола	Floor height
+ветер	wind
+Качает деревья и траву. Как это считает сама игра, неизвестно: здесь примерно	Sways trees and grass. How the game computes it is unknown: this is approximate
+куда дует	direction
+Свет: Ctrl и мышь	Light: Ctrl and mouse
+Из-за плеча	Over the shoulder
+Обычный свет	The usual light
+Фон, пол, свет, ветер и скорость движения	Background, floor, light, wind and motion speed
+Толкнуть	Push
+Удар от камеры в то, что посередине картинки. Можно и пробелом. В CK: Applied Impulse	A blow from the camera at the middle of the picture. Space works too. In CK: Applied Impulse
+Сила толчка	Push strength
+ м/с	 m/s
+Без толчков	No pushes
+Событие {name}	Event {name}
+Событие {e}:	Event {e}:
+в графах поведения этого существа его не начинает ни одно движение	no animation in the behaviour graphs of this creature starts on it
+Такого файла нет	No such file
+На ком…	On whom…
+Выбрать NPC, на котором видно движение. В CK: Preview Actor	Pick the NPC that shows the motion. In CK: Preview Actor
+Нет события или нет расы с таким графом поведения	No event, or no race with this behaviour graph
+Детали	Detail
+Уровни, встроенные в саму модель. В CK: LOD	Levels built into the model itself. In CK: LOD
+вблизи	near
+средне	middle
+издали	far
+не указано, какая запись нужна	no record is named
+Локация объекта	Location Reference
+Название места за дверью	Teleport Loc Name
+Вид метки	Marker Type
+Прозрачность	Alpha
+Порог	Cutoff
+Исходное значение	Base
+ · вмещает {:.0}	 · holds {:.0}
+Вес {:.1}, цена {:.0} · в среднем {:.1} и {:.0}{most}	Weight {:.1}, value {:.0} · on average {:.1} and {:.0}{most}
+Шансы погод в сумме {sum}, а не 100	Weather chances add up to {sum}, not 100
+Довести до 100	Scale to 100
+Доли погод останутся прежними	The shares of the weathers stay the same
+\nНа удаляемое ссылаются другие записи: {}. Эти ссылки станут битыми.	\nOther records refer to what is being removed: {}. Those references will be broken.
+Открыть эту запись, ничего не удаляя	Open this record without deleting anything
+Текстуры ячейки	Cell textures
+Какими текстурами закрыта каждая четверть. Клавиша показывает ячейку под указателем{}. В CK: Texture Use	Which textures cover each quadrant. The key shows the cell under the pointer{}. In CK: Texture Use
+Текстуры ячейки {}, {}	Textures of cell {}, {}
+В этой ячейке земли нет	This cell has no landscape
+Северо-запад	North-west
+Северо-восток	North-east
+Юго-запад	South-west
+Юго-восток	South-east
+{side}: {} из {}	{side}: {} of {}
+Больше шести текстур на четверть шейдер игры не смешивает	The game's shader does not blend more than six textures per quadrant
+Основа: видна там, где нет слоёв. Щелчок берёт текстуру кистью	Base: seen where there are no layers. A click takes the texture for the brush
+Щелчок берёт текстуру кистью	A click takes the texture for the brush
+Заменить: {side} {}	Replace: {side} {}
+Заменить другой текстурой	Replace with another texture
+Убрать: {side} {}	Remove: {side} {}
+Убрать слой: на его месте будет видна основа	Remove the layer: the base shows in its place
+Вид списка записей	Record list layout
+обычный	default
+свой	custom
+Имя шаблона	Template name
+Сохранить шаблон	Save template
+Удалить шаблон	Delete template
+Цвет: {}	Color: {}
+Скрыть: {}	Hide: {}
+Не показывать этот вид в списке слева. Поиск по всем записям его находит	Do not show this type in the list on the left. A search over all records still finds it
+Как обычно: {}	Default look: {}
+Вернуть обычный вид	Back to the default look
+Скрыть этот вид	Hide this type
+Цвета и видимость…	Colors and visibility…
+Свой цвет у каждого вида записей, скрытые виды. В CK: Object Window Layout	A color of its own for every record type, hidden types. In CK: Object Window Layout
+Найти слой по столкновениям	Find a layer by its collisions
+Искомый слой сталкивается с отмеченными «да» и не сталкивается с отмеченными «нет»	The layer you look for collides with those marked “yes” and does not collide with those marked “no”
+Подходят: {}	Matching: {}
+Сбросить	Reset
+Из списка взято файлов: {n}. Не найдено: {} — {}	Files taken from the list: {n}. Not found: {} — {}
+Из списка взято файлов: {n}	Files taken from the list: {n}
+Список в файл…	List to file…
+Отмеченные файлы списком .achlist. В CK: Export List	The checked files as an .achlist. In CK: Export List
+Список из файла…	List from file…
+Отметить ровно то, что названо в списке: .achlist или пути по одному в строке. В CK: Import List	Check exactly what the list names: an .achlist, or one path per line. In CK: Import List
+Список записан: {}	List written: {}
+В загруженных плагинах нет XMarkerHeading: он лежит в Skyrim.esm	No loaded plugin has XMarkerHeading: it is in Skyrim.esm
+Новый маркер у камеры	New marker at the camera
+Поставить XMarkerHeading туда, где сейчас камера окна мира, и взять его. В CK: Create Marker at Render Camera	Place an XMarkerHeading where the world window camera is now and take it. In CK: Create Marker at Render Camera
+{}: в квест {}	{}: to quest {}
+{}: другая ветка	{}: another branch
+{}: копия «{path}»	{}: copy of “{path}”
+{}: копия действия	{}: copy of an action
+{}: новая фаза {}	{}: new phase {}
+{}: общая реплика	{}: shared info
+{}: реплику чужого плагина можно только скопировать	{}: an info of another plugin can only be copied
+Копия реплик в тему {}	Copy infos to topic {}
+Перенос реплик в тему {}	Move infos to topic {}
+в другой квест переносятся ветки, темы, сцены и пакеты	only branches, topics, scenes and packages can be moved to another quest
+свободных номеров стадий нет	there are no free stage numbers
+свободных номеров целей нет	there are no free objective numbers
+такого действия нет	there is no such action
+у алиаса нет номера	the alias has no number
+у реплики нет квеста	the info has no quest
+у реплики нет ответа: делать общим нечего	the info has no response: there is nothing to share
+у реплики нет темы	the info has no topic
+у стадии нет номера	the stage has no number
+у цели нет номера	the objective has no number
+эта реплика уже берёт ответ у общей	this info already takes its response from a shared one
+это начальная тема ветки {}: сначала назначьте ветке другую	this is the starting topic of branch {}: give the branch another one first
+это не квест	this is not a quest
+это не реплика	this is not an info
+этот список так не копируется	this list is not copied this way
+Дублировать под новым номером. Скрипты алиаса копируются, код стадии — нет	Duplicate under a new number. Alias scripts are copied, stage code is not
+Изменить порядок. Алиасы заполняются сверху вниз	Change the order. Aliases are filled from top to bottom
+Перенести и скопировать	Move and copy
+Реплику — в другую тему…	Info — to another topic…
+Номера алиасов в условиях меняются на номера одноимённых алиасов нового квеста. В CK: Move to Topic	Alias numbers in conditions change to those of the same-named aliases of the new quest. In CK: Move to Topic
+Копию реплики — в другую тему…	Copy of the info — to another topic…
+В CK: Replicate to Topic	In CK: Replicate to Topic
+Сделать общей репликой	Make it a shared info
+Ответ уходит в особую тему квеста, и его с одной озвучкой смогут брать другие реплики. В CK: Make Shared Info	The response goes to a special topic of the quest, and other infos can use it with one voice file. In CK: Make Shared Info
+Ответ теперь общий. Файлы озвучки зовутся по общей реплике	The response is shared now. Voice files are named after the shared info
+В другую ветку…	To another branch…
+Тема уходит и в квест этой ветки. В CK: Move to Branch	The topic also goes to the quest of that branch. In CK: Move to Branch
+Вынуть из ветки	Take out of the branch
+Тема останется в квесте сама по себе	The topic stays in the quest on its own
+Копии всех реплик — в другую тему…	Copies of all infos — to another topic…
+В CK: Copy Stack и Paste Stack	In CK: Copy Stack and Paste Stack
+В другой квест…	To another quest…
+Ветка уходит вместе с темами, сцена — со своими репликами. Номера алиасов меняются на номера одноимённых алиасов. В CK: Move to Quest	A branch goes with its topics, a scene with its lines. Alias numbers change to those of the same-named aliases. In CK: Move to Quest
+Переносятся ветки, темы, реплики, сцены и пакеты: откройте их запись	Branches, topics, infos, scenes and packages can be moved: open their record
+Готово. Записей: {}, номеров алиасов заменено: {}	Done. Records: {}, alias numbers changed: {}
+Перенесено, но в новом квесте нет алиасов: {}. Их номера остались прежними — поправьте условия	Moved, but the new quest has no aliases: {}. Their numbers are unchanged — fix the conditions
++ Фаза перед {}	+ Phase before {}
+Действия и код следующих фаз сдвинутся вместе с ними. В CK: Insert Phase Before	Actions and code of the following phases shift with them. In CK: Insert Phase Before
+Копировать действие	Copy action
+Вставить его можно и в другую сцену. В CK: Copy Action	It can be pasted into another scene too. In CK: Copy Action
+Вставить действие	Paste action
+Выбранному актёру, начиная с выбранной фазы. В CK: Paste Action	For the selected actor, from the selected phase. In CK: Paste Action
+другой перк	another perk
+связанный навык	associated skill
+такого узла в дереве нет	there is no such node in the tree
+Другой перк…	Another perk…
+Заменить перк в этом узле. Место и линии останутся. В CK: Change Perk	Replace the perk in this node. Its place and lines stay. In CK: Change Perk
+Навык: {kin}	Skill: {kin}
+Связанный навык узла. В CK: Set Associated Skill	The associated skill of the node. In CK: Set Associated Skill
+Копия встаёт сразу за выбранной записью	The copy goes right after the selected record
+Убрать все	Remove all
+Снять с записи все скрипты вместе со свойствами. В CK: Remove All Scripts	Take all scripts with their properties off the record. In CK: Remove All Scripts
+По размеру	By size
+Половина ширины объекта по габаритам его записи. В CK: Reset Radius To Size	Half the width of the object by the bounds of its record. In CK: Reset Radius To Size
+В другой программе	In another program
+Открыть исходник программой, которая стоит у вас для .psc. Сохранённое там перечитается само. В CK: Open in External Editor	Open the source in the program you have for .psc files. What you save there is reread by itself. In CK: Open in External Editor
+Файла ещё нет: сначала сохраните	There is no file yet: save first
+{name}.psc изменила другая программа, а здесь есть несохранённые правки: сохранение заменит её версию	{name}.psc was changed by another program, and there are unsaved edits here: saving will replace its version
+{name}.psc изменён в другой программе и перечитан	{name}.psc was changed in another program and reread
+вставить шаг	paste step
+Шаг вместе со всем, что внутри. Вставить его можно и в другой шаблон пакета	The step with everything inside it. It can be pasted into another package template too
+Скопированный шаг — в выбранную ветвь. Из другого пакета придут и нужные ему входные значения	The copied step goes into the selected branch. From another package the inputs it needs come along
+Плоскости окклюзии	Occlusion planes
+Что выбирать мышью	What the mouse picks
+Значки света	Light icons
+Значки звука	Sound icons
+Копировать список	Copy the list
+{}: свойство {name}	{}: property {name}
+«{v}» — не целое число	“{v}” is not a whole number
+«{v}» — не число	“{v}” is not a number
+в исходнике ошибка, строка {}: {}	the source has an error, line {}: {}
+в описании не бывает фигурных скобок	a description cannot contain curly braces
+имя «{}» в скрипте уже занято	the name “{}” is already taken in the script
+недопустимое имя свойства «{}»	invalid property name “{}”
+свойство не встало в исходник	the property did not fit into the source
+свойство не найдено	property not found
+тип «{ty}» не распознан	type “{ty}” is not recognized
+у Bool значение True или False	a Bool is either True or False
+у массива начального значения не бывает	an array cannot have an initial value
+у свойства-ссылки начального значения не бывает: его задают в записи	a form property cannot have an initial value: it is set on the record
+Бывает только у числа, строки и Bool. Ссылку задают в записи	Only for numbers, strings and Bool. A form is set on the record
+Дать записи своё значение. Начнёт оно с того, что стоит в скрипте	Give the record its own value. It starts with what the script has
+Действует значение из скрипта	The default script value is used
+Добавить в скрипт	Add to the script
+Допишет строку в исходник, соберёт скрипт и задаст свойство этой записи	Appends a line to the source, compiles the script and sets the property on this record
+Задать	Set
+Задать: {}	Set: {}
+Имя нового свойства	Name of the new property
+Исходник записан, но не собран. Строка {m}	The source is saved but did not compile. Line {m}
+Исходника {script}.psc нет: добавить свойство некуда	There is no source {script}.psc to add the property to
+Начальное значение	Initial value
+Начальное значение:	Initial value:
+Не заданы: {}	Not set: {}
+Не показывать свойство в редакторе	Do not show the property in the editor
+Новое свойство в самом скрипте	New property in the script itself
+Описание нового свойства	Documentation of the new property
+Свойство {} добавлено в скрипт и в запись	Property {} added to the script and to the record
+Тип нового свойства	Type of the new property
+Типы, в имени которых есть набранное	Types whose names contain what is typed
+Условия смогут читать его функцией GetVMQuestVariable или GetVMScriptVariable. Такую же пометку получит и сам скрипт: без неё переменная им не видна	Conditions will be able to read it with GetVMQuestVariable or GetVMScriptVariable. The script itself gets the same flag: without it they cannot see the variable
+Это скрипт игры или другого мода: ваш исходник и сборка лягут рядом и заменят чужие	This script belongs to the game or another mod: your source and compiled file will be placed next to it and replace theirs
+массив	array
+файл {} из {}	file {} of {}
+громкость {:+.1} дБ	volume {:+.1} dB
+частота {:+.0}%	frequency {:+.0}%
+петля	loop
+Как в игре: случайный файл записи, её громкость, частота и их разброс, петля. Громкость категории и расстояние не учтены	As in the game: a random file of the record, its volume, frequency and their variance, looping. Category volume and distance are not applied
+Проиграть	Play
+{:.1} из {:.1} с	{:.1} of {:.1} s
+Готовое помещение	Presets
+Записать числа готового помещения: пещера, зал, ванная и другие	Write the numbers of a ready-made room: a cave, a hall, a bathroom and others
+Щелчок	Test
+Короткий щелчок в этом помещении: так лучше всего слышны отзвуки. Алгоритм свой, в игре звучит похоже, но не точь-в-точь	A short click in this room: echoes are heard best that way. The algorithm is our own; the game sounds similar but not identical
+Звук…	Sound…
+Каким звуком пробовать помещение	Which sound to test the room with
+Пересобрать списки локаций	Rebuild location lists
+При сохранении списки обновляются только там, где что-то меняли. Здесь — у всего активного плагина: пригодится модам, сделанным раньше	Saving updates the lists only where something was changed. This does it for the whole active plugin, which helps older mods
+Списки локаций уже в порядке	Location lists are already up to date
+Списки локаций пересобраны, изменено записей: {n}	Location lists rebuilt, records changed: {n}
+Реплика из {home}: новая запись заменит её озвучку в игре. Заменять	This line is from {home}: a new recording replaces its voice in the game. Replace it
+Выгружать нечего: в списке нет ни одной реплики	Nothing to export: the list has no lines
+Строк не нашлось, в файле только заголовок — {}	No rows found, the file has only a header — {}

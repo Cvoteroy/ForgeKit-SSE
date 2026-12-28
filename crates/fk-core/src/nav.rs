@@ -222,7 +222,7 @@ fn mix(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
 }
 /// Сторона без направления.
-fn side(a: u16, b: u16) -> (u16, u16) {
+pub(crate) fn side(a: u16, b: u16) -> (u16, u16) {
     (a.min(b), a.max(b))
 }
 /// Делитель решётки по числу треугольников: так у всех 19 393 навмешей игры.
@@ -360,7 +360,7 @@ impl Draft {
         (v, at)
     }
     /// Кто по другую сторону каждой стороны внутри этого навмеша. Сторона трёх и более треугольников соседей не даёт.
-    pub(crate) fn beyond(&self) -> Vec<[Option<usize>; 3]> {
+    pub fn beyond(&self) -> Vec<[Option<usize>; 3]> {
         let mut by: FxHashMap<(u16, u16), Vec<usize>> = FxHashMap::default();
         self.faces.iter().enumerate().for_each(|(i, f)| (0..3).for_each(|e| by.entry(side(f.v[e], f.v[(e + 1) % 3])).or_default().push(i)));
         self.faces.iter().enumerate().map(|(i, f)| std::array::from_fn(|e| {
@@ -473,9 +473,13 @@ impl Draft {
     }
     /// Разрезать сторону посередине вместе с треугольниками по обе её стороны.
     pub fn split(&mut self, a: u16, b: u16) -> Result<u16> {
+        self.split_at(a, b, 0.5)
+    }
+    /// Разрезать сторону на доле `k` её длины от `a`. Укрытия остаются у своих сторон.
+    pub fn split_at(&mut self, a: u16, b: u16, k: f32) -> Result<u16> {
         let near: Vec<usize> = (0..self.faces.len()).filter(|i| self.faces[*i].v.contains(&a) && self.faces[*i].v.contains(&b)).collect();
         ensure!(!near.is_empty(), t!("между этими точками нет стороны"));
-        let m = self.add_vertex(mix(self.verts[a as usize], self.verts[b as usize], 0.5))?;
+        let m = self.add_vertex(mix(self.verts[a as usize], self.verts[b as usize], k))?;
         for i in near {
             let f = self.faces[i].clone();
             let e = (0..3).find(|e| side(f.v[*e], f.v[(e + 1) % 3]) == side(a, b)).unwrap();
@@ -483,6 +487,12 @@ impl Draft {
             // Первая половина остаётся на месте прежнего треугольника и сохраняет его дверь.
             self.faces[i] = Face { v: [p, m, r], out: [f.out[e], None, f.out[(e + 2) % 3]], ..f.clone() };
             self.faces.push(Face { v: [m, q, r], out: [None, f.out[(e + 1) % 3], None], doors: vec![], was: None, flags: f.flags & !flag::DOOR, cover: 0 });
+            if f.cover != 0 {
+                let [cut, next, last] = [0, 1, 2].map(|i| crate::cover::get(&f, (e + i) % 3));
+                let found = !crate::cover::by_hand(&f);
+                crate::cover::put_all(&mut self.faces[i], &[(p, m, cut.0, cut.1), (r, p, last.0, last.1)], found);
+                crate::cover::put_all(self.faces.last_mut().unwrap(), &[(m, q, cut.0, cut.1), (q, r, next.0, next.1)], found);
+            }
         }
         Ok(m)
     }

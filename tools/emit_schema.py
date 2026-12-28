@@ -32,7 +32,11 @@ bad = []
 # xEdit считает эти подзаписи неизвестными, но их размер постоянен во всех известных файлах.
 SIZES = {('TACT', 'PNAM'): 'u32', ('TACT', 'FNAM'): 'u16', ('RACE', 'INDX'): 'u32'}
 # Creation Kit пишет эти поля всегда; без них SNAM таймера не отличить от SNAM начальной фазы.
-FORCE = {('SCEN', x) for x in ('INAM', 'FNAM', 'SNAM', 'ENAM')} | {('ECZN', 'DATA')} | {('LENS', x) for x in ('CNAM', 'DNAM', 'FNAM', 'LFSD')}
+# Есть у всех записей открытых модов, сделанных в CK, хотя xEdit их обязательными не считает: 57 сцен, 288 веток, 612 алиасов из 635.
+EVER = {('SCEN', 'VNAM'), ('SCEN', 'NAM0'), ('DLBR', 'TNAM'), ('QUST', 'VTCK'), ('SNDR', 'LNAM'), ('SNDR', 'BNAM'), ('IDLE', 'DNAM')} | {('EFSH', s) for s in ('ICON', 'ICO2', 'NAM7', 'NAM8', 'NAM9')} | {(r, s) for r in ('SMBN', 'SMQN') for s in ('DNAM', 'XNAM')}
+FORCE = {('SCEN', x) for x in ('INAM', 'FNAM', 'SNAM', 'ENAM')} | {('ECZN', 'DATA')} | {('RELA', 'DATA')} | EVER | {('LENS', x) for x in ('CNAM', 'DNAM', 'FNAM', 'LFSD')}
+# Старый вид слотов тела: xEdit при открытии сам заменяет его новым, и ни у одной записи открытых модов нет обоих сразу.
+NEVER = {('RACE', 'BODT')}
 # У LENS в generated.txt вручную заданы и значения нового спрайта: белый цвет, размер 0.1, непрозрачность 1.
 CUR = ''
 
@@ -81,7 +85,17 @@ def ty(n, sub=False):
         return h + ' { ' + ' '.join(f'{i}: {ty(x, sub) if isinstance(x, N) else "nothing"}' for i, x in enumerate(n.m)) + ' }'
     bad.append('тип ' + n.k); return 'bytes'
 def ver(n): return (f' since({n.since})' if n.since else '') + (f' until({n.until})' if n.until else '')
+# Начальные значения, которых в определениях xEdit нет: с нулями блик линзы был бы чёрной точкой.
+# У перечислений ниже нуля среди значений нет: Mutagen на нём падает, а что сделает игра, неизвестно. Числа — самые частые в модах из CK.
+START = {('LENS', 'FadeDistanceRadiusScale'): 1, ('LENS', 'Red'): 1, ('LENS', 'Green'): 1, ('LENS', 'Blue'): 1, ('LENS', 'Width'): 0.1, ('LENS', 'Height'): 0.1, ('LENS', 'Opacity'): 1,
+    # У всех 57 сцен здесь тройки; у звуков самый частый приоритет — средний.
+    ('SCEN', 'Death'): 3, ('SCEN', 'Combat'): 3, ('SCEN', 'Dialogue'): 3, ('SCEN', 'ObserveCombat'): 3, ('SNDR', 'Priority'): 128,
+    ('EFSH', 'MembraneShaderSourceBlendMode'): 5, ('EFSH', 'MembraneShaderBlendOperation'): 1, ('EFSH', 'MembraneShaderZTestFunction'): 3, ('EFSH', 'MembraneShaderDestBlendMode'): 6,
+    ('EFSH', 'ParticleShaderSourceBlendMode'): 5, ('EFSH', 'ParticleShaderBlendOperation'): 1, ('EFSH', 'ParticleShaderZTestFunction'): 4, ('EFSH', 'ParticleShaderDestBlendMode'): 6,
+    ('EFSH', 'TextureCountU'): 1, ('EFSH', 'TextureCountV'): 1,
+    ('IMGS', 'SkyBlurRadius'): 16384, ('MUST', 'TrackType'): 1859641416, ('ADDN', 'Flags'): 1, ('FURN', 'UsesSkill'): -1, ('REFR', 'Level'): 1, ('REGN', 'Type'): 3}
 def dflt(n): 
+    if n.name and (CUR, key(str(n.name))) in START: return f'={START[CUR, key(str(n.name))]}'
     d = n['def'] if 'def' in n else None
     if d is None or n.k != 'leaf' or n.ty in ('zstr', 'lstr'): return ''
     if d == 0xFFFFFFFF and n.ty == 'i32': d = -1
@@ -127,7 +141,7 @@ def items(ms, ind, lv=None, outer=(), first=False, opt=False):
     for x in ms:
         if x.sig in cnts: continue
         if x.k == 'rec': continue
-        s, q = x.sig, '!' if (x.req and not opt) or (first and not o) or (CUR, x.sig) in FORCE else ''
+        s, q = x.sig, '!' if (x.req and not opt and (CUR, x.sig) not in NEVER) or (first and not o) or (CUR, x.sig) in FORCE else ''
         if x.k == 'leaf' and s == 'EDID': lv.used.add('EditorID'); o.append(P + f'EDID{q} EditorID "EditorID" zstr'); continue
         if s == 'VMAD': o.append(P + 'use Vmad'); lv.used.add('Scripts'); continue
         if s == 'OBND': o.append(P + 'use Obnd'); lv.used.add('Bounds'); continue
@@ -199,6 +213,9 @@ text = text[:i] + '\n'.join(tree[:k] + pfo + tree[k:]) + text[j:]
 # В самых старых ячейках (версии формы 18 и 19) флаги занимают один байт.
 m = re.search(r'  DATA! Flags "[^"]*" flags\(u16,(X\d+)\)', text[text.index('record CELL '):])
 fix(m.group(0), m.group(0).replace(f'flags(u16,{m.group(1)})', f'union(Size) {{ else: flags(u16,{m.group(1)}) 1: flags(u8,{m.group(1)}) }}'))
+# Одно английское слово, а смысл другой: «Base» здесь — обычная прозрачность, а не базовый объект.
+fix('XALP Alpha "Alpha" struct { Cutoff "Cutoff" u8 Base "Базовый объект" u8 }', 'XALP Alpha "Прозрачность" struct { Cutoff "Порог" u8 Base "Исходное значение" u8 }')
+fix('XTRI CollisionLayer "Слои столкновений"', 'XTRI CollisionLayer "Слой столкновений"')
 out = text.split('\n')
 
 print('# Создано tools/xedit2schema.py из определений TES5Edit. This Source Code Form is subject to the terms of')

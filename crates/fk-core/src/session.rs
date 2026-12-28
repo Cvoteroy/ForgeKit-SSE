@@ -320,6 +320,8 @@ pub enum EOp {
     Remove(String),
     AddScript(String, String),
     AddProp(String, String, u8),
+    /// Поставить элемент списка на другое место.
+    Move(String, usize),
 }
 
 #[derive(Default, Debug)]
@@ -977,6 +979,16 @@ impl Session {
         };
     }
 
+    /// Записи, у которых в этом сеансе менялось важное: `look` достаёт его из записи, ссылки переводит вторая функция. Простая смена
+    /// номеров из-за нового мастера правкой не считается. После сбоя истории нет: тогда `None` — не знаем, какие.
+    pub(crate) fn handled<T: PartialEq>(&self, look: impl Fn(&Rec, &dyn Fn(u32) -> Option<Key>) -> T) -> Option<FxHashSet<Key>> {
+        if self.undo.is_empty() && self.redo.is_empty() && self.dirty() { return None }
+        let me = self.active.idx;
+        let seen = |r: &Option<Arc<Rec>>, s: &State| r.as_ref().map(|r| look(r, &|f| Some(key(s.masters.get((f >> 24) as usize).copied().unwrap_or(me), f)).filter(|_| f != 0)));
+        Some(self.undo.iter().chain(&self.redo).flat_map(|s| {
+            s.changes.iter().filter(|c| seen(&c.before, &s.before) != seen(&c.after, &s.after)).map(|c| c.key).chain(s.moves.iter().map(|m| m.0)).collect::<Vec<_>>()
+        }).collect())
+    }
     /// Прекратить склейку правок: следующая станет отдельным шагом отмены.
     pub fn seal(&mut self) {
         if let Some(s) = self.undo.last_mut() {
@@ -1125,7 +1137,7 @@ impl Session {
     }
 
     /// Добавить мастера. Порядок — как в загрузке; все ссылки активного плагина перенумеровываются.
-    fn add_masters(&mut self, need: &BTreeSet<u16>) -> Result<()> {
+    pub(crate) fn add_masters(&mut self, need: &BTreeSet<u16>) -> Result<()> {
         let me = self.active.idx;
         let old = self.active.masters.clone();
         let add: Vec<u16> = need.iter().copied().filter(|p| *p != me && !old.contains(p)).collect();
@@ -1215,6 +1227,8 @@ impl Session {
             // миров, сделанных CK, ничего из этого нет.
             subs.retain(|s| !matches!(&s.sig, b"OFST" | b"CLSZ" | b"RNAM"));
         }
+        // Списки локации остаются у того, кто их составил: в правках чужих локаций, сделанных в CK, их нет ни в одной.
+        if r.h.sig == *b"LCTN" { subs.retain(|s| !crate::realm::listed(&s.sig)); }
         let def = schema().get_or_common(r.h.sig);
         let dec = old!().with_cx(src, r.h.version, |cx| tree::decode_rec(def, &subs, cx));
         let mut refs = vec![];
@@ -1322,15 +1336,41 @@ impl Session {
                 EOp::Remove(p) => Op::Remove(p.clone()),
                 EOp::AddScript(p, n) => Op::AddScript(p.clone(), n.clone()),
                 EOp::AddProp(p, n, t) => Op::AddProp(p.clone(), n.clone(), *t),
+                EOp::Move(p, to) => Op::Move(p.clone(), *to),
             };
-            let r = self.active.records[&k].clone();
-            let (def, old) = (schema().get_or_common(r.h.sig), r.subs()?);
-            let new = self.with_cx(self.active.idx, r.h.version, |cx| edit::apply(def, old.clone(), &low, cx))?;
-            if new != old {
-                self.put(k, Some(r.with_subs(&new)));
+            self.edit_raw(k, &low)?;
+        }
+        // Реплика сцены — тема особого вида. Созданная как обычная становится такой, когда её дают действию.
+        if self.sig_of(k) == Some(*b"SCEN") {
+            for op in ops {
+                if let EOp::Set(p, EVal::Form(Some(t))) = op { if p.ends_with("].Topic") { self.for_scene(*t)? } }
             }
         }
+        // Дальние модели правят и окном, и полями записи, и выбором файла, а без флага игра их не берёт.
+        let far = |o: &EOp| matches!(o, EOp::Set(p, _) | EOp::Add(p) | EOp::Remove(p) if p.starts_with("DistantLOD"));
+        if ops.iter().any(far) && self.sig_of(k) == Some(*b"STAT") { self.mark_far(k)? }
         Ok(())
+    }
+    /// Одна правка записи активного плагина: ссылки уже в его нумерации.
+    pub(crate) fn edit_raw(&mut self, k: Key, op: &Op) -> Result<()> {
+        let r = self.active.records[&k].clone();
+        let (def, old) = (schema().get_or_common(r.h.sig), r.subs()?);
+        let mut new = self.with_cx(self.active.idx, r.h.version, |cx| edit::apply(def, old.clone(), op, cx))?;
+        // Стадия разрушения хранит свой номер. Если номера шли по порядку, они идут по порядку и дальше: копия с чужим номером
+        // или дыра после удаления сбили бы игру со стадии.
+        if matches!(op, Op::Add(_) | Op::Insert(..) | Op::Remove(_) | Op::Move(..)) {
+            let stages = |v: &[Sub]| v.iter().enumerate().filter(|x| x.1.sig == *b"DSTD" && x.1.data.len() > 1).map(|x| (x.0, x.1.data[1])).collect::<Vec<_>>();
+            if stages(&old).iter().enumerate().all(|(i, x)| x.1 as usize == i) {
+                for (i, (at, _)) in stages(&new).into_iter().enumerate() { new[at].data[1] = i.min(255) as u8 }
+            }
+        }
+        if new != old {
+            self.put(k, Some(r.with_subs(&new)));
+        }
+        Ok(())
+    }
+    pub(crate) fn localized_active(&self) -> bool {
+        self.plugin(self.active.idx).localized()
     }
 
     /// Текст локализованного плагина: меняется строка таблицы, номер в записи остаётся прежним.
@@ -1382,6 +1422,7 @@ impl Session {
             [EOp::Set(p, _)] => format!("{}: {p}", self.describe(k)),
             [EOp::Add(p)] => tf!("{}: добавить {p}", self.describe(k)),
             [EOp::Remove(p)] => tf!("{}: удалить {p}", self.describe(k)),
+            [EOp::Move(p, _)] => tf!("{}: переставить {p}", self.describe(k)),
             [EOp::AddScript(_, n)] => tf!("{}: скрипт {n}", self.describe(k)),
             [EOp::AddProp(_, n, _), ..] => tf!("{}: свойство {n}", self.describe(k)),
             _ => tf!("{}: правка", self.describe(k)),
@@ -1392,6 +1433,11 @@ impl Session {
         };
         let stages = self.sig_of(k) == Some(*b"QUST") && ops.iter().any(|o| matches!(o, EOp::Set(p, _) | EOp::Remove(p) if p.starts_with("Stages[")));
         self.txn(what, merge, |s| if stages { s.edit_stages(k, ops) } else { s.apply_ops(k, ops) })
+    }
+
+    /// Правка, которая следует из только что набранного поля `path`: отменяется вместе с ним одним Ctrl+Z.
+    pub fn edit_after(&mut self, k: Key, path: &str, ops: &[EOp]) -> Result<()> {
+        self.txn(format!("{}: {path}", self.describe(k)), Some(format!("{k}:{path}")), |s| s.apply_ops(k, ops))
     }
 
     pub fn make_override(&mut self, keys: &[Key]) -> Result<()> {
@@ -1441,7 +1487,7 @@ impl Session {
             v => v.clone(),
         };
         let val = if let (Ty::Form(_), Bulk::Assign(t)) = (ty, op) {
-            let g = if t.trim().is_empty() { None } else { Some(self.resolve(t)?) };
+            let g = if t.trim().is_empty() { None } else { Some(self.resolve_any(t)?) };
             EVal::Form(g)
         } else {
             match edit::bulk_value(ty, &old, op)? {
@@ -1499,6 +1545,8 @@ impl Session {
     /// Найти запись по EditorID или FormID (в нумерации игры).
     pub fn resolve(&self, t: &str) -> Result<Key> {
         let t = t.trim();
+        // Пустое имя подошло бы любой записи без EditorID.
+        ensure!(!t.is_empty(), t!("не указано, какая запись нужна"));
         if let Some(r) = self.rows.iter().find(|r| r.alive && r.edid.eq_ignore_ascii_case(t)) {
             return Ok(r.key);
         }
@@ -1648,6 +1696,10 @@ impl Session {
         Ok(pairs.len())
     }
 
+    /// Сменившие номер записи: каким ключ был при загрузке и каков сейчас. По нему узнаёт свои записи всё, что помнит их вне плагина.
+    pub fn renames(&self) -> &Arc<FxHashMap<Key, Key>> {
+        &self.active.renamed
+    }
     /// Номера записей с тех пор не менялись.
     pub(crate) fn same_numbers(&self, now: &Session) -> bool {
         self.active.renamed == now.active.renamed
@@ -1696,6 +1748,11 @@ impl Session {
             self.set_parent(k, parent);
         }
         self.put(k, Some(Rec { h, payload: encode_subs(&subs).into() }));
+        // Без слота экипировки оружие и заклинание не взять в руку. В модах из CK он есть у всех; чаще всего это «любая рука».
+        const EITHER_HAND: Key = 0x1_3F44;
+        if matches!(&sig, b"WEAP" | b"SPEL") && self.sig_of(EITHER_HAND) == Some(*b"EQUP") {
+            self.apply_ops(k, &[EOp::Set("EquipType".into(), EVal::Form(Some(EITHER_HAND)))])?;
+        }
         Ok(k)
     }
 
@@ -1704,47 +1761,55 @@ impl Session {
     }
     /// То же внутри уже начатой правки.
     pub(crate) fn duplicate_in(&mut self, keys: &[Key]) -> Result<Vec<Key>> {
-        let s = self;
-        {
-            let mut out = vec![];
-            for &k in keys {
-                let mut taken: FxHashSet<String> = FxHashSet::default();
-                for o in &out {
-                    let r = &s.active.records[o];
-                    taken.insert(r.subs()?.iter().find(|x| x.sig == *b"EDID").map(|x| crate::strings::decode(cut(&x.data))).unwrap_or_default());
-                }
-                let src = s.winner(k).context(t!("запись не найдена"))?;
-                let sig = s.sig_of(k).unwrap();
-                if WORLD_SIGS.contains(&&sig) || sig == *b"CELL" {
-                    bail!(tf!("{}: ячейки и объекты мира копируются в окне мира", s.describe(k)));
-                }
-                if let Some((p, _)) = s.parent(k) {
-                    s.ensure_active(p)?;
-                }
-                let mut r = s.import(k, src)?;
-                let old = s.row(k).map(|r| r.edid.to_string()).unwrap_or_default();
-                let edid = if old.is_empty() {
-                    None
-                } else {
-                    let e = (1..10_000).map(|i| format!("{old}Copy{i:02}")).find(|e| !taken.contains(e) && s.check_edid(e).is_ok());
-                    Some(e.context(t!("не удалось подобрать EditorID"))?)
-                };
-                let id = s.alloc_id()?;
-                let nk = key(s.active.idx, id);
-                r.h.form_id = s.local(nk).unwrap();
-                r.h.flags &= !F_DELETED;
-                if let Some(edid) = edid {
-                    let mut subs = r.subs()?;
-                    subs.iter_mut().filter(|x| x.sig == *b"EDID").take(1).for_each(|x| x.data = [edid.as_bytes(), b"\0"].concat());
-                    r = r.with_subs(&subs);
-                }
-                let up = s.parent(k);
-                s.set_parent(nk, up);
-                s.put(nk, Some(r));
-                out.push(nk);
+        let mut out = vec![];
+        for &k in keys {
+            let sig = self.sig_of(k).context(t!("запись не найдена"))?;
+            if WORLD_SIGS.contains(&&sig) || sig == *b"CELL" {
+                bail!(tf!("{}: ячейки и объекты мира копируются в окне мира", self.describe(k)));
             }
-            Ok(out)
+            let up = self.parent(k);
+            if let Some((p, _)) = up { self.ensure_active(p)?; }
+            let tree = (crate::boughs::paths(sig).is_some() && sig != *b"SMEN").then(|| self.grove(sig));
+            let n = self.clone_as(k, up)?;
+            if let Some(g) = tree { self.seat_twin(&g, k, n)? }
+            // Копия реплики встаёт сразу за оригиналом, а тема помнит, сколько в ней реплик.
+            if sig == *b"INFO" {
+                let t = up.context(t!("у реплики нет темы"))?.0;
+                self.seat_info(n, Some(k))?;
+                self.fix_info_count(t)?;
+            }
+            out.push(n);
         }
+        Ok(out)
+    }
+    /// Копия записи под новым номером. EditorID получает хвост «CopyNN».
+    pub(crate) fn clone_as(&mut self, k: Key, up: Up) -> Result<Key> {
+        let src = self.winner(k).context(t!("запись не найдена"))?;
+        let mut r = self.import(k, src)?;
+        // Имена новых записей этой же правки в общем списке ещё не видны.
+        let taken: FxHashSet<String> = self.tx.iter().flat_map(|t| t.before.keys()).filter_map(|o| {
+            let r = self.active.records.get(o)?;
+            r.subs().ok()?.iter().find(|x| x.sig == *b"EDID").map(|x| crate::strings::decode(cut(&x.data)))
+        }).collect();
+        let old = r.subs()?.iter().find(|x| x.sig == *b"EDID").map(|x| crate::strings::decode(cut(&x.data))).unwrap_or_default();
+        let edid = if old.is_empty() {
+            None
+        } else {
+            let e = (1..10_000).map(|i| format!("{old}Copy{i:02}")).find(|e| !taken.contains(e) && self.check_edid(e).is_ok());
+            Some(e.context(t!("не удалось подобрать EditorID"))?)
+        };
+        let id = self.alloc_id()?;
+        let nk = key(self.active.idx, id);
+        r.h.form_id = self.local(nk).unwrap();
+        r.h.flags &= !F_DELETED;
+        if let Some(edid) = edid {
+            let mut subs = r.subs()?;
+            subs.iter_mut().filter(|x| x.sig == *b"EDID").take(1).for_each(|x| x.data = [edid.as_bytes(), b"\0"].concat());
+            r = r.with_subs(&subs);
+        }
+        self.set_parent(nk, up);
+        self.put(nk, Some(r));
+        Ok(nk)
     }
 
     /// Записи вместе со всем, что лежит внутри них в активном плагине.
@@ -2145,6 +2210,7 @@ impl Session {
 
     /// Сохранить активный плагин. Возвращает путь резервной копии прежней версии.
     pub fn save(&mut self, backups: &Path, force: bool) -> Result<Option<PathBuf>> {
+        self.tend_locations(false)?;
         let done = self.snapshot().save(backups, force)?;
         self.saved(&done);
         Ok(done.backup)
@@ -2222,6 +2288,19 @@ impl Session {
     pub(crate) fn active_refs_any(&self, targets: &FxHashSet<Key>) -> Vec<Key> {
         let me = self.active.idx;
         self.active.records.par_iter().filter(|(k, r)| !targets.contains(*k) && rec_refs(&r.h, &r.payload, self.plugin(me).localized(), |f| self.global(me, f), |g| self.sig_of(g)).iter().any(|g| targets.contains(g))).map(|x| *x.0).collect()
+    }
+    /// Кто в активном плагине ссылается на эти записи, кроме них самих: пары «кто, на что», по порядку.
+    pub fn active_users(&self, of: &FxHashSet<Key>) -> Vec<(Key, Key)> {
+        let me = self.active.idx;
+        let mut v: Vec<(Key, Key)> = self.active.records.par_iter().filter(|(k, _)| !of.contains(k)).flat_map_iter(|(&k, r)| {
+            let mut to = rec_refs(&r.h, &r.payload, self.plugin(me).localized(), |f| self.global(me, f), |g| self.sig_of(g));
+            to.retain(|t| of.contains(t));
+            to.sort_unstable();
+            to.dedup();
+            to.into_iter().map(move |t| (k, t))
+        }).collect();
+        v.par_sort_unstable();
+        v
     }
     pub fn active_refs(&self, target: Key) -> Vec<Key> {
         let me = self.active.idx;

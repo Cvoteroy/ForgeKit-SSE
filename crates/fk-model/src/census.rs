@@ -4,7 +4,7 @@ use crate::modt::{self, Info};
 use crate::needs::{archives, gather};
 use crate::nif::Nif;
 use crate::scene::Scene;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use fk_core::bsa::Bsa;
 use fk_core::plugin::cut;
 use fk_core::reports::{Line, Report, Scope};
@@ -15,6 +15,41 @@ use fk_core::{sig_str, Sig};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
+
+/// Вода: то, что видно по записям, и устройство моделей — правило CK из «Validate water geometry».
+/// Первый узел внутри модели воды должен быть узлом с границами (`BSMultiBoundNode`): из 87 моделей воды игры таковы 80.
+pub fn water(s: &Session, a: &Assets, scope: Scope) -> Report {
+    let mut r = s.water_faults(scope);
+    let mut v: Vec<Line> = s.rows.par_iter().filter(|x| x.alive && x.sig == *b"ACTI" && s.in_scope(x.key, scope)).filter_map(|x| {
+        let mut wet = false;
+        s.peek(x.key, &mut |t, _| { wet |= t == *b"WNAM"; !wet });
+        if !wet { return None }
+        let path = s.text_at(x.key, "Model");
+        let bad = match a.read(&normal(&path)) {
+            Ok(Some(b)) => match first_child(&b) {
+                Ok(None) => return None,
+                Ok(Some(k)) if k == "BSMultiBoundNode" => return None,
+                Ok(Some(k)) => tf!("модель воды: первым в ней стоит {k}, а не BSMultiBoundNode"),
+                Err(e) => tf!("модель воды не читается: {e:#}"),
+            },
+            _ => t!("модели воды нет").into(),
+        };
+        Some(Line { key: Some(x.key), cells: vec![path, s.describe(x.key), bad, String::new()] })
+    }).collect();
+    v.sort_by(|a, b| a.cells.cmp(&b.cells));
+    r.lines.extend(v);
+    r
+}
+/// Вид первого ребёнка корня модели; `None` — детей нет.
+fn first_child(b: &[u8]) -> Result<Option<String>> {
+    let r = crate::nif::raw::Raw::read(b)?;
+    let root = &r.blocks.first().context(t!("модель пустая"))?.1;
+    let n = |o: usize| root.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()) as usize).context(t!("модель обрезана"));
+    // Имя, дополнительные данные, контроллер, флаги, место, поворот, размер, столкновение, дети.
+    let at = 8 + n(4)? * 4 + 4 + 4 + 12 + 36 + 4 + 4;
+    if n(at)? == 0 { return Ok(None) }
+    Ok(r.blocks.get(n(at + 4)?).map(|b| b.0.clone()))
+}
 
 /// Сколько весит модель.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -149,7 +184,27 @@ pub struct Stale {
     pub bounds: Option<[[i16; 3]; 2]>,
     pub info: Option<Vec<u8>>,
 }
-/// Записи, у которых габариты меньше модели или список текстур не от неё.
+/// Что CK заполняет сам, когда в поле `path` выбрали модель: список её текстур (он есть у 372 из 373 его записей с моделью) и границы
+/// предмета, если их ещё нет.
+/// Файл не нашёлся или не прочитался — пусто: сам путь записать всё равно можно.
+pub fn fit(s: &Session, a: &Assets, k: Key, path: &str, model: &str) -> Vec<EOp> {
+    let (Ok(Some(b)), Ok((_, d))) = (a.read(&normal(model)), s.decode_winner(k)) else { return vec![] };
+    let mut o = vec![];
+    let at = format!("{path}Info");
+    if let (Some(n), Ok(i)) = (fk_core::tree::find(&d.nodes, &at), modt::info(&b)) {
+        // У записей старых версий список другого вида: его не трогаем.
+        let old = matches!(n.val(), Some(Val::Bytes(v)) if Info::read(v).is_none());
+        if matches!(n.kind, fk_core::tree::Kind::Missing(_)) { o.push(EOp::Add(at.clone())) }
+        if !old { o.push(EOp::Set(at, EVal::Val(Val::Bytes(i.write())))) }
+    }
+    let sides: Vec<String> = ["X", "Y", "Z"].iter().flat_map(|x| [format!("Bounds.{x}1"), format!("Bounds.{x}2")]).collect();
+    let empty = sides.iter().all(|p| matches!(fk_core::tree::find(&d.nodes, p).and_then(|n| n.val()), Some(Val::Int(0))));
+    if let (true, true, Ok(Some(b))) = (path == "Model", empty, modt::bounds(&b)) {
+        o.extend(sides.into_iter().enumerate().map(|(i, p)| EOp::Set(p, EVal::Val(Val::Int(b[i % 2][i / 2] as i64)))));
+    }
+    o
+}
+/// Записи, у которых габариты меньше модели, список текстур не от неё.
 pub fn stale(s: &Session, a: &Assets, keys: &[Key]) -> Vec<Stale> {
     let rows: Vec<(Key, String, Option<[[i16; 3]; 2]>, Option<Vec<u8>>)> = keys.par_iter().filter_map(|k| {
         let (mut path, mut b, mut info) = (None, None, None);

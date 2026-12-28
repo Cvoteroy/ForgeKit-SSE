@@ -226,6 +226,12 @@ fn lean(n: [f32; 3]) -> [[f32; 3]; 3] {
 }
 
 impl Session {
+    /// Половина самой широкой стороны объекта на земле, по габаритам записи.
+    pub fn half_width(&self, base: Key) -> Option<u16> {
+        let side = |a: &str, b: &str| Some(self.int_at(base, b)? - self.int_at(base, a)?);
+        let wide = side("Bounds.X1", "Bounds.X2")?.max(side("Bounds.Y1", "Bounds.Y2")?);
+        (wide > 0).then(|| ((wide + 1) / 2).clamp(8, 8192) as u16)
+    }
     /// Список объектов региона.
     pub fn plan(&self, k: Key) -> Option<Plan> {
         let (mut r, mut kind, mut has) = (Plan::default(), 0, false);

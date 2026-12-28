@@ -77,6 +77,8 @@ pub struct Clip {
     pub bones: Vec<usize>,
     /// Добавка к другой позе, а не самостоятельное движение.
     pub additive: bool,
+    /// Метки времени: удар, шаг, звук. По ним игра узнаёт, когда меч достаёт врага.
+    pub marks: Vec<(f32, String)>,
     data: Data,
 }
 
@@ -84,6 +86,10 @@ pub struct Clip {
 pub struct Hkx {
     pub skeletons: Vec<Skeleton>,
     pub clips: Vec<Clip>,
+    /// События графа поведения: `attackStart`, `weaponSwing`…
+    pub events: Vec<String>,
+    /// Какие движения начинает событие: имя строчными буквами → пути от папки существа, `Animations\…`.
+    pub plays: HashMap<String, Vec<String>>,
 }
 
 struct File<'a> {
@@ -157,6 +163,19 @@ impl File<'_> {
         Ok(Skeleton { name: self.text(at + self.o(8, 16)), bones })
     }
 
+    /// `annotationTracks`: дорожки с метками `(время, текст)`.
+    fn marks(&self, at: usize) -> Result<Vec<(f32, String)>> {
+        let (track, mark) = (self.o(16, 24), self.o(8, 16));
+        let (p, n) = self.array(at, track)?;
+        let mut v = vec![];
+        for i in 0..n.min(4096) {
+            let (q, m) = self.array(p + i * track + self.p, mark)?;
+            for j in 0..m { v.push((f32_at(self.b, q + j * mark)?, self.text(q + j * mark + self.o(4, 8)))) }
+        }
+        v.retain(|x| x.0.is_finite() && !x.1.is_empty());
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Ok(v)
+    }
     fn clip(&self, at: usize, kind: &str) -> Result<Clip> {
         let duration = f32_at(self.b, at + self.o(12, 20))?;
         let tracks = self.int(at + self.o(16, 24))?;
@@ -188,10 +207,92 @@ impl File<'_> {
             }
             _ => bail!(tf!("сжатие {kind} не поддерживается")),
         };
-        Ok(Clip { duration, frames, bones: (0..tracks).collect(), additive: false, data })
+        Ok(Clip { duration, frames, bones: (0..tracks).collect(), additive: false, marks: self.marks(at + self.o(28, 40)).unwrap_or_default(), data })
     }
 }
 
+/// Граф поведения: какие движения начнутся, если случится событие.
+///
+/// Нужны только переходы автоматов и то, что лежит в их состояниях. Смещения полей сняты с файлов LE и SE и проверены по спискам
+/// `FNIS_*_List.txt`, где авторы модов сами записали, какое событие что проигрывает.
+struct Walk<'a> {
+    f: &'a File<'a>,
+    kind: HashMap<usize, &'a str>,
+    /// Начала объектов по порядку: всё до начала следующего — собственные массивы объекта.
+    starts: Vec<usize>,
+    /// Указатели на объекты: где записан и куда ведёт.
+    links: Vec<(usize, usize)>,
+}
+impl<'a> Walk<'a> {
+    fn new(f: &'a File<'a>, all: &'a [(usize, String)]) -> Walk<'a> {
+        let kind: HashMap<usize, &str> = all.iter().map(|x| (x.0, x.1.as_str())).collect();
+        let mut starts: Vec<usize> = all.iter().map(|x| x.0).collect();
+        starts.sort_unstable();
+        let mut links: Vec<(usize, usize)> = f.ptr.iter().map(|x| (*x.0, *x.1)).filter(|x| kind.contains_key(&x.1)).collect();
+        links.sort_unstable();
+        Walk { f, kind, starts, links }
+    }
+    fn end(&self, at: usize) -> usize {
+        self.starts.get(self.starts.partition_point(|x| *x <= at)).copied().unwrap_or(self.f.b.len())
+    }
+    fn to(&self, at: usize) -> Option<usize> {
+        self.f.ptr.get(&at).copied().filter(|p| self.kind.contains_key(p))
+    }
+    fn whole(&self, at: usize) -> i32 {
+        u32_at(self.f.b, at).unwrap_or(0) as i32
+    }
+    /// Состояния автомата: номер и чем оно занято.
+    fn states(&self, m: usize) -> Vec<(i32, usize, Option<usize>)> {
+        let f = self.f;
+        let Ok((p, n)) = f.array(m + f.o(0x5C, 0x90), f.p) else { return vec![] };
+        (0..n).filter_map(|i| self.to(p + i * f.p)).filter(|s| self.kind[s] == "hkbStateMachineStateInfo")
+            .filter_map(|s| Some((self.whole(s + f.o(0x3C, 0x68)), self.to(s + f.o(0x34, 0x58))?, self.to(s + f.o(0x30, 0x50))))).collect()
+    }
+    /// Движения, которые проиграет генератор. `state` — в какое состояние попасть у первого автомата на пути: сам он бывает
+    /// завёрнут в другие генераторы.
+    fn clips(&self, at: usize, state: Option<i32>, deep: usize, out: &mut Vec<String>) {
+        let kind = self.kind[&at];
+        if deep > 40 || out.len() >= 64 { return }
+        match kind {
+            "hkbClipGenerator" => { let t = self.f.text(at + self.f.o(0x28, 0x48)); if !t.is_empty() && !out.contains(&t) { out.push(t) } }
+            "hkbStateMachine" => {
+                let all = self.states(at);
+                let id = state.unwrap_or_else(|| self.whole(at + self.f.o(0x38, 0x68)));
+                if let Some(s) = all.iter().find(|s| s.0 == id).or(all.first()) { self.clips(s.1, None, deep + 1, out) }
+            }
+            // Поправки поз, переменные и переходы движений не содержат.
+            k if k.ends_with("Modifier") || k.ends_with("ModifierList") || k.ends_with("Effect") || k.starts_with("hkbVariable") || k.starts_with("hkbStateMachine") || k.contains("Event") => {}
+            _ => {
+                let end = self.end(at);
+                let from = self.links.partition_point(|x| x.0 < at);
+                for (_, to) in self.links[from..].iter().take_while(|x| x.0 < end) { if *to != at { self.clips(*to, state, deep + 1, out) } }
+            }
+        }
+    }
+    fn plays(&self, events: &[String]) -> HashMap<String, Vec<String>> {
+        const NESTED: i16 = 0x2000;
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for m in self.starts.iter().filter(|m| self.kind[m] == "hkbStateMachine") {
+            let states = self.states(*m);
+            // Переходы из любого состояния и из каждого своего.
+            let f = self.f;
+            let (size, at) = (f.o(60, 72), f.o(0x28, 0x30));
+            for t in self.to(m + f.o(0x68, 0xA0)).into_iter().chain(states.iter().filter_map(|s| s.2)) {
+                let Ok((p, n)) = f.array(t + f.o(8, 16), size) else { continue };
+                // Подряд: событие, состояние, два вложенных состояния, важность и признаки.
+                for e in (0..n).map(|i| p + i * size + at) {
+                    let Some(name) = usize::try_from(self.whole(e)).ok().and_then(|i| events.get(i)) else { continue };
+                    let to = self.whole(e + 4);
+                    let Some(s) = states.iter().find(|s| s.0 == to) else { continue };
+                    let nested = (self.whole(e + 16) >> 16) as i16 & NESTED != 0;
+                    self.clips(s.1, nested.then(|| self.whole(e + 12)), 0, out.entry(name.to_lowercase()).or_default());
+                }
+            }
+        }
+        out.retain(|_, v| !v.is_empty());
+        out
+    }
+}
 /// Чтение дорожек блока.
 struct R<'a> {
     b: &'a [u8],
@@ -397,6 +498,13 @@ impl Hkx {
         let all: Vec<(usize, String)> = rows(class, end, 3).iter().map(|r| (r[0], text(names.1, r[2]))).collect();
         for (at, kind) in &all {
             match kind.as_str() {
+                "hkbBehaviorGraphStringData" => {
+                    let (p, n) = f.array(*at + f.o(8, 16), f.p)?;
+                    let v: Vec<String> = (0..n).map(|i| f.text(p + i * f.p)).collect();
+                    // Переходы называют событие по номеру, поэтому пустые имена до этого места сохраняются.
+                    out.plays = Walk::new(&f, &all).plays(&v);
+                    out.events.extend(v.into_iter().filter(|t| !t.is_empty()));
+                }
                 "hkaSkeleton" => out.skeletons.push(f.skeleton(*at).context(t!("скелет"))?),
                 k if k.starts_with("hka") && k.ends_with("Animation") => {
                     clips.insert(*at, out.clips.len());
@@ -519,8 +627,20 @@ mod tests {
         for (i, x) in [16u32, 2, 11, 8].iter().enumerate() {
             p.put(a + 56 + i * 4, &x.to_le_bytes());
         }
+        // Две дорожки меток: в первой пусто, во второй две, не по порядку.
+        p.array(a + 40, 2, &[0; 48]);
+        let track = p.b.len() - 48;
+        p.array(track + 24 + 8, 2, &[fs(&[1.5]), vec![0; 12], fs(&[0.4]), vec![0; 12]].concat());
+        let mark = p.b.len() - 32;
+        p.link(mark + 8, b"HitFrame\0");
+        p.link(mark + 24, b"weaponSwing\0");
         p.array(a + 88, 2, &[0u32.to_le_bytes(), (one as u32).to_le_bytes()].concat());
         p.array(a + 152, d.len(), &d);
+        let g = p.object(112, "hkbBehaviorGraphStringData");
+        p.array(g + 16, 2, &[0; 16]);
+        let names = p.b.len() - 16;
+        p.link(names, b"attackStart\0");
+        p.link(names + 8, b"HitFrame\0");
         let b = p.object(72, "hkaAnimationBinding");
         p.local.push((b as u32 + 24, a as u32));
         p.array(b + 32, 2, &[1, 0, 0, 0]);
@@ -533,8 +653,10 @@ mod tests {
         let s = &h.skeletons[0];
         assert_eq!((s.name.as_str(), s.bones.iter().map(|b| (b.name.as_str(), b.parent)).collect::<Vec<_>>()), ("Bear", vec![("Root", None), ("Paw", Some(0))]));
         assert_eq!((s.bones[0].rest.t, s.bones[1].rest.t), ([0.0, 0.0, 9.0], [2.0, 0.0, 0.0]));
+        assert_eq!(h.events, ["attackStart", "HitFrame"]);
         let c = &h.clips[0];
         assert_eq!((c.frames, c.duration, c.bones.as_slice(), c.additive), (16, 2.0, &[1, 0][..], false));
+        assert_eq!(c.marks, [(0.4, "weaponSwing".to_string()), (1.5, "HitFrame".to_string())]);
         // Пятый кадр из пятнадцати: треть времени, середина прямой.
         let p = c.at(2.0 / 3.0);
         assert!((p[0].t[0] - 15.0).abs() < 1e-3 && p[0].t[1..] == [5.0, 0.0], "{:?}", p[0]);

@@ -263,6 +263,7 @@ impl Editor {
             }
         }
         ui.separator();
+        if ui.button(t!("Цвета и видимость…")).on_hover_text(t!("Свой цвет у каждого вида записей, скрытые виды. В CK: Object Window Layout")).clicked() { self.kinds.open = true }
         if ui.button(t!("Вернуть обычное расположение")).clicked() {
             self.dock.state = worded(layout());
             self.dock.want = Some(self.mode.into());

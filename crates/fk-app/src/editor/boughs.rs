@@ -1,7 +1,7 @@
 //! Окна «Анимации» и «Пути камеры»: дерево записей, порядок соседей и главные поля. В CK это «Animations…» и «Camera Paths…».
 use super::*;
 use eframe::egui::{vec2, Color32, Sense, Stroke};
-use fk_core::boughs::Grove;
+use fk_core::boughs::{family, fits, Grove};
 use fk_core::tree::Val;
 
 #[derive(Default)]
@@ -17,6 +17,7 @@ pub struct Boughs {
     drag: Option<Key>,
     /// Прокрутить к выбранной.
     show: bool,
+    seen: bool,
 }
 /// Строка дерева: запись, глубина, есть ли дети.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,8 +25,40 @@ struct Row {
     key: Key,
     deep: usize,
     kids: bool,
+    /// Квест внутри узла менеджера сюжетов: у него нет своего места в дереве, порядок хранит узел.
+    guest: bool,
 }
-enum Do {
+impl Boughs {
+    /// Дерево на сейчас: строится заново после каждой правки. Вернуть его нужно через `keep`.
+    pub(super) fn fresh(&mut self, s: &Session) -> Grove {
+        let Some(sig) = self.open else { return Grove::default() };
+        let rev = s.revision;
+        if self.made.as_ref().is_none_or(|m| m.0 != (sig, rev)) { self.made = Some(((sig, rev), s.grove(sig))) }
+        self.cur = self.cur.filter(|k| s.exists(*k));
+        let g = std::mem::take(&mut self.made.as_mut().unwrap().1);
+        if self.show { if let Some(k) = self.cur { self.wide.extend(g.trail(k)) } }
+        g
+    }
+    pub(super) fn keep(&mut self, g: Grove) {
+        if let Some(m) = &mut self.made { m.1 = g }
+    }
+    /// Показывается впервые.
+    pub(super) fn first(&mut self) -> bool {
+        !std::mem::replace(&mut self.seen, true)
+    }
+    pub(super) fn expand(&mut self, v: impl Iterator<Item = Key>) {
+        self.wide.extend(v);
+    }
+    pub(super) fn collapse(&mut self) {
+        self.wide.clear();
+    }
+    /// Выбрать запись и прокрутить к ней.
+    pub(super) fn point(&mut self, k: Key) {
+        (self.cur, self.show) = (Some(k), true);
+    }
+}
+pub(super) enum Do {
+    Twin(Key),
     Move(Key, Option<Key>, Option<Key>),
     New(Option<Key>, Option<Key>),
     Open(Key),
@@ -38,10 +71,12 @@ fn name(s: &Session, k: Key) -> String {
 }
 /// Видимые строки. При поиске ветви с находками раскрыты сами.
 fn rows(s: &Session, g: &Grove, roots: &[Key], wide: &HashSet<Key>, words: &str) -> Vec<Row> {
+    let fit = |k: &Key| s.row(*k).is_some_and(|r| r.lower.contains(words));
+    let guests = |k: Key| if s.sig_of(k) == Some(*b"SMQN") { s.story_quests(k) } else { vec![] };
     let hits: Option<HashSet<Key>> = (!words.is_empty()).then(|| {
         let mut v: HashSet<Key> = HashSet::new();
         for k in g.kin.keys().chain(roots) {
-            if s.row(*k).is_some_and(|r| r.lower.contains(words)) { v.insert(*k); v.extend(g.trail(*k)); }
+            if fit(k) || guests(*k).iter().any(fit) { v.insert(*k); v.extend(g.trail(*k)); }
         }
         v
     });
@@ -49,10 +84,13 @@ fn rows(s: &Session, g: &Grove, roots: &[Key], wide: &HashSet<Key>, words: &str)
     let mut stack: Vec<(Key, usize)> = roots.iter().rev().map(|k| (*k, 0)).collect();
     while let Some((k, deep)) = stack.pop() {
         if hits.as_ref().is_some_and(|h| !h.contains(&k)) { continue }
-        let kids = g.of(Some(k));
-        out.push(Row { key: k, deep, kids: !kids.is_empty() });
+        let (kids, inner) = (g.of(Some(k)), guests(k));
+        out.push(Row { key: k, deep, kids: !kids.is_empty() || !inner.is_empty(), guest: false });
         // Кольцо из родителей до корня не дотягивается, но глубину всё же ограничим.
-        if deep < 60 && (wide.contains(&k) || hits.is_some()) { stack.extend(kids.iter().rev().map(|k| (*k, deep + 1))) }
+        if deep < 60 && (wide.contains(&k) || hits.is_some()) {
+            out.extend(inner.into_iter().map(|q| Row { key: q, deep: deep + 1, kids: false, guest: true }));
+            stack.extend(kids.iter().rev().map(|k| (*k, deep + 1)));
+        }
     }
     out
 }
@@ -65,11 +103,7 @@ impl Editor {
     pub(super) fn boughs_window(&mut self, ctx: &egui::Context) {
         let Some(sig) = self.boughs.open else { return };
         let mut w = std::mem::take(&mut self.boughs);
-        let rev = self.s.revision;
-        if w.made.as_ref().is_none_or(|m| m.0 != (sig, rev)) { w.made = Some(((sig, rev), self.s.grove(sig))) }
-        let g = std::mem::take(&mut w.made.as_mut().unwrap().1);
-        w.cur = w.cur.filter(|k| self.s.exists(*k));
-        if w.show { if let Some(k) = w.cur { w.wide.extend(g.trail(k)) } }
+        let g = w.fresh(&self.s);
         // Корни: действия, под которыми что-то есть, затем записи без родителя.
         let mut roots: Vec<Key> = g.kids.keys().flatten().copied().filter(|k| self.s.sig_of(*k) != Some(sig)).collect();
         roots.sort_by_cached_key(|k| name(&self.s, *k).to_lowercase());
@@ -77,17 +111,16 @@ impl Editor {
         let (mut open, mut act) = (true, None);
         let room = ctx.content_rect();
         let title = if sig == *b"IDLE" { t!("Анимации") } else { t!("Пути камеры") };
-        egui::Window::new(title).id(egui::Id::unique(("boughs", sig))).open(&mut open).default_size([room.width().min(980.0) - 40.0, room.height().min(760.0) - 60.0]).default_pos(room.min + vec2(40.0, 40.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, title, egui::Id::unique(("boughs", sig)), &mut open).default_size([room.width().min(980.0) - 40.0, room.height().min(760.0) - 60.0]).default_pos(room.min + vec2(40.0, 40.0)).show(ctx, |ui| {
             egui::Panel::right("bough").resizable(true).default_size(330.0).show(ui, |ui| egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match w.cur {
                 Some(k) if self.s.sig_of(k) == Some(sig) => self.bough_card(ui, k, &g, &mut act),
                 Some(k) => { ui.strong(name(&self.s, k)); ui.weak(t!("Действие движка: под ним стоят анимации, которые на него отвечают")); if ui.button(t!("Открыть запись")).clicked() { act = Some(Do::Open(k)) } }
                 None => { ui.weak(t!("Выберите запись в дереве")); }
             }));
             self.bough_bar(ui, sig, &mut w, &g, &mut act);
-            let v = rows(&self.s, &g, &roots, &w.wide, &w.find.trim().to_lowercase());
-            self.bough_tree(ui, sig, &mut w, &g, &v, &mut act);
+            self.bough_tree(ui, sig, &mut w, &g, &roots, &mut act);
         });
-        w.made.as_mut().unwrap().1 = g;
+        w.keep(g);
         w.open = open.then_some(sig);
         self.boughs = w;
         match act {
@@ -96,6 +129,7 @@ impl Editor {
                 self.done(r, |_| None);
                 (self.boughs.cur, self.boughs.show) = (Some(k), true);
             }
+            Some(Do::Twin(k)) => { let r = self.s.duplicate(&[k]); if let Some(v) = self.done(r, |_| None) { (self.boughs.cur, self.boughs.show) = (v.first().copied(), true) } }
             Some(Do::New(up, after)) => self.ask = Some(Ask::new(AskKind::Bough(sig, up, after), String::new())),
             Some(Do::Open(k)) => self.open(k),
             Some(Do::Edit(k, ops)) => { let r = self.s.edit(k, &ops); self.done(r, |_| None); }
@@ -104,13 +138,19 @@ impl Editor {
             None => {}
         }
     }
-    fn bough_bar(&mut self, ui: &mut Ui, sig: Sig, w: &mut Boughs, g: &Grove, act: &mut Option<Do>) {
-        let cur = w.cur.filter(|k| self.s.sig_of(*k) == Some(sig));
+    pub(super) fn bough_bar(&mut self, ui: &mut Ui, sig: Sig, w: &mut Boughs, g: &Grove, act: &mut Option<Do>) {
+        // События менеджера сюжетов места в дереве не меняют.
+        let story = sig == *b"SMEN";
+        let cur = w.cur.filter(|k| self.s.sig_of(*k).is_some_and(|s| if story { fits(s, *b"SMEN") } else { s == sig }));
         ui.horizontal_wrapped(|ui| {
             named(ui.add(egui::TextEdit::singleline(&mut w.find).hint_text(t!("Найти в дереве")).desired_width(190.0)), t!("Найти в дереве"));
-            if ui.button(t!("+ Рядом…")).on_hover_text(t!("Новая запись сразу после выбранной")).clicked() { *act = Some(match cur { Some(k) => Do::New(g.parent(k), Some(k)), None => Do::New(None, g.of(None).last().copied()) }) }
-            // Под действие анимацию ставят так же, как под другую анимацию.
-            if ui.add_enabled(w.cur.is_some(), egui::Button::new(t!("+ Внутрь…"))).on_hover_text(t!("Новая запись внутри выбранной, последней")).clicked() { *act = Some(Do::New(w.cur, g.of(w.cur).last().copied())) }
+            // У менеджера сюжетов свои кнопки: новое бывает двух видов.
+            if !story {
+                if ui.button(t!("+ Рядом…")).on_hover_text(t!("Новая запись сразу после выбранной")).clicked() { *act = Some(match cur { Some(k) => Do::New(g.parent(k), Some(k)), None => Do::New(None, g.of(None).last().copied()) }) }
+                // Под действие анимацию ставят так же, как под другую анимацию.
+                if ui.add_enabled(w.cur.is_some(), egui::Button::new(t!("+ Внутрь…"))).on_hover_text(t!("Новая запись внутри выбранной, последней")).clicked() { *act = Some(Do::New(w.cur, g.of(w.cur).last().copied())) }
+            }
+            if !story && ui.add_enabled(cur.is_some(), egui::Button::new(t!("Дублировать"))).on_hover_text(t!("Копия встаёт сразу за выбранной записью")).clicked() { *act = cur.map(Do::Twin) }
             let [up, down] = cur.map_or([None; 2], |k| g.beside(k));
             let before = up.and_then(|u| g.beside(u)[0]);
             if ui.add_enabled(up.is_some(), egui::Button::new("▲")).on_hover_text(t!("Поставить раньше")).clicked() { *act = Some(Do::Move(cur.unwrap(), g.parent(cur.unwrap()), before)) }
@@ -123,10 +163,11 @@ impl Editor {
                 r.on_hover_text(first.join("\n"));
             }
         });
-        ui.weak(if sig == *b"IDLE" { t!("игра идёт сверху вниз и берёт первую запись, условия которой верны · строку можно перетащить") } else { t!("сверху вниз, первая запись с верными условиями · строку можно перетащить") });
+        ui.weak(if story { t!("игра идёт по дереву сверху вниз и запускает первый подходящий квест · строку можно перетащить") } else if sig == *b"IDLE" { t!("игра идёт сверху вниз и берёт первую запись, условия которой верны · строку можно перетащить") } else { t!("сверху вниз, первая запись с верными условиями · строку можно перетащить") });
     }
-    fn bough_tree(&mut self, ui: &mut Ui, sig: Sig, w: &mut Boughs, g: &Grove, v: &[Row], act: &mut Option<Do>) {
+    pub(super) fn bough_tree(&mut self, ui: &mut Ui, sig: Sig, w: &mut Boughs, g: &Grove, roots: &[Key], act: &mut Option<Do>) {
         const H: f32 = 21.0;
+        let v = &rows(&self.s, g, roots, &w.wide, &w.find.trim().to_lowercase());
         let mut area = egui::ScrollArea::both().auto_shrink(false);
         if std::mem::take(&mut w.show) {
             if let Some(i) = v.iter().position(|r| Some(r.key) == w.cur) { area = area.vertical_scroll_offset((i as f32 * (H + ui.spacing().item_spacing.y) - 120.0).max(0.0)) }
@@ -140,12 +181,13 @@ impl Editor {
                 let x = rect.left() + 6.0 + r.deep as f32 * 18.0;
                 let p = ui.painter_at(rect);
                 if w.cur == Some(r.key) { p.rect_filled(rect, 2.0, Color32::from_rgb(70, 60, 40)); } else if resp.hovered() { p.rect_filled(rect, 2.0, Color32::from_gray(45)); }
-                let own = self.s.sig_of(r.key) == Some(sig);
+                let (what, moved) = (self.s.sig_of(r.key).unwrap_or_default(), w.drag.and_then(|d| self.s.sig_of(d)).unwrap_or_default());
+                let own = family(sig).contains(&what) && what != *b"SMEN";
                 if r.kids {
                     let on = w.wide.contains(&r.key) || !w.find.trim().is_empty();
                     p.text(rect.left_center() + vec2(x - rect.left(), 0.0), egui::Align2::LEFT_CENTER, if on { "▼" } else { "▶" }, egui::FontId::proportional(10.0), Color32::from_gray(150));
                 }
-                let color = if !own { Color32::from_rgb(150, 180, 220) } else if self.s.active.records.contains_key(&r.key) { OKC } else { Color32::from_gray(220) };
+                let color = if r.guest { Color32::from_gray(160) } else if !own { Color32::from_rgb(150, 180, 220) } else if self.s.active.records.contains_key(&r.key) { OKC } else { Color32::from_gray(220) };
                 let t = p.layout_no_wrap(n.clone(), egui::FontId::proportional(14.0), color);
                 let end = x + 16.0 + t.size().x;
                 p.galley(egui::pos2(x + 16.0, rect.center().y - t.size().y / 2.0), t, color);
@@ -154,7 +196,8 @@ impl Editor {
                     let c = self.conditions_of(r.key);
                     if c > 0 { note = tf!("условий: {c}") }
                     if sig == *b"IDLE" { let e = self.s.text_at(r.key, "AnimationEvent"); if !e.is_empty() { note = format!("{e}  {note}") } }
-                } else { note = tf!("анимаций: {}", g.of(Some(r.key)).len()) }
+                    if what == *b"SMQN" { let n = self.s.story_quests(r.key).len(); note = format!("{}  {note}", tf!("квестов: {n}")) }
+                } else if what == *b"AACT" { note = tf!("анимаций: {}", g.of(Some(r.key)).len()) }
                 p.text(egui::pos2(end + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(12.0), Color32::from_gray(130));
                 let resp = match g.odd.get(&r.key) {
                     Some(t) => { p.text(rect.right_center() - vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, "!", egui::FontId::proportional(14.0), ACCENT); resp.on_hover_text(t) }
@@ -166,12 +209,16 @@ impl Editor {
                     w.cur = Some(r.key);
                 }
                 if resp.double_clicked() { *act = Some(Do::Open(r.key)) }
+                if r.guest { continue }
                 if own && resp.drag_started() { w.drag = Some(r.key); w.cur = Some(r.key) }
                 // Куда ляжет строка: верхняя четверть — перед этой, нижняя — после, середина — внутрь.
                 let Some(d) = w.drag else { continue };
                 let Some(q) = ui.input(|i| i.pointer.latest_pos()).filter(|q| rect.contains(*q) && d != r.key) else { continue };
                 let k = (q.y - rect.top()) / H;
-                let part = if !own { 1 } else if k < 0.25 { 0 } else if k > 0.75 { 2 } else { 1 };
+                // Внутрь узла квестов другой узел не ложится, а рядом с событием стоять нельзя.
+                let into = fits(moved, what);
+                if !own && !into { continue }
+                let part = if !own { 1 } else if !into { if k < 0.5 { 0 } else { 2 } } else if k < 0.25 { 0 } else if k > 0.75 { 2 } else { 1 };
                 match part {
                     1 => { p.rect_stroke(rect.shrink(1.0), 2.0, Stroke::new(1.5, ACCENT), egui::StrokeKind::Inside); }
                     _ => { let y = if part == 0 { rect.top() + 1.0 } else { rect.bottom() - 1.0 }; p.line_segment([egui::pos2(x, y), egui::pos2(rect.right(), y)], Stroke::new(2.0, ACCENT)); }

@@ -251,7 +251,7 @@ impl Editor {
         let here = matches!((self.world.area, self.wide.world), (Some(Area::Outside(a, _)), Some(b)) if a == b);
         let (mut open, mut world): (bool, Option<Key>) = (true, None);
         let mut act: Option<Box<dyn FnOnce(&mut Editor)>> = None;
-        egui::Window::new(t!("Большой мир")).id(egui::Id::unique("wide")).open(&mut open).collapsible(true).resizable(false).default_width(560.0).default_pos(ctx.content_rect().center() - egui::vec2(280.0, 260.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Большой мир"), egui::Id::unique("wide"), &mut open).collapsible(true).resizable(false).default_width(560.0).default_pos(ctx.content_rect().center() - egui::vec2(280.0, 260.0)).show(ctx, |ui| {
             let w = &mut self.wide;
             // Итог прошлой работы относится к своей странице.
             ui.horizontal_wrapped(|ui| for p in Page::ALL { if ui.selectable_value(&mut w.page, p, p.title()).changed() { w.said = None } });
@@ -368,7 +368,7 @@ fn navs_ui(ui: &mut Ui, w: &mut Wide, ready: bool, act: &mut Act) {
     });
     ui.separator();
     ui.strong(t!("Убрать"));
-    ui.checkbox(&mut w.auto, t!("Только у построенного автоматически"));
+    ui.checkbox(&mut w.auto, t!("Только сделанное программой")).on_hover_text(t!("Навмеши и острова — у построенного автоматически; укрытия — только найденные, поставленные руками останутся"));
     ui.horizontal(|ui| for (i, t, h) in [(0, t!("Навмеши"), t!("Чужие прячутся под землю: удалять их опасно")), (1, t!("Острова"), t!("Куски, с которых никуда не уйти")), (2, t!("Укрытия"), "")] {
         let r = ui.add_enabled(ready, egui::Button::new(t));
         if (if h.is_empty() { r } else { r.on_hover_text(h) }).clicked() { *act = Some(Box::new(move |e| e.wide_clean(i))) }

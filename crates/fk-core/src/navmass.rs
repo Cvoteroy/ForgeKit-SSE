@@ -50,6 +50,19 @@ impl Session {
             Ok(keys.len())
         })
     }
+    /// «Initially Disabled»: навмеша нет, пока его не включит скрипт.
+    pub fn nav_off(&self, k: Key) -> bool {
+        self.peek(k, &mut |_, _| false).is_some_and(|x| x.1.flags & crate::world::F_DISABLED != 0)
+    }
+    pub fn set_nav_off(&mut self, k: Key, off: bool) -> Result<()> {
+        if self.nav_off(k) == off { return Ok(()) }
+        self.txn(tf!("{}: выключен в начале", self.describe(k)), None, |s| {
+            let mut r = (*s.grab(k)?).clone();
+            r.h.flags ^= crate::world::F_DISABLED;
+            s.put(k, Some(r));
+            Ok(())
+        })
+    }
     fn set_auto(&mut self, k: Key, on: bool) -> Result<()> {
         let mut r = (*self.grab(k)?).clone();
         r.h.flags = if on { r.h.flags | AUTO } else { r.h.flags & !AUTO };
@@ -134,11 +147,12 @@ impl Session {
             Ok(keys.len())
         }))
     }
-    /// Убрать укрытия. Возвращает, у скольких навмешей они были.
-    pub fn clear_covers(&mut self, cells: &[Key], auto: bool) -> Result<usize> {
-        let keys: Vec<Key> = self.navs_over(cells, auto).into_iter().filter(|k| self.nav(*k).is_ok_and(|n| n.tris.iter().any(|t| t.cover != 0))).collect();
+    /// Убрать укрытия: все или только найденные программой, как «Clear Generated Cover» в CK. Возвращает, у скольких навмешей они были.
+    pub fn clear_covers(&mut self, cells: &[Key], found: bool) -> Result<usize> {
+        let goes = move |c: u16| c != 0 && (!found || c & crate::cover::FOUND != 0);
+        let keys: Vec<Key> = self.navs_over(cells, false).into_iter().filter(|k| self.nav(*k).is_ok_and(|n| n.tris.iter().any(|t| goes(t.cover)))).collect();
         self.mass(&keys, t!("убрать укрытия"), |_, d| {
-            d.faces.iter_mut().for_each(|f| f.cover = 0);
+            d.faces.iter_mut().filter(|f| goes(f.cover)).for_each(|f| f.cover = 0);
             Ok(())
         })?;
         Ok(keys.len())

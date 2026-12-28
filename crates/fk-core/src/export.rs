@@ -168,6 +168,16 @@ pub fn placed(s: &Session, list: &[Key]) -> String {
     t.0
 }
 
+/// Флаг квеста «Exclude from dialogue export».
+const SILENT: i64 = 1 << 9;
+/// Реплики одного квеста: кнопки «Export Quest Dialogue» и «Export Scene Dialogue» окна квеста.
+pub fn quest(s: &Session, parts: &crate::quest::Parts, in_scenes: bool, have: &(dyn Fn(&Line, Key) -> bool + Sync)) -> String {
+    if in_scenes { return scenes(s, &parts.scenes, have) }
+    let c = Cast::new(s);
+    let v: Vec<(Line, Voices)> = parts.topics.par_iter().flat_map_iter(|t| s.ordered_infos(*t)).flat_map_iter(|k| { let v = c.voices(s, k); s.lines(k).into_iter().map(move |l| (l, v.clone())) }).collect();
+    lines(s, &v.iter().map(|x| (&x.0, &x.1)).collect::<Vec<_>>(), have)
+}
+
 /// Собрать таблицу. `mine` — только записи активного плагина, `here` — объекты для расстановки.
 pub fn table(s: &Session, what: What, mine: bool, here: &[Key], have: &(dyn Fn(&Line, Key) -> bool + Sync)) -> String {
     let keys = |sig: &Sig| -> Vec<Key> {
@@ -202,7 +212,13 @@ pub fn table(s: &Session, what: What, mine: bool, here: &[Key], have: &(dyn Fn(&
         (c, v)
     };
     match what {
-        What::Dialogue => { let (_, v) = spoken(); lines(s, &v.iter().map(|x| (&x.0, &x.1)).collect::<Vec<_>>(), have) }
+        What::Dialogue => {
+            let (_, v) = spoken();
+            // Квест с флагом «Exclude from dialogue export» в общую выгрузку не идёт, для этого флаг и нужен.
+            let mut quiet: std::collections::HashMap<Key, bool> = Default::default();
+            let mut hush = |q: Option<Key>| q.is_some_and(|q| *quiet.entry(q).or_insert_with(|| s.int_at(q, "General.Flags").unwrap_or(0) & SILENT != 0));
+            lines(s, &v.iter().filter(|x| !hush(x.0.quest)).map(|x| (&x.0, &x.1)).collect::<Vec<_>>(), have)
+        }
         What::NonMenu => {
             // Меню диалога — вкладки Player Dialogue и Favor Dialogue.
             let (_, v) = spoken();

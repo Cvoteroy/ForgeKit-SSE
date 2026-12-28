@@ -1,9 +1,11 @@
 //! Окно квеста: вкладки как в Creation Kit.
 use super::graph::Graph;
 use super::*;
-use fk_core::fragments::Slot;
+use crate::jobs::{Job, Poll};
+use fk_core::fragments::{self, Slot};
 use fk_core::quest::Parts;
 use fk_core::tree::Val;
+use std::path::PathBuf;
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum QTab {
@@ -27,7 +29,27 @@ pub struct QuestWin {
     pub(super) scene: Option<Key>,
     /// Выбранное в сцене: действие или фаза.
     pub(super) pick: ScenePick,
+    /// Скопированное действие сцены: откуда и какое по счёту.
+    pub(super) taken: Option<(Key, usize)>,
     pub(super) drag: Option<(usize, bool, i64, i64, f32)>,
+    pub(super) code: CodeList,
+}
+/// Одно место, где у квеста есть код.
+pub(super) struct CodeRow {
+    key: Key,
+    slot: Slot,
+    script: String,
+    func: String,
+    /// Текст фрагмента; `None` — исходника нет.
+    code: Option<String>,
+}
+#[derive(Default)]
+pub(super) struct CodeList {
+    of: Option<(Key, u64)>,
+    rows: Vec<CodeRow>,
+    job: Option<Job<Vec<CodeRow>>>,
+    q: String,
+    lines: Option<((Key, u64), usize)>,
 }
 #[derive(PartialEq, Clone, Copy, Default)]
 pub enum ScenePick {
@@ -45,7 +67,7 @@ impl QuestWin {
 }
 impl Default for QuestWin {
     fn default() -> QuestWin {
-        QuestWin { key: None, tab: QTab::Stages, sel: 0, empty: true, parts: None, graph: Graph::default(), scene: None, pick: ScenePick::None, drag: None }
+        QuestWin { key: None, tab: QTab::Stages, sel: 0, empty: true, parts: None, graph: Graph::default(), scene: None, pick: ScenePick::None, taken: None, drag: None, code: CodeList::default() }
     }
 }
 
@@ -66,6 +88,21 @@ pub(super) fn txt(n: &tree::Node, k: &str) -> String {
 pub(super) fn short(s: &str, n: usize) -> String {
     let s = s.replace(['\r', '\n'], " ");
     if s.chars().count() > n { s.chars().take(n - 1).chain(['…']).collect() } else { s }
+}
+/// Где стоит фрагмент, словами.
+fn place(s: Slot) -> String {
+    match s {
+        Slot::Stage(n, 0) => tf!("стадия {n}"),
+        Slot::Stage(n, i) => tf!("стадия {n}, запись {}", i + 1),
+        Slot::Begin => t!("при начале").into(),
+        Slot::End => t!("при завершении").into(),
+        Slot::Change => t!("при смене").into(),
+        Slot::PhaseBegin(i) => tf!("фаза {}, начало", i + 1),
+        Slot::PhaseEnd(i) => tf!("фаза {}, завершение", i + 1),
+        Slot::PhaseOther(_, i) => tf!("фаза {}", i + 1),
+        Slot::Perk(i) => tf!("эффект {i}"),
+        Slot::Lost(_) => t!("не запускается: флаг снят").into(),
+    }
 }
 fn set(p: String, v: i64) -> EOp {
     EOp::Set(p, EVal::Val(Val::Int(v)))
@@ -151,21 +188,21 @@ impl Editor {
         });
         ui.separator();
         match self.qw.tab {
-            QTab::Data => self.quest_data(ui, q),
+            QTab::Data => { self.quest_tools(ui, q, &parts); self.quest_data(ui, q) }
             QTab::Stages => self.quest_list(ui, q, "Stages"),
             QTab::Objectives => self.quest_list(ui, q, "Objectives"),
             QTab::Aliases => self.quest_list(ui, q, "Alias"),
             QTab::Dialog => self.graph_ui(ui, q, &parts),
             QTab::Scenes => self.scenes_ui(ui, q, &parts),
             QTab::Packages => self.packages_ui(ui, q, &parts),
-            QTab::Scripts => self.quest_scripts(ui, q),
+            QTab::Scripts => self.quest_scripts(ui, q, &parts),
         }
     }
 
     /// Показать узлы записи обычной формой. `path` пустой — узел верхнего уровня.
     pub(super) fn nodes_form(&mut self, ui: &mut Ui, k: Key, p: u16, nodes: &[(&tree::Node, String)], names: Vec<String>) {
         let editable = self.s.sig_of(k).is_some_and(|s| schema().editable(s));
-        let mut f = Form { s: &self.s, plugin: p, show_empty: self.qw.empty, filter: "", acts: vec![], fixed: false, names };
+        let mut f = Form { s: &self.s, plugin: p, show_empty: self.qw.empty, filter: "", acts: vec![], fixed: false, room: false, names, sig: self.s.sig_of(k).unwrap_or_default(), key: k, lib: self.lib.as_deref(), files: &self.files, clips: &self.clips, len: 0 };
         ui.add_enabled_ui(editable, |ui| {
             ui.push_id(k, |ui| {
                 for (n, path) in nodes {
@@ -219,10 +256,10 @@ impl Editor {
         let numbers = |k: &str| -> i64 {
             items.iter().map(|(n, ..)| if k == "Stages" { child(n, "StageIndex").map_or(0, |s| int(s, "StageIndex")) } else { int(n, "ObjectiveIndex") }).max().map_or(10, |m| (m / 10 + 1) * 10)
         };
-        let (mut ops, mut select) = (vec![], None);
+        let (mut ops, mut select, mut twin) = (vec![], None, None::<String>);
         self.qw.sel = self.qw.sel.min(items.len().saturating_sub(1));
         egui::Panel::left(("qlist", what)).resizable(true).default_size(280.0).max_size(side(ui.available_width(), 260.0)).show(ui, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 match what {
                     "Stages" => {
                         if ui.button(t!("+ Стадия")).clicked() {
@@ -255,6 +292,18 @@ impl Editor {
                     if ui.button(t!("Удалить")).clicked() {
                         ops = vec![EOp::Remove(i.1.clone())];
                     }
+                    if ui.button(t!("Дублировать")).on_hover_text(t!("Дублировать под новым номером. Скрипты алиаса копируются, код стадии — нет")).clicked() { twin = Some(i.1.clone()) }
+                    if what != "Stages" {
+                        // Порядок важен алиасам: игра заполняет их сверху вниз.
+                        let (list, at) = i.1.trim_end_matches(']').rsplit_once('[').map(|(l, n)| (l.to_string(), n.parse::<usize>().unwrap_or(0))).unwrap_or_default();
+                        let n = items.iter().filter(|x| x.1.starts_with(&format!("{list}["))).count();
+                        for (t, on, to, name) in [("▲", at > 0, at.wrapping_sub(1), t!("Выше")), ("▼", at + 1 < n, at + 1, t!("Ниже"))] {
+                            if named(ui.add_enabled(on, egui::Button::new(t)), name).on_hover_text(t!("Изменить порядок. Алиасы заполняются сверху вниз")).clicked() {
+                                ops = vec![EOp::Move(i.1.clone(), to)];
+                                select = Some(if to < at { self.qw.sel - 1 } else { self.qw.sel + 1 });
+                            }
+                        }
+                    }
                 }
             });
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -266,6 +315,14 @@ impl Editor {
                 }
             });
         });
+        if let Some(p) = twin {
+            let (list, i) = p.trim_end_matches(']').rsplit_once('[').map(|(l, n)| (l.to_string(), n.parse::<usize>().unwrap_or(0))).unwrap_or_default();
+            // Локации в общем списке алиасов стоят после ссылок.
+            let before = items.iter().filter(|x| list == "LocationAlias" && x.1.starts_with("ReferenceAlias")).count();
+            let r = self.s.twin_part(q, &list, i);
+            if let Some(at) = self.done(r, |_| None) { self.qw.sel = before + at }
+            return;
+        }
         if !ops.is_empty() {
             let r = self.s.edit(q, &ops);
             if self.done(r, |_| None).is_some() {
@@ -305,7 +362,8 @@ impl Editor {
                     self.done(r, |_| None);
                 }
             } else {
-                let body: Vec<(&tree::Node, String)> = n.children.iter().map(|c| (c, format!("{path}.{}", c.key))).collect();
+                let mut body: Vec<(&tree::Node, String)> = n.children.iter().map(|c| (c, format!("{path}.{}", c.key))).collect();
+                if what == "Alias" { self.alias_head(ui, q, p, n, path, &mut body) }
                 self.nodes_form(ui, q, p, &body, vec![]);
                 if what == "Alias" {
                     let id = int(n, "AliasID");
@@ -360,7 +418,94 @@ impl Editor {
         }
     }
 
-    fn quest_scripts(&mut self, ui: &mut Ui, q: Key) {
+    /// Кнопки рамки «Quest Data» CK: собрать скрипты, выгрузить диалоги, посчитать озвучку.
+    fn quest_tools(&mut self, ui: &mut Ui, q: Key, parts: &Parts) {
+        let at = (q, self.s.revision);
+        if self.qw.code.lines.is_none_or(|x| x.0 != at) {
+            let n: usize = parts.topics.par_iter().map(|t| self.s.ordered_infos(*t).into_iter().map(|i| self.s.lines(i).len()).sum::<usize>()).sum();
+            self.qw.code.lines = Some((at, n));
+        }
+        let mut out = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(t!("Собрать скрипты квеста")).on_hover_text(t!("Скрипты самого квеста, его реплик, сцен и пакетов. В CK: Recompile All Papyrus Scripts")).clicked() { self.build_quest(q) }
+            for (scenes, t, h) in [(false, t!("Диалоги в файл…"), t!("Все реплики квеста таблицей. В CK: Export Quest Dialogue")), (true, t!("Реплики сцен в файл…"), t!("По сценам и фазам, с предыдущей репликой. В CK: Export Scene Dialogue"))] {
+                if ui.button(t).on_hover_text(h).clicked() { out = Some(scenes) }
+            }
+            if ui.button(t!("Озвучка квеста")).on_hover_text(t!("Реплики квеста, голоса и файлы. В CK: Calculate voice assets")).clicked() { self.open_quest_voice(q) }
+            let n = self.qw.code.lines.map_or(0, |x| x.1);
+            ui.weak(match self.quest_assets(q) {
+                Some((need, have)) => tf!("Ответов: {n} · файлов озвучки {have} из {need}"),
+                None => tf!("Ответов: {n}"),
+            });
+        });
+        if let Some(scenes) = out {
+            let name = format!("{}{}", self.s.row(q).map_or(String::new(), |r| r.edid.to_string()), if scenes { "SceneDialogue" } else { "Dialogue" });
+            if let Some(to) = Self::ask_file(&name) { self.export_quest(q, scenes, to) }
+        }
+        ui.separator();
+    }
+    /// Записать реплики квеста таблицей.
+    pub fn export_quest(&mut self, q: Key, scenes: bool, to: PathBuf) {
+        let (parts, have) = (self.parts(q), self.voice_have());
+        self.write_table(to, move |s| fk_core::export::quest(s, &parts, scenes, &have()));
+    }
+
+    /// Код квеста одним списком: в CK для этого открывают каждую стадию, реплику и сцену по очереди.
+    fn quest_code(&mut self, ui: &mut Ui, q: Key, parts: &Parts) {
+        let at = (q, self.s.revision);
+        if self.qw.code.of != Some(at) && self.qw.code.job.is_none() {
+            let (s, parts, dirs) = (self.s.share(), parts.clone(), env::source_dirs(&self.data()));
+            let open: HashMap<String, String> = self.code.docs.iter().map(|d| (d.name.to_lowercase(), d.text.clone())).collect();
+            self.qw.code.of = Some(at);
+            self.qw.code.job = Some(Job::spawn(&self.work.ctx, move || {
+                let mut texts: HashMap<String, Option<String>> = HashMap::new();
+                s.quest_code(q, &parts).into_iter().map(|(key, e)| {
+                    let t = texts.entry(e.script.to_lowercase()).or_insert_with_key(|n| open.get(n).cloned().or_else(|| dirs.iter().find_map(|d| std::fs::read(d.join(format!("{}.psc", e.script))).ok()).map(|b| fk_core::strings::decode(&b))));
+                    CodeRow { key, slot: e.slot, code: t.as_ref().and_then(|t| fragments::get_code(t, &e.func)), script: e.script, func: e.func }
+                }).collect()
+            }));
+        }
+        if let Some(j) = self.qw.code.job.take() {
+            match j.poll() { Poll::Wait => self.qw.code.job = Some(j), Poll::Ready(v) => self.qw.code.rows = v, Poll::Dead => self.qw.code.rows = vec![] }
+        }
+        let mut go: Option<(usize, bool)> = None;
+        let w = &mut self.qw.code;
+        ui.horizontal(|ui| {
+            ui.strong(tf!("Весь код квеста ({})", w.rows.len()));
+            named(ui.add(egui::TextEdit::singleline(&mut w.q).hint_text(t!("Найти в коде")).desired_width(200.0)), t!("Найти в коде"));
+            if w.job.is_some() { ui.spinner(); }
+        });
+        let words = w.q.to_lowercase();
+        let show: Vec<usize> = (0..w.rows.len()).filter(|&i| words.is_empty() || w.rows[i].code.as_ref().is_some_and(|c| c.to_lowercase().contains(&words)) || w.rows[i].script.to_lowercase().contains(&words)).collect();
+        egui::ScrollArea::vertical().id_salt("quest code").auto_shrink(false).show_rows(ui, 20.0, show.len(), |ui, r| {
+            for &i in &show[r] {
+                let x = &w.rows[i];
+                ui.horizontal(|ui| {
+                    let place = if x.key == q { place(x.slot) } else { format!("{} · {}", self.s.describe(x.key), place(x.slot)) };
+                    if ui.add(egui::Button::selectable(false, place).truncate().min_size([260.0, 18.0].into())).on_hover_text(t!("Открыть это место")).clicked() { go = Some((i, false)) }
+                    if ui.link(&x.script).on_hover_text(tf!("{} — открыть в редакторе", x.func)).clicked() { go = Some((i, true)) }
+                    match &x.code {
+                        Some(c) => { let line = c.split_whitespace().collect::<Vec<_>>().join(" "); ui.add(egui::Label::new(RichText::new(line).monospace()).truncate()).on_hover_text(c.trim()); }
+                        None => { ui.weak(t!("исходника нет")); }
+                    }
+                });
+            }
+        });
+        let Some((i, code)) = go else { return };
+        let (k, slot, script, func) = { let x = &self.qw.code.rows[i]; (x.key, x.slot, x.script.clone(), x.func.clone()) };
+        if code { return self.show_function(&script, &func) }
+        match (self.s.sig_of(k).as_ref(), slot) {
+            (Some(b"QUST"), Slot::Stage(n, _)) => {
+                let Ok((_, d)) = self.s.decode_winner(q) else { return };
+                let at = tree::find(&d.nodes, "Stages").and_then(|l| l.children.iter().position(|c| child(c, "StageIndex").is_some_and(|s| int(s, "StageIndex") == n as i64)));
+                (self.qw.tab, self.qw.sel) = (QTab::Stages, at.unwrap_or(0));
+            }
+            (Some(b"SCEN"), _) => { (self.qw.tab, self.qw.scene) = (QTab::Scenes, Some(k)); }
+            _ => self.open(k),
+        }
+    }
+
+    fn quest_scripts(&mut self, ui: &mut Ui, q: Key, parts: &Parts) {
         let Some((_, _, p, _, dec, _)) = self.decoded(q) else { return };
         let Ok(d) = &*dec else { return };
         let Some(n) = d.nodes.iter().find(|n| n.key == "Scripts") else { return };
@@ -371,12 +516,52 @@ impl Editor {
                 }
             }
         });
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.nodes_form(ui, q, p, &[(n, "Scripts".into())], vec![]));
+        let room = ui.available_height() * 0.5;
+        egui::ScrollArea::vertical().id_salt("own scripts").max_height(room).auto_shrink([false, true]).show(ui, |ui| self.nodes_form(ui, q, p, &[(n, "Scripts".into())], vec![]));
+        ui.separator();
+        self.quest_code(ui, q, parts);
     }
 
     /// Свободный EditorID: имя квеста, вид записи и номер.
     pub(super) fn free_edid(&self, q: Key, what: &str) -> String {
         let base = self.s.row(q).map(|r| r.edid.to_string()).unwrap_or_default();
         (1..).map(|i| format!("{base}{what}{i:02}")).find(|n| self.s.resolve(n).is_err()).unwrap()
+    }
+    /// Перенос и копия: у реплики — в другую тему, у темы — в другую ветку, у ветки, сцены и пакета — в другой квест.
+    pub(super) fn send_menu(&mut self, ui: &mut Ui, k: Key, sig: Sig) {
+        let mut act: Option<Box<dyn FnOnce(&mut Editor)>> = None;
+        ui.menu_button(t!("Перенести и скопировать"), |ui| {
+            let mut item = |ui: &mut Ui, on: bool, t: &str, tip: &str, f: Box<dyn FnOnce(&mut Editor)>| {
+                if ui.add_enabled(on, egui::Button::new(t)).on_hover_text(tip).clicked() { act = Some(f); ui.close() }
+            };
+            let pick = |t: Target, s: Sig| -> Box<dyn FnOnce(&mut Editor)> { Box::new(move |e| e.picker = Some(Picker::new(t, &[s]))) };
+            let mine = key_plugin(k) == self.s.active.idx;
+            if sig == *b"INFO" {
+                item(ui, mine, t!("Реплику — в другую тему…"), t!("Номера алиасов в условиях меняются на номера одноимённых алиасов нового квеста. В CK: Move to Topic"), pick(Target::Speech(vec![k], false), *b"DIAL"));
+                item(ui, true, t!("Копию реплики — в другую тему…"), t!("В CK: Replicate to Topic"), pick(Target::Speech(vec![k], true), *b"DIAL"));
+                item(ui, self.s.form_of(k, "SharedInfo").is_none(), t!("Сделать общей репликой"), t!("Ответ уходит в особую тему квеста, и его с одной озвучкой смогут брать другие реплики. В CK: Make Shared Info"), Box::new(move |e| {
+                    let r = e.s.share_info(k);
+                    e.done(r, |_| Some(t!("Ответ теперь общий. Файлы озвучки зовутся по общей реплике").into()));
+                }));
+                return;
+            }
+            if sig == *b"DIAL" {
+                let all = self.s.ordered_infos(k);
+                item(ui, true, t!("В другую ветку…"), t!("Тема уходит и в квест этой ветки. В CK: Move to Branch"), pick(Target::Bough(k), *b"DLBR"));
+                item(ui, self.s.form_of(k, "Branch").is_some(), t!("Вынуть из ветки"), t!("Тема останется в квесте сама по себе"), Box::new(move |e| { let r = e.s.topic_to_branch(k, None); e.done(r, |_| None); }));
+                item(ui, !all.is_empty(), t!("Копии всех реплик — в другую тему…"), t!("В CK: Copy Stack и Paste Stack"), pick(Target::Speech(all, true), *b"DIAL"));
+            }
+            if sig != *b"QUST" {
+                item(ui, true, t!("В другой квест…"), t!("Ветка уходит вместе с темами, сцена — со своими репликами. Номера алиасов меняются на номера одноимённых алиасов. В CK: Move to Quest"), pick(Target::Owner(k), *b"QUST"));
+            } else {
+                ui.weak(t!("Переносятся ветки, темы, реплики, сцены и пакеты: откройте их запись"));
+            }
+        });
+        if let Some(f) = act { f(self) }
+    }
+    /// Чем кончился перенос. Об алиасах, которых в новом квесте нет, сказать обязательно: их номера теперь значат другое.
+    pub(super) fn tell_carried(&mut self, c: &fk_core::talk::Carried) {
+        if c.lost.is_empty() { self.say(tf!("Готово. Записей: {}, номеров алиасов заменено: {}", c.records, c.aliases), false) }
+        else { self.say(tf!("Перенесено, но в новом квесте нет алиасов: {}. Их номера остались прежними — поправьте условия", c.lost.join(", ")), true) }
     }
 }

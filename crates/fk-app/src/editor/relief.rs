@@ -372,7 +372,7 @@ impl Editor {
         let (mut open, mut act): (bool, Option<fn(&mut Editor)>) = (true, None);
         let mut world = None;
         let (room, editing) = (ctx.content_rect(), self.editing());
-        egui::Window::new(t!("Карта высот")).id(egui::Id::unique("relief")).open(&mut open).collapsible(true).default_size([room.width().min(1240.0) - 40.0, room.height().min(860.0) - 60.0]).default_pos(room.min + egui::vec2(20.0, 30.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Карта высот"), egui::Id::unique("relief"), &mut open).collapsible(true).default_size([room.width().min(1240.0) - 40.0, room.height().min(860.0) - 60.0]).default_pos(room.min + egui::vec2(20.0, 30.0)).show(ctx, |ui| {
             let m = &mut self.maps;
             let idle = m.work.is_none() && !editing;
             ui.horizontal_wrapped(|ui| {

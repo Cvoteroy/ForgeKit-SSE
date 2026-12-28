@@ -1,13 +1,16 @@
 //! Главное окно: дерево типов, таблица записей, форма, сравнение, ссылки, проверка.
+pub mod alias;
 pub mod assist;
 pub mod basics;
 mod bodies;
 pub mod boughs;
+pub mod cards;
 mod cells;
 pub mod checks;
 mod code;
 pub mod copies;
 pub mod faces;
+pub mod files;
 pub mod flat;
 pub mod lod;
 mod loot;
@@ -18,6 +21,7 @@ pub mod crops;
 pub mod dock;
 pub mod drive;
 pub mod keys;
+pub mod kinds;
 mod graph;
 pub mod layers;
 pub mod pile;
@@ -36,6 +40,7 @@ pub mod voice;
 pub mod landmode;
 pub mod navgen;
 pub mod navmode;
+pub mod navprops;
 pub mod regions;
 pub mod wide;
 mod flowmode;
@@ -69,12 +74,35 @@ use std::time::{Duration, Instant};
 const CATS: [&str; 8] = ["Предметы", "Персонажи", "Магия", "Квесты и диалоги", "Мир", "Эффекты и вид", "Звук", "Служебные"];
 /// Раздел для типов, которых в схеме нет. Разделы сравниваются по этим строкам, переводятся только при показе.
 const OTHER: &str = "Прочее";
+/// Место нового окна: ниже меню и вкладок. Без него egui ставит окно в самый угол, поверх меню.
+fn below_menu(ctx: &egui::Context) -> egui::Pos2 {
+    ctx.content_rect().left_top() + egui::vec2(60.0, 120.0)
+}
+/// Начать ввод в поле с готовым текстом: он выделен целиком, и набранное его заменяет. Без этого курсор остаётся там, где стоял
+/// в прошлом окне, и новое имя вставляется в середину предложенного.
+fn begin(ui: &Ui, r: &egui::Response, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut st = egui::TextEdit::load_state(ui.ctx(), r.id).unwrap_or_default();
+    st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
+    st.store(ui.ctx(), r.id);
+    r.request_focus();
+}
 /// Наибольший размер боковой части панели: основной достаётся `keep` точек, а когда места мало — половина.
 /// Иначе в тесной панели части ложатся друг на друга.
 fn side(room: f32, keep: f32) -> f32 {
     (room - keep).max(room * 0.5).max(1.0)
 }
 
+/// Папка дерева вместе с вложенными.
+fn branch(ui: &mut Ui, b: &fk_core::folders::Branch, cur: Option<&str>, pick: &mut dyn FnMut(String)) {
+    let mut line = |ui: &mut Ui| {
+        let r = ui.add(egui::Button::selectable(cur == Some(b.path.as_str()), &b.name).right_text(RichText::new(b.count.to_string()).weak()).min_size([ui.available_width(), 19.0].into()));
+        if r.clicked() { pick(b.path.clone()) }
+    };
+    if b.kids.is_empty() { ui.horizontal(|ui| { ui.add_space(18.0); line(ui) }); return }
+    let id = ui.make_persistent_id(("folder", &b.path));
+    egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false).show_header(ui, line).body(|ui| for k in b.kids.values() { branch(ui, k, cur, pick) });
+}
 /// Живут внутри ячеек и тем: открываются на вкладке «Содержимое».
 const HIDDEN_TYPES: &[&[u8; 4]] = &[b"REFR", b"ACHR", b"PGRE", b"PMIS", b"PARW", b"PBEA", b"PFLA", b"PCON", b"PBAR", b"PHZD", b"LAND", b"NAVM", b"NAVI", b"INFO"];
 
@@ -176,6 +204,11 @@ pub struct Editor {
     sort: (usize, bool),
     pub view: Vec<u32>,
     view_key: Option<ViewKey>,
+    /// Выбранная папка типа: строчными буквами, части через `\`.
+    folder: Option<String>,
+    folders: HashMap<Sig, (u64, fk_core::folders::Folders)>,
+    /// Показывать только записи активного плагина: «Show edited forms only» в CK.
+    pub edited: bool,
     cells: HashMap<Key, Vec<Cell>>,
     cells_rev: (Scope, u64),
     counts: (u64, HashMap<Sig, usize>),
@@ -203,15 +236,21 @@ pub struct Editor {
     pub screens: screen::Screens,
     pub skies: skies::Skies,
     pub general: options::General,
+    /// Цвета и видимость видов записей.
+    pub kinds: kinds::Kinds,
     cmp_cache: Option<(Key, u64, Vec<(String, Vec<Option<String>>)>, bool)>,
     cmp_diff: bool,
     pub picker: Option<Picker>,
+    pub files: files::Files,
+    pub cards: cards::Cards,
+    /// Скопированные элементы списков.
+    pub clips: Vec<fk_core::clip::Clip>,
     pub procs: proctree::ProcTree,
     ref_picker: Option<refs::RefPicker>,
     names: refs::Names,
     create: Option<Create>,
     bulk: Option<BulkDlg>,
-    script: Option<ScriptDlg>,
+    pub script: Option<ScriptDlg>,
     pub manager: manager::Manager,
     pub alias_uses: Option<manager::AliasUses>,
     lib: Option<Arc<Library>>,
@@ -220,7 +259,7 @@ pub struct Editor {
     ask: Option<Ask>,
     pub qw: quest::QuestWin,
     pub code: code::Code,
-    story: story::Story,
+    story: boughs::Boughs,
     decs: (u64, HashMap<Key, Cached>),
     nested: Option<(Key, u64, String, Vec<(Key, String)>)>,
     nested_q: String,
@@ -228,6 +267,10 @@ pub struct Editor {
     /// Смена ObjectID: запись, введённый номер, ошибка.
     renum: Option<(Key, String, Option<String>)>,
     confirm: Option<Confirm>,
+    /// Поле, в котором только что набирали путь к модели.
+    typed_model: Option<(Key, String)>,
+    /// Что удаляется, на какую ревизию посчитано, сколько своих и всего, и кто на это ссылается.
+    losing: Option<(Vec<Key>, u64, usize, usize, Vec<(Key, Key)>)>,
     help: bool,
     pub options: bool,
     pub copies: copies::Copies,
@@ -266,11 +309,12 @@ impl Editor {
         let msg = (!s.warnings.is_empty()).then(|| (s.warnings.join("; "), true, Instant::now()));
         let mut e = Editor {
             dock: Default::default(), preview: Default::default(), world: Default::default(), cells_view: Default::default(), palette: Default::default(), work: Default::default(), lang: "russian".into(), show: None,
-            s, query: String::new(), scope: Scope::Cat(t!("Предметы")), sort: (0, false), view: vec![], view_key: None,
+            s, query: String::new(), scope: Scope::Cat(CATS[0]), sort: (0, false), view: vec![], view_key: None, folder: None, folders: HashMap::new(), edited: false,
             cells: HashMap::new(), cells_rev: (Scope::All, 0), counts: (u64::MAX, HashMap::new()), sel: HashSet::new(), anchor: 0, current: None,
             back: vec![], fwd: vec![], scroll_to: None, tab: Tab::Fields, show_empty: false, field_filter: String::new(),
-            refs: RefState::Building(rx), ref_cache: None, loot: Default::default(), deeds: None, pile: None, checks: Default::default(), keymap: keys::Keys::load(), maps: Default::default(), wide: Default::default(), stars: Default::default(), boughs: Default::default(), basics: Default::default(), screens: Default::default(), skies: Default::default(), general: Default::default(), cmp_cache: None, cmp_diff: true, picker: None, procs: Default::default(), ref_picker: None, names: Default::default(), create: None, bulk: None, renum: None, script: None, manager: Default::default(), alias_uses: None, lib: None, lib_rx: None, mode: Mode::Table, ask: None, qw: Default::default(), code: Default::default(), story: Default::default(), decs: (0, HashMap::new()), nested: None, nested_q: String::new(), meta: None,
-            confirm: None, help: false, options: false, copies: Default::default(), pack: Default::default(), faces: Default::default(), lod: Default::default(), voice: Default::default(), texts: Default::default(), audio: None, sounds: Default::default(), issues: None, msg, focus_search: false, last_edit: Instant::now(), quit: false, leave: false, form_width: 0.0,
+            kinds: kinds::Kinds::load(),
+            files: Default::default(), cards: Default::default(), clips: vec![], refs: RefState::Building(rx), ref_cache: None, loot: Default::default(), deeds: None, pile: None, checks: Default::default(), keymap: keys::Keys::load(), maps: Default::default(), wide: Default::default(), stars: Default::default(), boughs: Default::default(), basics: Default::default(), screens: Default::default(), skies: Default::default(), general: Default::default(), cmp_cache: None, cmp_diff: true, picker: None, procs: Default::default(), ref_picker: None, names: Default::default(), create: None, bulk: None, renum: None, script: None, manager: Default::default(), alias_uses: None, lib: None, lib_rx: None, mode: Mode::Table, ask: None, qw: Default::default(), code: Default::default(), story: Default::default(), decs: (0, HashMap::new()), nested: None, nested_q: String::new(), meta: None,
+            confirm: None, typed_model: None, losing: None, help: false, options: false, copies: Default::default(), pack: Default::default(), faces: Default::default(), lod: Default::default(), voice: Default::default(), texts: Default::default(), audio: None, sounds: Default::default(), issues: None, msg, focus_search: false, last_edit: Instant::now(), quit: false, leave: false, form_width: 0.0,
         };
         e.s.rules = options::load();
         e.world.handling = drive::Handling::load();
@@ -348,6 +392,10 @@ impl Editor {
                 self.scope = Scope::Sig(sig);
                 self.query.clear();
             }
+            // Папка и «только изменённые» не должны прятать запись, к которой перешли.
+            let lost = self.folder.as_ref().is_some_and(|f| !self.s.folder(k).is_some_and(|x| { let x = x.to_lowercase(); x == *f || x.starts_with(&format!("{f}\\")) }));
+            if lost || !shown { self.folder = None }
+            if self.edited && !self.s.active.records.contains_key(&k) { self.edited = false }
         }
         self.show = Some(k);
         self.refresh_view();
@@ -704,6 +752,12 @@ impl Editor {
                 if item(ui, true, t!("Карта высот…"), "") { self.open_relief() }
                 for p in wide::Page::ALL { if item(ui, true, &format!("{}…", p.title()), "") { self.open_wide(p) } }
                 if item(ui, true, t!("Дальняя земля (LOD)…"), "") { self.open_lod() }
+                ui.separator();
+                let r = ui.button(t!("Пересобрать списки локаций")).on_hover_text(t!("При сохранении списки обновляются только там, где что-то меняли. Здесь — у всего активного плагина: пригодится модам, сделанным раньше"));
+                if r.clicked() {
+                    let r = self.s.tend_locations(true);
+                    self.done(r, |n| Some(if *n == 0 { t!("Списки локаций уже в порядке").into() } else { tf!("Списки локаций пересобраны, изменено записей: {n}") }));
+                }
             });
             ui.menu_button(t!("Игра"), |ui| {
                 if item(ui, true, t!("Навыки и перки…"), "") { self.open_stars(None) }
@@ -770,20 +824,30 @@ impl Editor {
             }
             self.counts = (self.s.revision, m);
         }
-        let mut pick = None;
+        let mut pick: Option<Scope> = None;
+        let mut inside: Option<String> = None;
+        let mut look = self.kinds.clone();
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(4.0);
-            let line = |ui: &mut Ui, on: bool, t: RichText, n: usize| {
-                let r = ui.add(egui::Button::selectable(on, t).right_text(RichText::new(n.to_string()).weak()).min_size([ui.available_width(), 20.0].into()));
+            let row = |ui: &mut Ui, on: bool, t: RichText, n: usize| ui.add(egui::Button::selectable(on, t).right_text(RichText::new(n.to_string()).weak()).min_size([ui.available_width(), 20.0].into()));
+            let line = |ui: &mut Ui, on: bool, t: RichText, n: usize| row(ui, on, t, n).clicked();
+            // Правая кнопка: свой цвет и видимость этого вида.
+            let mut menu = |r: egui::Response, d: &'static RecordDef| {
+                r.context_menu(|ui| {
+                    if ui.button(t!("Скрыть этот вид")).clicked() { let k = look.of(d.sig); look.set(d.sig, kinds::Kind { hidden: true, ..k }); ui.close() }
+                    if ui.button(t!("Цвета и видимость…")).clicked() { look.open = true; ui.close() }
+                });
                 r.clicked()
             };
+            let paint = |s: Sig, t: RichText| match self.kinds.color(s) { Some(c) => t.color(c), None => t };
             let c = &self.counts.1;
             if line(ui, self.scope == Scope::All, RichText::new(t!("Все записи")).strong(), c.values().sum()) {
                 pick = Some(Scope::All);
             }
             for (ci, cat) in CATS.iter().enumerate() {
                 ui.add_space(4.0);
-                let defs = || schema().records.iter().filter(move |r| r.category == *cat && !HIDDEN_TYPES.contains(&&r.sig));
+                let defs = || schema().records.iter().filter(|r| r.category == *cat && !HIDDEN_TYPES.contains(&&r.sig) && !self.kinds.of(r.sig).hidden);
+                if defs().next().is_none() { continue }
                 let n: usize = defs().map(|r| c.get(&r.sig).copied().unwrap_or(0)).sum();
                 let id = ui.make_persistent_id(("cat", cat));
                 egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, ci < 3)
@@ -795,10 +859,26 @@ impl Editor {
                     .body_unindented(|ui| {
                         for r in defs() {
                             let n = c.get(&r.sig).copied().unwrap_or(0);
-                            let t = RichText::new(format!("      {}", r.label));
-                            if line(ui, self.scope == Scope::Sig(r.sig), if n == 0 { t.weak() } else { t }, n) {
-                                pick = Some(Scope::Sig(r.sig));
+                            let on = self.scope == Scope::Sig(r.sig) && self.folder.is_none();
+                            if n == 0 || !fk_core::folders::grouped(r.sig) {
+                                let t = paint(r.sig, RichText::new(format!("      {}", r.label)));
+                                let x = row(ui, on, if n == 0 { t.weak() } else { t }, n);
+                                if menu(x, r) { pick = Some(Scope::Sig(r.sig)) }
+                                continue;
                             }
+                            // Внутри типа — папки, как в Object Window. Читаются, когда их раскрывают.
+                            let id = ui.make_persistent_id(("folders", r.sig));
+                            let st = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+                            if st.is_open() && self.folders.get(&r.sig).is_none_or(|f| f.0 != self.s.revision) {
+                                let f = self.s.folders(r.sig, self.folders.get(&r.sig).map(|f| &f.1));
+                                self.folders.insert(r.sig, (self.s.revision, f));
+                            }
+                            st.show_header(ui, |ui| { let x = row(ui, on, paint(r.sig, RichText::new(&*r.label)), n); if menu(x, r) { pick = Some(Scope::Sig(r.sig)) } }).body(|ui| {
+                                let Some((_, f)) = self.folders.get(&r.sig) else { return };
+                                let cur = self.folder.as_deref().filter(|_| self.scope == Scope::Sig(r.sig));
+                                for b in f.root.kids.values() { branch(ui, b, cur, &mut |p| { pick = Some(Scope::Sig(r.sig)); inside = Some(p) }) }
+                                if f.root.kids.is_empty() { ui.weak(t!("папок нет")); }
+                            });
                         }
                     });
             }
@@ -818,8 +898,10 @@ impl Editor {
                 });
             }
         });
+        if look != self.kinds { self.set_kinds(look) }
         if let Some(p) = pick {
             self.scope = p;
+            self.folder = inside;
             if self.sort.0 >= 4 {
                 self.sort = (0, false);
             }
@@ -828,16 +910,21 @@ impl Editor {
     }
 
     fn table(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let r = ui.add(egui::TextEdit::singleline(&mut self.query).id(egui::Id::unique("search")).hint_text(t!("Поиск: слова, damage>=10, kw:sword, mod:имя, is:edited")).desired_width(ui.available_width() - 60.0));
+        // Справа налево: поле поиска занимает то, что осталось от галочки и крестика.
+        ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.checkbox(&mut self.edited, t!("только изменённые")).on_hover_text(t!("Записи активного плагина: новые и изменённые. В CK: Show edited forms only"));
+            if ui.button("✕").on_hover_text(t!("Очистить поиск")).clicked() {
+                self.query.clear();
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.query).id(egui::Id::unique("search")).hint_text(t!("Поиск: слова, damage>=10, kw:sword, mod:имя, is:edited")).desired_width(ui.available_width()));
             r.on_hover_text(t!("Слова ищутся в EditorID, имени и FormID.\ntype:WEAP или тип:оружие — тип записи\ndamage>=10, вес<5, race=nord — значение поля\nkw:silver — ключевое слово\nmod:Dawnguard — плагин\nis:edited, is:new, is:conflict\n-слово — исключить\n\"два слова\" — точная фраза"));
             if std::mem::take(&mut self.focus_search) {
                 ui.memory_mut(|m| m.request_focus(egui::Id::unique("search")));
             }
-            if ui.button("✕").on_hover_text(t!("Очистить поиск")).clicked() {
-                self.query.clear();
-            }
-        });
+        }));
+        if let Some(f) = self.folder.clone() {
+            if ui.button(format!("📁 {f} ✕")).on_hover_text(t!("Показать весь тип, а не одну папку")).clicked() { self.folder = None }
+        }
         let cols = self.cols();
         // Порядок столбцов: свойства типа сразу после имени. Номера: 0–4 общие, 5+ — свойства.
         let mut heads: Vec<(usize, &str, f32)> = vec![(0, "EditorID", 190.0), (1, t!("Имя"), 180.0)];
@@ -853,7 +940,8 @@ impl Editor {
             for (_, _, w) in &heads {
                 t = t.column(Column::initial(*w).at_least(30.0).clip(true));
             }
-            if let Some(r) = self.scroll_to.take() {
+            // Список ещё пуст — подождать: egui_extras в пустой таблице считает строку номер −1 и уходит в самый низ.
+            if let Some(r) = self.scroll_to.take_if(|_| !self.view.is_empty()) {
                 t = t.scroll_to_row(r, Some(egui::Align::Center));
             }
             t.header(22.0, |mut h| {
@@ -890,7 +978,7 @@ impl Editor {
                             1 => RichText::new(&*r.name),
                             2 => RichText::new(self.s.form_id(k)).monospace().weak(),
                             3 => RichText::new(&self.s.plugin(r.plugin).name).weak(),
-                            4 => RichText::new(sig_str(r.sig)).monospace().weak(),
+                            4 => { let t = RichText::new(sig_str(r.sig)).monospace(); match self.kinds.color(r.sig) { Some(c) => t.color(c), None => t.weak() } }
                             c => RichText::new(cells.as_ref().map_or("", |x| x[c - 5].text())),
                         });
                     }
@@ -1071,7 +1159,7 @@ impl Editor {
                     egui::ScrollArea::vertical().id_salt(k).auto_shrink(false).show(ui, |ui| {
                         let names = self.extras(ui, k, h.sig);
                         ui.add_enabled_ui(editable, |ui| {
-                            let mut f = Form { s: &self.s, plugin: p, show_empty: self.show_empty && editable, filter: &self.field_filter, acts: vec![], fixed: false, names };
+                            let mut f = Form { s: &self.s, plugin: p, show_empty: self.show_empty && editable, filter: &self.field_filter, acts: vec![], fixed: false, room: false, names, sig: h.sig, key: k, lib: self.lib.as_deref(), files: &self.files, clips: &self.clips, len: 0 };
                             f.show(ui, d);
                             acts.extend(f.acts);
                             ui.add_space(30.0);
@@ -1095,6 +1183,10 @@ impl Editor {
                         [EOp::Remove(p)] => p.strip_prefix("Phases[").and_then(|p| p.strip_suffix(']')).and_then(|p| p.parse::<usize>().ok()),
                         _ => None,
                     };
+                    // Набранный путь к модели: её данные заполнятся, когда ввод закончится.
+                    if let [EOp::Set(p, EVal::Val(tree::Val::Str(_)))] = &o[..] {
+                        if self.s.sig_of(k).and_then(|s| files::place(s, p)).is_some_and(|x| x == files::MODEL) { self.typed_model = Some((k, p.clone())) }
+                    }
                     let r = match phase {
                         Some(i) if self.s.sig_of(k) == Some(*b"SCEN") => self.s.remove_phase(k, i),
                         _ => self.s.edit(k, &o),
@@ -1109,16 +1201,35 @@ impl Editor {
                     _ => self.say(t!("Список скриптов ещё читается, повторите через пару секунд"), false),
                 },
                 Act::Prop(p, name, have) => match &self.lib {
-                    Some(l) => self.script = Some(ScriptDlg::prop(k, p, name, have, l)),
+                    Some(l) => self.script = Some(ScriptDlg::prop(k, p, name, have, l, self.s.active_name())),
                     _ => self.say(t!("Список скриптов ещё читается, повторите через пару секунд"), false),
                 },
                 Act::Source(n) => self.open_script(&n, None),
+                Act::Give(at, p) => {
+                    let r = self.s.give_prop(k, &at, &p.name, p.code(), &p.init);
+                    self.done(r, |_| None);
+                }
                 Act::Fill => self.fill_scripts(k),
                 Act::Listen(p) => self.listen(&p),
-                Act::Hear(k) => match self.heard(k).first() {
-                    Some(p) => self.listen(&p.clone()),
-                    None => self.say(t!("У этой записи нет звукового файла"), false),
-                },
+                Act::Hear(k) => self.audition(k, None),
+                Act::File(p, now) => self.choose_file(k, &p, &now),
+                Act::Thumb(p) => self.want_thumb(&p),
+                Act::Copy(p) => self.copy_items(k, &[p]),
+                Act::CopyAll(list) => {
+                    let n = self.s.decode_winner(k).ok().and_then(|(_, d)| tree::find(&d.nodes, &list).map(|n| n.children.len())).unwrap_or(0);
+                    self.copy_items(k, &(0..n).map(|i| format!("{list}[{i}]")).collect::<Vec<_>>());
+                }
+                Act::Twin(p) => {
+                    let (list, i) = p.strip_suffix(']').and_then(|p| p.rsplit_once('[')).map(|(l, i)| (l.to_string(), i.parse::<usize>().unwrap_or(0))).unwrap_or_default();
+                    let loose = self.s.sig_of(k).is_some_and(|s| fk_core::clip::loose(s, &list));
+                    let r = if loose { self.s.lift(k, &p).and_then(|c| self.s.lay(k, &list, i + 1, &[c])) } else { self.s.twin_part(k, &list, i).map(|_| ()) };
+                    self.done(r, |_| None);
+                }
+                Act::Paste(list, at) => {
+                    let c = self.clips.clone();
+                    let r = self.s.lay(k, &list, at, &c);
+                    self.done(r, |_| Some(tf!("Вставлено: {}", c.len())));
+                }
                 Act::Pick { path, sigs, add } => {
                     let t = match add {
                         Some((l, i, tail)) => Target::List(k, l, i, tail),
@@ -1130,6 +1241,11 @@ impl Editor {
         }
     }
 
+    /// Запомнить элементы списка, чтобы вставить их в эту же запись или в другую.
+    fn copy_items(&mut self, k: Key, paths: &[String]) {
+        let r = paths.iter().map(|p| self.s.lift(k, p)).collect::<anyhow::Result<Vec<_>>>();
+        if let Some(c) = self.done(r, |c| Some(tf!("Скопировано: {}. Вставить — кнопкой у такого же списка этой или другой записи", c.len()))) { self.clips = c }
+    }
     /// То, чего нет в самих полях: переход в окно квеста, шаблон пакета, код фрагментов.
     fn extras(&mut self, ui: &mut Ui, k: Key, sig: Sig) -> Vec<String> {
         use fk_core::fragments::Slot;
@@ -1148,6 +1264,7 @@ impl Editor {
         if sig == *b"BPTD" {
             self.bones_card(ui, k);
         }
+        self.cards(ui, k, sig);
         // Записи, у которых есть своё окно с картинкой.
         let window = match &sig { b"AVIF" => t!("Показать дерево перков"), b"IDLE" => t!("Показать в дереве анимаций"), b"CPTH" => t!("Показать в дереве путей камеры"), b"DOBJ" => t!("Показать таблицей"), b"WTHR" => t!("Показать таблицей по времени суток"), b"IMAD" => t!("Показать на шкале времени"), _ => "" };
         if !window.is_empty() && ui.button(window).clicked() {
@@ -1172,6 +1289,7 @@ impl Editor {
             if sig == *b"INFO" && self.mode != Mode::Voice && ui.button(t!("Озвучка")).on_hover_text(t!("Голоса и файлы этой реплики: прослушать, записать, создать губы")).clicked() {
                 self.open_voice(Some(k));
             }
+            self.send_menu(ui, k, sig);
             if sig == *b"PACK" {
                 let t = self.s.form_of(k, "Counter.PackageTemplate");
                 ui.label(tf!("Шаблон: {}", t.and_then(|t| self.s.row(t)).map_or(t!("не задан").into(), |r| r.edid.to_string())));
@@ -1368,6 +1486,10 @@ impl Editor {
             let n = |s| v.iter().filter(|i| i.sev == s).count();
             ui.strong(tf!("Проверка: ошибок {}, предупреждений {}, сведений {}", n(Severity::Error), n(Severity::Warn), n(Severity::Info)));
             again = ui.small_button(t!("Проверить снова")).clicked();
+            if !v.is_empty() && ui.small_button(t!("Копировать список")).on_hover_text(t!("С табуляцией: вставляется в Excel")).clicked() {
+                let row = |i: &Issue| { let s = match i.sev { Severity::Error => t!("Ошибка"), Severity::Warn => t!("Внимание"), Severity::Info => t!("Сведения") }; format!("{s}\t{}\t{}", i.key.map_or(String::new(), |k| self.s.describe(k)), i.text.replace(['\t', '\n', '\r'], " ")) };
+                ui.ctx().copy_text(v.iter().map(row).collect::<Vec<_>>().join("\r\n"));
+            }
         });
         if v.is_empty() {
             ui.colored_label(OKC, t!("Замечаний нет."));
@@ -1421,13 +1543,13 @@ impl Editor {
         };
         let script = matches!(a.kind, AskKind::Script);
         let (mut open, mut go) = (true, false);
-        egui::Window::new(title).id(egui::Id::unique("ask")).open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+        crate::windows::window(ctx, title, egui::Id::unique("ask"), &mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
             egui::Grid::new("ask").num_columns(2).show(ui, |ui| {
                 ui.label(if script { t!("Имя:") } else { "EditorID:" });
                 let r = named(ui.add(egui::TextEdit::singleline(&mut a.text).desired_width(300.0)), if script { t!("Имя") } else { "EditorID" });
                 go = r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter));
                 if std::mem::take(&mut a.focus) {
-                    r.request_focus();
+                    begin(ui, &r, &a.text);
                 }
                 ui.end_row();
                 if script {
@@ -1468,7 +1590,7 @@ impl Editor {
                 Some(k)
             }),
             AskKind::Package(q) => self.s.new_package(q, &name).map(Some),
-            AskKind::Story(s, p) => self.s.new_story_node(s, &name, p).map(Some),
+            AskKind::Story(s, p) => self.s.new_story_node(s, &name, p).map(|k| { self.story.point(k); Some(k) }),
             AskKind::Cell(from) => match from { None => self.s.create_cell(&name), Some(c) => self.s.copy_cell(c, &name) }.map(|k| {
                 self.open_cell(k, None);
                 Some(k)
@@ -1534,10 +1656,22 @@ impl Editor {
             }
         }
         if let Some(mut p) = self.picker.take() {
-            match p.ui(ctx, &self.s) {
+            if p.about.is_none() { p.about = self.current.or(self.qw.key) }
+            // Окно «Select Idle» CK: выбираемое сразу видно, здесь — для записей любого вида.
+            let out = p.ui(ctx, &self.s);
+            self.preview.peek = if out.is_none() { p.looking(&self.s) } else { None };
+            match out {
                 None => self.picker = Some(p),
                 Some(None) => {}
-                Some(Some(f)) => self.picked(p.target, f),
+                Some(Some(k)) => match p.target {
+                    // Отмечено несколько: все сразу и одной отменой.
+                    Target::List(at, list, i, tail) if !p.more.is_empty() => {
+                        let ops: Vec<EOp> = p.more.iter().enumerate().flat_map(|(n, f)| [EOp::Add(list.clone()), EOp::Set(format!("{list}[{}]{tail}", i + n), EVal::Form(Some(*f)))]).collect();
+                        let r = self.s.edit(at, &ops);
+                        self.done(r, |_| Some(tf!("Добавлено: {}", p.more.len())));
+                    }
+                    t => self.picked(t, k),
+                },
             }
         }
         if self.picker.as_ref().is_some_and(|p| p.world) {
@@ -1557,7 +1691,7 @@ impl Editor {
         }
         if let Some((k, mut t, mut err)) = self.renum.take() {
             let (mut open, mut ok) = (true, false);
-            egui::Window::new(t!("Изменить ObjectID")).open(&mut open).collapsible(false).resizable(false).default_width(420.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+            crate::windows::window(ctx, t!("Изменить ObjectID"), egui::Id::unique("renum"), &mut open).collapsible(false).resizable(false).default_width(420.0).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
                 ui.label(self.s.describe(k));
                 ui.horizontal(|ui| {
                     ui.label(t!("Новый номер (hex):"));
@@ -1603,17 +1737,21 @@ impl Editor {
                     let r = self.s.edit(k, &[EOp::AddScript(d.path.clone(), n)]);
                     self.done(r, |_| Some(t!("Скрипт добавлен").into()));
                 }
-                Some(ScriptAct::Prop(n, t)) => {
-                    let r = self.s.edit(k, &[EOp::AddProp(d.path.clone(), n, t)]);
+                Some(ScriptAct::Prop(n, t, init)) => {
+                    let r = self.s.give_prop(k, &d.path, &n, t, &init);
                     self.done(r, |_| Some(t!("Свойство добавлено").into()));
                 }
+                Some(ScriptAct::New(p)) => match self.new_prop(k, &d, &p) {
+                    Ok(()) => self.say(tf!("Свойство {} добавлено в скрипт и в запись", p.name), false),
+                    Err(e) => { d.note = Some(format!("{e:#}")); self.script = Some(d) }
+                },
             }
         }
         if let Some(mut c) = self.create.take() {
             let copy = self.bound().aside(Cmd::Duplicate);
             let mut open = true;
             let mut go = false;
-            egui::Window::new(t!("Новая запись")).open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+            crate::windows::window(ctx, t!("Новая запись"), egui::Id::unique("new record"), &mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
                 egui::Grid::new("cr").num_columns(2).show(ui, |ui| {
                     ui.label(t!("Тип:"));
                     let r = egui::ComboBox::from_id_salt("ct").width(260.0).height(400.0).selected_text(schema().get(c.sig).map_or("", |d| d.label)).show_ui(ui, |ui| {
@@ -1626,7 +1764,7 @@ impl Editor {
                     ui.label("EditorID:");
                     let r = ui.add(egui::TextEdit::singleline(&mut c.edid).desired_width(260.0).hint_text(t!("например, MyModSteelSword")));
                     if std::mem::take(&mut c.focus) {
-                        r.request_focus();
+                        begin(ui, &r, &c.edid);
                     }
                     go = r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter));
                     ui.end_row();
@@ -1685,7 +1823,7 @@ impl Editor {
         }
         if let Some(mut m) = self.meta.take() {
             let (mut open, mut ok) = (true, false);
-            egui::Window::new(t!("Свойства плагина")).open(&mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
+            crate::windows::window(ctx, t!("Свойства плагина"), egui::Id::unique("plugin props"), &mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
                 egui::Grid::new("mt").num_columns(2).show(ui, |ui| {
                     ui.label(t!("Автор:"));
                     named(ui.add(egui::TextEdit::singleline(&mut m.author).desired_width(360.0)), t!("Автор"));
@@ -1719,29 +1857,43 @@ impl Editor {
         }
         if let Some(c) = self.confirm.take() {
             let n = self.s.active_name().to_string();
+            let mut users: Vec<(Key, Key)> = vec![];
             let (title, text, yes, save) = match &c {
                 Confirm::Overwrite => (t!("Файл изменён снаружи"), tf!("{n} изменила другая программа после открытия. Перезаписать её версию? Копия сохранится в папке backups."), t!("Перезаписать"), false),
                 Confirm::Close => (t!("Есть несохранённые правки"), tf!("Сохранить изменения в {n}?"), t!("Выйти без сохранения"), true),
                 Confirm::CloseDoc(n) => (t!("Скрипт не сохранён"), tf!("Закрыть {n}.psc и потерять правки?"), t!("Закрыть без сохранения"), false),
                 Confirm::Back => (t!("Есть несохранённые правки"), tf!("Сохранить изменения в {n}?"), t!("Не сохранять"), true),
                 Confirm::Remove(k) => {
-                    // Вместе с темой уходят её реплики, с ячейкой — объекты.
-                    let all = self.s.with_nested(k);
-                    let own = all.iter().filter(|k| key_plugin(**k) == self.s.active.idx).count();
-                    let used = k.iter().take(200).filter(|k| key_plugin(**k) == self.s.active.idx && self.s.active_refs(**k).iter().any(|r| !self.sel.contains(r))).count();
-                    let mut t = tf!("Новых записей будет удалено: {own}. Изменённых вернётся к оригиналу: {}.", all.len() - own);
-                    if used > 0 {
-                        t += &tf!("\nНа удаляемые записи ({used}) ссылаются другие — эти ссылки станут битыми.");
+                    if self.losing.as_ref().is_none_or(|l| l.0 != *k || l.1 != self.s.revision) {
+                        // Вместе с темой уходят её реплики, с ячейкой — объекты.
+                        let all = self.s.with_nested(k);
+                        let own: rustc_hash::FxHashSet<Key> = all.iter().copied().filter(|k| key_plugin(*k) == self.s.active.idx).collect();
+                        let gone: rustc_hash::FxHashSet<Key> = all.iter().copied().collect();
+                        let users = self.s.active_users(&own).into_iter().filter(|u| !gone.contains(&u.0)).collect();
+                        self.losing = Some((k.clone(), self.s.revision, own.len(), all.len(), users));
                     }
+                    let (_, _, own, all, u) = self.losing.as_ref().unwrap();
+                    let mut t = tf!("Новых записей будет удалено: {own}. Изменённых вернётся к оригиналу: {}.", all - own);
+                    if !u.is_empty() {
+                        t += &tf!("\nНа удаляемое ссылаются другие записи: {}. Эти ссылки станут битыми.", u.len());
+                    }
+                    users = u.clone();
                     (t!("Удалить из плагина?"), t, t!("Удалить"), false)
                 }
             };
-            let mut ans = None;
+            let (mut ans, mut look) = (None, None);
             egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
                 ui.set_max_width(440.0);
                 ui.heading(title);
                 ui.add_space(6.0);
                 ui.label(text);
+                // Кто пользуется удаляемым: щелчок ведёт к этой записи, удаление при этом отменяется.
+                if !users.is_empty() {
+                    egui::ScrollArea::vertical().id_salt("users of the lost").max_height(180.0).show_rows(ui, 18.0, users.len(), |ui, r| for (who, what) in &users[r] {
+                        let t = format!("{} → {}", self.s.describe(*who), self.s.row(*what).map_or_else(|| self.s.describe(*what), |r| r.edid.to_string()));
+                        if ui.add(egui::Link::new(t)).on_hover_text(t!("Открыть эту запись, ничего не удаляя")).clicked() { look = Some(*who) }
+                    });
+                }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     if save && ui.button(t!("Сохранить")).clicked() {
@@ -1755,6 +1907,7 @@ impl Editor {
                     }
                 });
             });
+            if let Some(k) = look { self.goto(k); ans = Some(0) }
             match (ans, c) {
                 (None, c) => self.confirm = Some(c),
                 (Some(0), _) => self.work.after = None,
@@ -1792,6 +1945,10 @@ impl Editor {
                 }
             }
         }
+        self.fit_typed(ctx);
+        self.uses_window(ctx);
+        self.kinds_window(ctx);
+        self.files_window(ctx);
         self.options_window(ctx);
         self.keys_window(ctx);
         self.checks_window(ctx);
@@ -1811,7 +1968,7 @@ impl Editor {
         self.lod_window(ctx);
         if self.help {
             let own = self.keymap.changed(self.world.handling.keys);
-            egui::Window::new(t!("Справка")).open(&mut self.help).collapsible(false).default_width(560.0).show(ctx, |ui| {
+            crate::windows::window(ctx, t!("Справка"), egui::Id::unique("help"), &mut self.help).default_pos(below_menu(ctx)).collapsible(false).default_width(560.0).show(ctx, |ui| {
                 for (h, t) in [
                     (t!("Как это работает"), t!("Исходные файлы не меняются: правка любой записи создаёт её копию в активном плагине. Нужные мастер-файлы добавляются сами. Перед каждым сохранением прежняя версия плагина копируется в папку backups.")),
                     (t!("Цвета"), t!("Зелёный — новая запись активного плагина, жёлтый — изменённая чужая.")),

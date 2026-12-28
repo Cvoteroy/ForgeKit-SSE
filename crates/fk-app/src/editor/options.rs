@@ -97,7 +97,7 @@ impl Editor {
         let r = &mut self.s.rules;
         let mut hand = self.world.handling.clone();
         let mut general = self.general.clone();
-        egui::Window::new(t!("Настройки")).open(&mut self.options).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Настройки"), egui::Id::unique("options"), &mut self.options).default_pos(below_menu(ctx)).collapsible(false).resizable(false).default_width(560.0).show(ctx, |ui| {
             crate::language_box(ui, &mut wish);
             ui.separator();
             // Все настройки сразу не помещаются на небольшом экране.

@@ -1,5 +1,6 @@
 //! Что стоит в открытой ячейке и как это показывать. Файлы моделей здесь не читаются: это дело того, кто рисует.
 use crate::actor::{self, Actor, Swap};
+use crate::dust::Dust;
 use crate::land::{Land, Lands};
 use crate::plugin::{cut, u32at};
 use crate::session::{Key, Session, WORLD_SIGS};
@@ -125,6 +126,8 @@ pub struct Look {
     pub swaps: Vec<Swap>,
     pub actor: Option<Arc<Actor>>,
     pub water: Option<Arc<Water>>,
+    /// Снег или мох сверху.
+    pub dust: Option<Arc<Dust>>,
     pub bulb: Option<Bulb>,
     pub class: Class,
     pub decal: Option<Arc<Decal>>,
@@ -247,7 +250,7 @@ impl Session {
 
     /// Как показывать этот базовый объект.
     pub fn look(&self, k: Key) -> Look {
-        let mut l = Look { id: 0, key: k, sig: *b"NONE", name: self.row(k).map(|r| r.edid.to_string()).unwrap_or_default(), path: String::new(), swaps: vec![], actor: None, water: None, bulb: None, class: Class::Static, decal: None, sign: false, bounds: [[0.0; 3]; 2], breaks: false, rule: Rule::Shape };
+        let mut l = Look { id: 0, key: k, sig: *b"NONE", name: self.row(k).map(|r| r.edid.to_string()).unwrap_or_default(), path: String::new(), swaps: vec![], actor: None, water: None, dust: None, bulb: None, class: Class::Static, decal: None, sign: false, bounds: [[0.0; 3]; 2], breaks: false, rule: Rule::Shape };
         let (mut swapped, mut bulb, mut fade, mut second, mut decal) = (false, None, 1.0, String::new(), None);
         let Some((_, h)) = self.peek(k, &mut |s, d| {
             let text = |d: &[u8]| crate::strings::decode(cut(d));
@@ -340,8 +343,10 @@ impl Session {
                 }
             }
         }
+        if l.sig == *b"STAT" { l.dust = self.dust(k).map(Arc::new) }
         let mut h = rustc_hash::FxHasher::default();
         l.path.to_lowercase().hash(&mut h);
+        if let Some(d) = &l.dust { format!("{d:?}").hash(&mut h) }
         if l.actor.is_some() || l.water.is_some() || !l.swaps.is_empty() {
             format!("{:?}{:?}{:?}", l.actor, l.water, l.swaps).hash(&mut h);
         }

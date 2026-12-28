@@ -3,7 +3,7 @@
 //!
 //! Cover, Flee и LOS описаны в вики CK. Остальные сделаны по смыслу названия: как их считает CK, неизвестно.
 use crate::cover;
-use crate::nav::{flag, height, turn, Draft};
+use crate::nav::{height, turn, Draft};
 use crate::navpath::{Path, Stop, Walker};
 use crate::session::{Key, Session};
 use anyhow::{Context, Result};
@@ -46,11 +46,11 @@ impl Trial {
         match self {
             Trial::Path => t!("Дойдёт ли NPC от начала до конца"),
             Trial::Cover => t!("Ближайшее укрытие, стена которого стоит между NPC и врагом. Укрытия нужно сначала найти: Построить → Найти укрытия"),
-            Trial::Flee => t!("Куда NPC убежит от врага на заданное расстояние, не приближаясь к нему"),
+            Trial::Flee => t!("Куда NPC убежит на заданное расстояние. С врагом — от него и не приближаясь к нему (в CK это Dodge Test), без врага — от своего места (Flee Test)"),
             Trial::Hide => t!("Ближайшее место, которого враг не видит"),
             Trial::Dodge => t!("Есть ли куда отскочить в сторону от врага: влево и вправо"),
-            Trial::Sight => t!("Зелёные треугольники видны из начала, красные — нет"),
-            Trial::Near => t!("Ближайшая к отмеченному месту точка навмеша"),
+            Trial::Sight => t!("Зелёные треугольники видны из начала, красные — нет. Со второй точкой — ещё и путь к ближайшему месту, откуда её видно"),
+            Trial::Near => t!("Ближайшая к отмеченному месту точка навмеша. С NPC — ближайшая из тех, до которых он дойдёт, и путь к ней"),
             Trial::Straight => t!("Можно ли пройти от начала до конца по прямой, не сойдя с навмеша"),
         }
     }
@@ -59,7 +59,7 @@ impl Trial {
         matches!(self, Trial::Hide | Trial::Sight)
     }
     pub fn needs_end(self) -> bool {
-        self != Trial::Near && self != Trial::Sight
+        !matches!(self, Trial::Near | Trial::Sight | Trial::Flee)
     }
 }
 /// Итог пробы.
@@ -106,7 +106,7 @@ struct Flood {
 }
 impl Flood {
     /// Обойти доступное от начала; `price` — во сколько раз дороже идти через это место.
-    fn new(s: &Session, from: Stop, w: Walker, most: f32, price: impl Fn(V3) -> f32) -> Result<Flood> {
+    fn new(s: &Session, from: Stop, w: &Walker, most: f32, price: impl Fn(V3) -> f32) -> Result<Flood> {
         let mut f = Flood { navs: FxHashMap::default(), cost: FxHashMap::default() };
         f.open(s, from.nav).filter(|d| from.tri < d.faces.len()).context(t!("начало пути не на навмеше"))?;
         let mut done: FxHashMap<Face, ()> = FxHashMap::default();
@@ -119,9 +119,9 @@ impl Flood {
             for to in f.near(s, me) {
                 let Some(d) = f.open(s, to.0) else { continue };
                 let Some(x) = d.faces.get(to.1) else { continue };
-                if w.large && x.flags & flag::NO_LARGE != 0 || w.dry && x.flags & flag::WATER != 0 { continue }
+                if !w.enters(x.flags) { continue }
                 let q = d.middle(to.1);
-                let n = c + dist(p, q) * price(q);
+                let n = c + dist(p, q) * price(q) * w.price(q);
                 if n <= most && f.cost.get(&to).is_none_or(|o| n < *o - 0.01) {
                     f.cost.insert(to, n);
                     at.insert(to, q);
@@ -157,28 +157,28 @@ impl Flood {
 impl Session {
     /// Выполнить пробу. `ray` читает столкновения сцены; без него преграды взгляду неизвестны. `far` — расстояние бегства
     /// или поиска.
-    pub fn try_nav(&self, what: Trial, a: Stop, b: Option<Stop>, w: Walker, far: f32, ray: Option<&Ray>) -> Result<Found> {
+    pub fn try_nav(&self, what: Trial, a: Stop, b: Option<Stop>, w: &Walker, far: f32, ray: Option<&Ray>) -> Result<Found> {
         let open: &Ray = &|_, _, _| None;
         let see = ray.unwrap_or(open);
         let foe = || b.context(t!("поставьте вторую точку"));
         match what {
             Trial::Path => {
-                let p = self.find_path(a, foe()?, w)?;
+                let p = self.find_path_under(a, foe()?, w, ray)?;
                 Ok(Found { good: p.whole, path: Some(p), ..Default::default() })
             }
             Trial::Cover => self.try_cover(a, foe()?, w, far),
-            Trial::Flee => self.try_flee(a, foe()?, w, far),
+            Trial::Flee => self.try_flee(a, b, w, far),
             Trial::Hide => self.try_hide(a, foe()?, w, far, see),
             Trial::Dodge => self.try_dodge(a, foe()?, w),
             Trial::Sight => self.try_sight(a, b, w, far, see),
-            Trial::Near => self.try_near(a),
+            Trial::Near => self.try_near(a, b, w, far),
             Trial::Straight => self.try_straight(a, foe()?, w),
         }
     }
-    fn go(&self, a: Stop, to: Stop, w: Walker) -> Option<Path> {
+    fn go(&self, a: Stop, to: Stop, w: &Walker) -> Option<Path> {
         self.find_path(a, to, w).ok()
     }
-    fn try_cover(&self, a: Stop, foe: Stop, w: Walker, far: f32) -> Result<Found> {
+    fn try_cover(&self, a: Stop, foe: Stop, w: &Walker, far: f32) -> Result<Found> {
         let f = Flood::new(self, a, w, far, |_| 1.0)?;
         let mut all: Vec<(f32, Face, V3, V3)> = vec![];
         let mut lines = vec![];
@@ -209,18 +209,24 @@ impl Session {
             None => Found { said: tf!("Укрытий рядом {}, но от этого врага ни одно не закрывает", lines.len()), lines, ..Default::default() },
         })
     }
-    fn try_flee(&self, a: Stop, foe: Stop, w: Walker, far: f32) -> Result<Found> {
+    /// `foe` — от кого бежать; без него NPC просто уходит подальше от своего места.
+    fn try_flee(&self, a: Stop, foe: Option<Stop>, w: &Walker, far: f32) -> Result<Found> {
         // Идти мимо врага тем дороже, чем ближе к нему.
-        let f = Flood::new(self, a, w, far * 12.0, |p| 1.0 + 6.0 * (1.0 - flat(p, foe.at) / 700.0).max(0.0))?;
-        let away = f.cost.iter().filter(|(k, _)| flat(f.middle(**k), foe.at) >= far).min_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(b.0)));
-        let most = f.cost.keys().map(|k| (flat(f.middle(*k), foe.at), *k)).max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let from = foe.unwrap_or(a).at;
+        let f = Flood::new(self, a, w, far * 12.0, |p| if foe.is_none() { 1.0 } else { 1.0 + 6.0 * (1.0 - flat(p, from) / 700.0).max(0.0) })?;
+        let away = f.cost.iter().filter(|(k, _)| flat(f.middle(**k), from) >= far).min_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(b.0)));
+        let most = f.cost.keys().map(|k| (flat(f.middle(*k), from), *k)).max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         Ok(match (away, most) {
-            (Some((k, _)), _) => { let p = self.go(a, f.stop(*k), w); Found { good: true, said: tf!("Убежит: путь {:.0} единиц, от врага {:.0}", p.as_ref().map_or(0.0, |p| p.length), flat(f.middle(*k), foe.at)), path: p, ..Default::default() } }
-            (None, Some((l, k))) => Found { said: tf!("Убежать на {far:.0} некуда: дальше всего от врага {l:.0}"), path: self.go(a, f.stop(k), w), ..Default::default() },
+            (Some((k, _)), _) => {
+                let p = self.go(a, f.stop(*k), w);
+                let (long, off) = (p.as_ref().map_or(0.0, |p| p.length), flat(f.middle(*k), from));
+                Found { good: true, said: if foe.is_some() { tf!("Убежит: путь {long:.0} единиц, от врага {off:.0}") } else { tf!("Уйдёт: путь {long:.0} единиц, от начала {off:.0}") }, path: p, ..Default::default() }
+            }
+            (None, Some((l, k))) => Found { said: if foe.is_some() { tf!("Убежать на {far:.0} некуда: дальше всего от врага {l:.0}") } else { tf!("Уйти на {far:.0} некуда: дальше всего от начала {l:.0}") }, path: self.go(a, f.stop(k), w), ..Default::default() },
             _ => Found { said: t!("Идти некуда").into(), ..Default::default() },
         })
     }
-    fn try_hide(&self, a: Stop, foe: Stop, w: Walker, far: f32, ray: &Ray) -> Result<Found> {
+    fn try_hide(&self, a: Stop, foe: Stop, w: &Walker, far: f32, ray: &Ray) -> Result<Found> {
         let f = Flood::new(self, a, w, far, |_| 1.0)?;
         let mut all: Vec<(&Face, &f32)> = f.cost.iter().collect();
         all.sort_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(b.0)));
@@ -237,7 +243,7 @@ impl Session {
         }
         Ok(Found { said: tf!("Ближе {far:.0} единиц скрыться негде"), faces, ..Default::default() })
     }
-    fn try_dodge(&self, a: Stop, foe: Stop, w: Walker) -> Result<Found> {
+    fn try_dodge(&self, a: Stop, foe: Stop, w: &Walker) -> Result<Found> {
         const LEAP: f32 = 200.0;
         let l = flat(a.at, foe.at).max(1.0);
         let d = [(foe.at[0] - a.at[0]) / l, (foe.at[1] - a.at[1]) / l];
@@ -252,7 +258,7 @@ impl Session {
         }
         Ok(Found { good: !good.is_empty(), said: if good.is_empty() { t!("Отскочить некуда").into() } else { tf!("Отскочит: {}", good.join(", ")) }, lines, ..Default::default() })
     }
-    fn try_sight(&self, a: Stop, b: Option<Stop>, w: Walker, far: f32, ray: &Ray) -> Result<Found> {
+    fn try_sight(&self, a: Stop, b: Option<Stop>, w: &Walker, far: f32, ray: &Ray) -> Result<Found> {
         let f = Flood::new(self, a, w, far, |_| 1.0)?;
         let eyes = over(a.at, EYES);
         let mut keys: Vec<Face> = f.cost.keys().copied().collect();
@@ -260,22 +266,39 @@ impl Session {
         let faces: Vec<([V3; 3], bool)> = keys.iter().map(|k| (f.navs[&k.0].d.corners(k.1), { let m = f.middle(*k); clear(ray, eyes, over(m, EYES)) || clear(ray, eyes, over(m, LOW)) })).collect();
         let n = faces.iter().filter(|x| x.1).count();
         let end = b.map(|b| clear(ray, eyes, over(b.at, EYES)));
-        let said = tf!("Видно треугольников: {n} из {}{}", faces.len(), match end { Some(true) => t!(". Вторая точка видна"), Some(false) => t!(". Вторая точка не видна"), None => "" });
-        Ok(Found { good: end.unwrap_or(n > 0), said, lines: b.map(|b| (eyes, over(b.at, EYES), end == Some(true))).into_iter().collect(), faces, path: None })
+        let mut said = tf!("Видно треугольников: {n} из {}{}", faces.len(), match end { Some(true) => t!(". Вторая точка видна"), Some(false) => t!(". Вторая точка не видна"), None => "" });
+        // Куда подойти, чтобы увидеть вторую точку.
+        let mut path = None;
+        if let (Some(b), Some(false)) = (b, end) {
+            let goal = over(b.at, EYES);
+            let mut near: Vec<(&Face, &f32)> = f.cost.iter().collect();
+            near.sort_by(|a, b| a.1.total_cmp(b.1).then(a.0.cmp(b.0)));
+            path = near.into_iter().find(|(k, _)| clear(ray, over(f.middle(**k), EYES), goal)).and_then(|(k, _)| self.go(a, f.stop(*k), w));
+            said += &path.as_ref().map_or(tf!(". Ближе {far:.0} единиц нет места, откуда её видно"), |p| tf!(". Откуда её видно: путь {:.0} единиц", p.length));
+        }
+        Ok(Found { good: end.map_or(n > 0, |e| e || path.is_some()), said, lines: b.map(|b| (eyes, over(b.at, EYES), end == Some(true))).into_iter().collect(), faces, path })
     }
-    fn try_near(&self, a: Stop) -> Result<Found> {
+    fn try_near(&self, a: Stop, npc: Option<Stop>, w: &Walker, far: f32) -> Result<Found> {
+        // «ClosePoint Test» в CK строит путь NPC к месту рядом с целью: сама цель может стоять там, куда не пройти.
+        if let Some(npc) = npc {
+            let f = Flood::new(self, npc, w, far.max(4.0 * dist(npc.at, a.at)), |_| 1.0)?;
+            let best = f.cost.keys().map(|k| { let p = closest(f.navs[&k.0].d.corners(k.1), a.at); (dist(p, a.at), *k, p) }).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).context(t!("Идти некуда"))?;
+            let path = self.go(npc, Stop { nav: best.1.0, tri: best.1.1, at: best.2 }, w);
+            let long = path.as_ref().map_or(0.0, |p| p.length);
+            return Ok(Found { good: true, said: tf!("NPC подойдёт на {:.0} единиц, путь {long:.0}", best.0), lines: vec![(a.at, best.2, true)], path, faces: vec![] });
+        }
         let (cell, _) = self.parent(a.nav).context(t!("у навмеша нет ячейки"))?;
         let navs: Vec<Key> = self.navs_in(cell).into_iter().chain(self.navs_around(cell)).collect();
         let best = navs.iter().filter_map(|k| { let d = self.draft(*k).ok()?; (0..d.faces.len()).map(|t| { let p = closest(d.corners(t), a.at); (dist(p, a.at), p) }).min_by(|a, b| a.0.total_cmp(&b.0)) }).min_by(|a, b| a.0.total_cmp(&b.0)).context(t!("в ячейке нет навмеша"))?;
         Ok(Found { good: true, said: tf!("До навмеша {:.0} единиц", best.0), lines: vec![(a.at, best.1, true)], ..Default::default() })
     }
-    fn try_straight(&self, a: Stop, b: Stop, w: Walker) -> Result<Found> {
+    fn try_straight(&self, a: Stop, b: Stop, w: &Walker) -> Result<Found> {
         let (end, ok) = self.walk(a, b.at, w)?;
         let all = flat(a.at, b.at);
         Ok(Found { good: ok, said: if ok { tf!("Пройдёт по прямой: {all:.0} единиц") } else { tf!("По прямой пройдёт {:.0} из {all:.0} единиц", flat(a.at, end)) }, lines: if ok { vec![(a.at, end, true)] } else { vec![(a.at, end, true), (end, b.at, false)] }, ..Default::default() })
     }
     /// Идти по прямой, пока под ногами навмеш. Возвращает место, где он кончился, и дошёл ли до конца.
-    fn walk(&self, a: Stop, to: V3, w: Walker) -> Result<(V3, bool)> {
+    fn walk(&self, a: Stop, to: V3, w: &Walker) -> Result<(V3, bool)> {
         let mut f = Flood { navs: FxHashMap::default(), cost: FxHashMap::default() };
         f.open(self, a.nav).filter(|d| a.tri < d.faces.len()).context(t!("начало пути не на навмеше"))?;
         let (mut me, mut at) = ((a.nav, a.tri), a.at);
@@ -302,7 +325,7 @@ impl Session {
             };
             let Some(n) = next else { return Ok((at, false)) };
             let Some(x) = f.open(self, n.0).and_then(|d| d.faces.get(n.1)) else { return Ok((at, false)) };
-            if w.large && x.flags & flag::NO_LARGE != 0 || w.dry && x.flags & flag::WATER != 0 { return Ok((at, false)) }
+            if !w.enters(x.flags) { return Ok((at, false)) }
             me = n;
         }
         Ok((at, false))
@@ -348,7 +371,7 @@ mod tests {
     }
     impl Room {
         fn at(&self, x: f32, y: f32) -> Stop { self.s.stop_at(self.cell, [x, y, 0.0]).unwrap() }
-        fn go(&self, t: Trial, a: Stop, b: Stop, far: f32, ray: Option<&Ray>) -> Found { self.s.try_nav(t, a, Some(b), Walker::default(), far, ray).unwrap() }
+        fn go(&self, t: Trial, a: Stop, b: Stop, far: f32, ray: Option<&Ray>) -> Found { self.s.try_nav(t, a, Some(b), &Walker::default(), far, ray).unwrap() }
     }
     /// Стена вдоль Y на x = 500 от y0 до y1, высотой 200.
     fn wall(y0: f32, y1: f32) -> impl Fn(V3, V3, f32) -> Option<f32> + Sync {
@@ -381,6 +404,34 @@ mod tests {
         assert!(!r.go(Trial::Cover, me, r.at(550.0, 950.0), 2000.0, None).good, "сбоку стена не помогает");
         assert!(!r.go(Trial::Cover, me, foe, 100.0, None).good, "слишком далеко");
     }
+    /// «Set Pathing Test Attributes» из CK: рост, ширина и места, которые обходят.
+    #[test]
+    fn a_body_needs_width_and_height_and_goes_around_bad_places() {
+        use crate::navpath::Avoid;
+        // Пол 10×10 с перегородкой на x от 500 до 600: внизу проход в одну клетку (100), вверху — в три (300).
+        let r = room(&floor(10, &[(5, 1), (5, 2), (5, 3), (5, 4), (5, 5), (5, 6)]));
+        // Концы пути — подальше от стен: телу радиусом 60 в самом углу не поместиться, и это не ошибка.
+        let (a, b) = (r.at(160.0, 140.0), r.at(840.0, 130.0));
+        let go = |w: &Walker, ray: Option<&Ray>| r.s.find_path_under(a, b, w, ray).unwrap();
+        let low = |p: &Path| p.legs[0].iter().all(|p| p[1] < 200.0);
+        let thin = go(&Walker::default(), None);
+        assert!(thin.whole && low(&thin), "точка идёт прямо: {:?}", thin.legs);
+        // Радиус 40 в проход шириной 100 ещё входит, 60 — уже нет: идёт через широкий.
+        let p = go(&Walker { radius: 40.0, ..Default::default() }, None);
+        assert!(p.whole && low(&p));
+        let p = go(&Walker { radius: 60.0, ..Default::default() }, None);
+        assert!(p.whole && !low(&p) && p.length > thin.length + 500.0, "{:?}", p.legs);
+        assert!(!go(&Walker { radius: 160.0, ..Default::default() }, None).whole, "в триста единиц тело шириной 320 не войдёт");
+        // Над нижним проходом балка на высоте 100: человеку мешает, собаке — нет. Без сцены рост не проверить.
+        let beam = |o: V3, d: V3, far: f32| (d[2] > 0.5 && (450.0..=650.0).contains(&o[0]) && o[1] < 150.0 && 100.0 - o[2] <= far && o[2] < 100.0).then(|| 100.0 - o[2]);
+        let tall = Walker { height: 128.0, ..Default::default() };
+        assert!(!low(&go(&tall, Some(&beam))) && low(&go(&tall, None)) && low(&go(&Walker { height: 60.0, ..Default::default() }, Some(&beam))));
+        // Место «обходить» в нижнем проходе: обход выгоден, пока он не длиннее самой помехи.
+        let bad = |cost: f32| Walker { avoid: vec![Avoid { at: [550.0, 50.0, 0.0], radius: 120.0, cost }], ..Default::default() };
+        assert!(low(&go(&bad(1.5), None)) && !low(&go(&bad(50.0), None)));
+        // Обычная проба с этими же размерами отвечает так же.
+        assert!(!r.s.try_nav(Trial::Path, a, Some(b), &Walker { radius: 160.0, ..Default::default() }, 0.0, None).unwrap().good);
+    }
     #[test]
     fn fleeing_keeps_away_from_the_enemy() {
         // Коридор в две клетки с тупиком на западе; враг стоит на пути к выходу.
@@ -402,7 +453,7 @@ mod tests {
         assert!(r.go(Trial::Hide, r.at(450.0, 450.0), foe, 3000.0, Some(&w)).path.is_none(), "уже скрыт");
         assert!(!r.go(Trial::Hide, me, foe, 3000.0, None).good, "без стен скрыться негде");
         let x = r.go(Trial::Sight, r.at(950.0, 500.0), r.at(450.0, 450.0), 3000.0, Some(&w));
-        assert!(!x.good && x.faces.len() == 200 && x.faces.iter().any(|f| f.1) && x.faces.iter().filter(|f| !f.1).all(|f| f.0.iter().any(|p| p[0] < 500.0)));
+        assert!(x.said.contains("не видна") && x.path.is_some() && x.faces.len() == 200 && x.faces.iter().any(|f| f.1) && x.faces.iter().filter(|f| !f.1).all(|f| f.0.iter().any(|p| p[0] < 500.0)));
     }
     #[test]
     fn straight_lines_stop_at_holes() {
@@ -416,8 +467,42 @@ mod tests {
         // У стены отскочить можно только в одну сторону.
         let x = r.go(Trial::Dodge, r.at(500.0, 50.0), r.at(900.0, 50.0), 0.0, None);
         assert!(x.good && x.lines.iter().map(|l| l.2).collect::<Vec<_>>() == [true, false], "{x:?}");
-        let x = r.s.try_nav(Trial::Near, Stop { nav: r.nav, tri: 0, at: [-300.0, 50.0, 40.0] }, None, Walker::default(), 0.0, None).unwrap();
+        let x = r.s.try_nav(Trial::Near, Stop { nav: r.nav, tri: 0, at: [-300.0, 50.0, 40.0] }, None, &Walker::default(), 0.0, None).unwrap();
         assert_eq!(x.lines[0].1, [0.0, 50.0, 0.0]);
+    }
+    /// «Flee Test» в CK — уйти от своего места, «Dodge Test» — от врага: враг для бегства не обязателен.
+    #[test]
+    fn fleeing_without_an_enemy_leaves_the_place() {
+        let r = room(&floor(20, &(0..20).flat_map(|x| (2..20).map(move |y| (x, y))).collect::<Vec<_>>()));
+        let x = r.s.try_nav(Trial::Flee, r.at(850.0, 50.0), None, &Walker::default(), 700.0, None).unwrap();
+        let end = *x.path.as_ref().unwrap().legs[0].last().unwrap();
+        assert!(x.good && (end[0] - 850.0).abs() >= 690.0, "{end:?}");
+        assert!(!Trial::Flee.needs_end() && Trial::Dodge.needs_end());
+    }
+    /// Место за провалом: до самой близкой к нему точки навмеша NPC не дойти, и проба ведёт к другой.
+    #[test]
+    fn the_close_point_is_one_that_can_be_reached() {
+        let r = room(&floor(10, &(0..10).map(|y| (5, y)).collect::<Vec<_>>()));
+        let far = Stop { nav: r.nav, tri: 0, at: [650.0, 450.0, 0.0] };
+        let near = r.s.try_nav(Trial::Near, far, None, &Walker::default(), 0.0, None).unwrap();
+        assert_eq!(near.lines[0].1, far.at, "сам навмеш там есть");
+        let x = r.go(Trial::Near, far, r.at(50.0, 50.0), 0.0, None);
+        assert_eq!(x.lines[0].1, [500.0, 450.0, 0.0]);
+        let end = *x.path.as_ref().unwrap().legs[0].last().unwrap();
+        assert!(x.path.as_ref().unwrap().whole && (end[0] - 500.0).abs() < 1.0 && (end[1] - 450.0).abs() < 1.0, "{end:?}");
+    }
+    /// «LOS Test» в CK строит путь: если цели не видно, проба ведёт туда, откуда её видно.
+    #[test]
+    fn sight_leads_to_a_place_with_a_view() {
+        let r = room(&floor(10, &[]));
+        let w = wall(300.0, 700.0);
+        let (me, foe) = (r.at(450.0, 450.0), r.at(950.0, 500.0));
+        let x = r.go(Trial::Sight, me, foe, 3000.0, Some(&w));
+        let end = *x.path.as_ref().unwrap().legs[0].last().unwrap();
+        assert!(x.good && clear(&w, over(end, EYES), over(foe.at, EYES)), "{end:?}");
+        assert!(r.go(Trial::Sight, r.at(950.0, 100.0), foe, 3000.0, Some(&w)).path.is_none(), "и так видно");
+        // Пол в этой комнате идёт и сквозь стену, поэтому начинаем от неё подальше.
+        assert!(!r.go(Trial::Sight, r.at(150.0, 450.0), foe, 100.0, Some(&w)).good, "ближе ста единиц обзора нет");
     }
     #[test]
     fn the_path_remembers_what_it_looked_at() {

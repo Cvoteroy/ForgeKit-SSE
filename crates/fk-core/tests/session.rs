@@ -226,6 +226,11 @@ fn every_type_can_be_created_and_reloaded() {
     for (k, r) in s.active.records.iter() {
         assert!(!s.decode(*k, s.active.idx).unwrap().2.opaque, "{}", fk_core::sig_str(r.h.sig));
     }
+    // Слоты тела бывают в новом виде или в старом. Оба сразу игра прочла бы по порядку, и пустой старый затёр бы новый.
+    for r in s.active.records.values() {
+        let n = r.subs().unwrap().iter().filter(|x| matches!(&x.sig, b"BOD2" | b"BODT")).count();
+        assert!(n <= 1, "{}: слоты тела записаны дважды", fk_core::sig_str(r.h.sig));
+    }
     // Порядок групп — как у Creation Kit.
     let b = s.build().unwrap();
     let (_, at) = Header::read(&b).unwrap();
@@ -987,8 +992,8 @@ fn package_template_and_story_nodes() {
     let a = s.new_story_node(*b"SMBN", "BranchA", root).unwrap();
     let b = s.new_story_node(*b"SMQN", "NodeB", root).unwrap();
     let c = s.new_story_node(*b"SMQN", "NodeC", a).unwrap();
-    let tr = s.story_tree();
-    assert_eq!((tr[&None].clone(), tr[&Some(root)].clone(), tr[&Some(a)].clone()), (vec![root], vec![a, b], vec![c]));
+    let tr = s.grove(*b"SMEN");
+    assert_eq!((tr.of(None), tr.of(Some(root)), tr.of(Some(a))), (&[root][..], &[a, b][..], &[c][..]));
     assert!(s.new_story_node(*b"SMQN", "Bad", b).is_err());
 }
 
@@ -1478,6 +1483,27 @@ fn template(id: u32, edid: &str) -> Rec {
     rec(b"PACK", id, &subs)
 }
 
+/// Шаг, добавленный в общем списке, а не в дереве: у процедуры не бывает поля ветви, у ветви оно есть всегда.
+#[test]
+fn a_step_added_in_the_plain_list_is_whole() {
+    let t = tempfile::tempdir().unwrap();
+    let mut s = Session::load(t.path(), &[], ActiveSpec::New { name: "New.esp".into(), light: false, version: 1.7 }, "russian").unwrap();
+    let k = s.create(*b"PACK", "Template").unwrap();
+    let set = |p: &str, v: Val| EOp::Set(p.into(), EVal::Val(v));
+    let text = |v: &str| Val::Str(v.into());
+    s.edit(k, &[set("PackData.Type", Val::Int(19)), EOp::Add("ProcedureTree".into())]).unwrap();
+    s.edit(k, &[set("ProcedureTree[0].BranchType", text("Sequence")), set("ProcedureTree[0].Root.BranchCount", Val::Int(1)), EOp::Add("ProcedureTree".into())]).unwrap();
+    s.edit(k, &[set("ProcedureTree[1].BranchType", text("Procedure"))]).unwrap();
+    s.edit(k, &[EOp::Add("ProcedureTree[1].ProcedureType".into()), set("ProcedureTree[1].ProcedureType", text("Sandbox"))]).unwrap();
+    let tree: Vec<String> = s.active.records[&k].subs().unwrap().iter().skip_while(|x| x.sig != *b"XNAM").skip(1).take_while(|x| x.sig != *b"POBA").map(|x| String::from_utf8_lossy(&x.sig).into_owned()).collect();
+    assert_eq!(tree, ["ANAM", "CITC", "PRCB", "ANAM", "CITC", "PNAM", "FNAM"]);
+    assert_eq!(s.steps(k).unwrap().iter().map(|x| (x.deep, x.branch.clone(), x.proc.clone())).collect::<Vec<_>>(), [(0, Some("Sequence".into()), String::new()), (1, None, "Sandbox".into())]);
+    assert_eq!(s.known_procs().len(), 1);
+    // Процедура стала ветвью: поле ветви вернулось.
+    s.edit(k, &[EOp::Remove("ProcedureTree[1].ProcedureType".into()), set("ProcedureTree[1].BranchType", text("Random"))]).unwrap();
+    assert_eq!(s.steps(k).unwrap()[1].branch.as_deref(), Some("Random"));
+}
+
 #[test]
 fn the_procedure_tree_is_rebuilt_step_by_step() {
     use fk_core::procs::Tweak as T;
@@ -1493,14 +1519,22 @@ fn the_procedure_tree_is_rebuilt_step_by_step() {
     let r = s.tweak(k, &T::Branch(Some(0), "Random".into())).unwrap();
     assert_eq!((r, show(&s).as_str()), (3, "Sequence -Travel -Wait -Random"));
     // Новая процедура приносит с собой своё входное значение под новым номером.
-    let p = s.tweak(k, &T::Proc(Some(r), "Travel".into())).unwrap();
+    let p = s.tweak(k, &T::Proc(Some(r), "Travel".into(), false)).unwrap();
     assert_eq!((p, show(&s).as_str()), (4, "Sequence -Travel -Wait -Random --Travel"));
     let (steps, inputs) = (s.steps(k).unwrap(), s.pack_inputs(k));
     assert_eq!((steps[p].inputs.clone(), steps[1].inputs.clone(), inputs.len()), (vec![2], vec![0], 3));
     assert_eq!((inputs[2].name.as_str(), inputs[2].kind.as_str(), inputs[2].public), ("Place to Travel", "Location", true));
+    // «Брать готовые данные»: новых входных значений не появляется, подставлены те, что уже есть.
+    let had = s.pack_inputs(k).len();
+    let again = s.tweak(k, &T::Proc(Some(r), "Travel".into(), true)).unwrap();
+    let (steps, inputs) = (s.steps(k).unwrap(), s.pack_inputs(k));
+    assert_eq!(inputs.len(), had, "{inputs:?}");
+    let kind = |i: &u8| inputs.iter().find(|x| x.index == *i).unwrap().kind.clone();
+    assert_eq!(steps[again].inputs.iter().map(kind).collect::<Vec<_>>(), steps[p].inputs.iter().map(kind).collect::<Vec<_>>());
+    s.undo();
     s.tweak(k, &T::Use(p, 0, 0)).unwrap();
     assert_eq!(s.steps(k).unwrap()[p].inputs, [0]);
-    assert!(s.tweak(k, &T::Use(p, 0, 9)).is_err() && s.tweak(k, &T::Proc(Some(p), "Wait".into())).is_err() && s.tweak(k, &T::Proc(None, "Dance".into())).is_err());
+    assert!(s.tweak(k, &T::Use(p, 0, 9)).is_err() && s.tweak(k, &T::Proc(Some(p), "Wait".into(), false)).is_err() && s.tweak(k, &T::Proc(None, "Dance".into(), false)).is_err());
     // Перестановка: Wait в случайную ветвь первым, потом вся ветвь — в начало.
     assert_eq!(s.tweak(k, &T::Move(2, Some(3), 0)).unwrap(), 3);
     assert_eq!(show(&s), "Sequence -Travel -Random --Wait --Travel");
@@ -1524,6 +1558,23 @@ fn the_procedure_tree_is_rebuilt_step_by_step() {
     assert_eq!(s.steps(k).unwrap(), was);
     s.tweak(k, &T::Remove(1)).unwrap();
     assert_eq!(show(&s), "Sequence -Stacked --Travel");
+    // Copy и Paste. Внутри пакета копия берёт те же входные значения, а внутрь процедуры ничего не вставить.
+    let had = s.pack_inputs(k).len();
+    assert_eq!(s.tweak(k, &T::Paste(Some(0), k, 1)).unwrap(), 3);
+    assert_eq!((show(&s).as_str(), s.pack_inputs(k).len()), ("Sequence -Stacked --Travel -Stacked --Travel", had));
+    assert_eq!(s.steps(k).unwrap()[4].inputs, s.steps(k).unwrap()[2].inputs);
+    assert!(s.tweak(k, &T::Paste(Some(2), k, 1)).is_err() && s.tweak(k, &T::Paste(None, k, 99)).is_err());
+    // Из другого пакета приходят и входные значения: одно и то же, нужное двум шагам, — один раз.
+    let o = s.resolve("Other").unwrap();
+    s.tweak(o, &T::Paste(Some(0), o, 1)).unwrap();
+    s.tweak(k, &T::Paste(None, o, 0)).unwrap();
+    assert_eq!(show(&s), "Sequence -Stacked --Travel -Stacked --Travel Sequence -Travel -Wait -Travel");
+    let (v, inputs) = (s.steps(k).unwrap(), s.pack_inputs(k));
+    assert_eq!((inputs.len(), v[6].inputs.clone(), v[8].inputs.clone()), (had + 2, vec![3], vec![3]));
+    // Вид значений тот же, что у источника.
+    let kinds = |s: &Session, k: Key, from: usize| { let (v, i) = (s.steps(k).unwrap(), s.pack_inputs(k)); v[from].inputs.iter().chain(&v[from + 1].inputs).map(|n| i.iter().find(|x| x.index == *n).unwrap().kind.clone()).collect::<Vec<_>>() };
+    assert_eq!((kinds(&s, k, 6), kinds(&s, k, 6).len()), (kinds(&s, o, 1), 2));
+    assert!(s.pack_round_trip(k).unwrap() && !s.decode_winner(k).unwrap().1.opaque);
 }
 
 #[test]
@@ -1564,4 +1615,247 @@ fn sprites_of_a_lens_flare_are_not_taken_for_its_field() {
     assert_eq!((0..3).map(|i| s.text_at(k, &format!("LensFlareSprites[{i}].Texture"))).collect::<Vec<_>>(), ["0.dds", "1.dds", "2.dds"]);
     let subs = s.rec(k, s.active.idx).unwrap().subs().unwrap();
     assert_eq!(subs.iter().find(|x| x.sig == *b"LFSP").unwrap().data, 3u32.to_le_bytes());
+}
+
+/// Условия копируются из рецепта в рецепт вместе со ссылками и переставляются, а отмена возвращает прежний порядок.
+#[test]
+fn list_items_are_copied_and_moved() {
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let (a, b) = (s.create(*b"COBJ", "RecipeA").unwrap(), s.create(*b"COBJ", "RecipeB").unwrap());
+    let kw = s.resolve("LibKeyword").unwrap();
+    for i in 0..3 {
+        s.edit(a, &[EOp::Add("Conditions".into())]).unwrap();
+        s.edit(a, &[set(&format!("Conditions[{i}].Condition.Function"), Val::Int(560)), set(&format!("Conditions[{i}].Condition.Value"), Val::F32(i as f32))]).unwrap();
+    }
+    s.edit(a, &[EOp::Set("Conditions[1].Condition.Param1".into(), EVal::Form(Some(kw)))]).unwrap();
+    let values = |s: &Session, k: Key| -> Vec<String> {
+        let n = find(&s.decode_winner(k).unwrap().1.nodes, "Conditions").map_or(0, |n| n.children.len());
+        (0..n).map(|i| get(s, k, &format!("Conditions[{i}].Condition.Value"))).collect()
+    };
+    s.shift_item(a, "Conditions[0]", 2).unwrap();
+    assert_eq!(values(&s, a), ["1", "2", "0"]);
+    s.shift_item(a, "Conditions[2]", 0).unwrap();
+    assert_eq!(values(&s, a), ["0", "1", "2"]);
+    s.undo().unwrap();
+    assert_eq!(values(&s, a), ["1", "2", "0"]);
+    assert!(s.shift_item(a, "Conditions[0]", 3).is_err() && s.shift_item(a, "EditorID", 0).is_err());
+    // В другую запись — два сразу, в пустой список и потом между ними.
+    let c = [s.lift(a, "Conditions[0]").unwrap(), s.lift(a, "Conditions[2]").unwrap()];
+    s.lay(b, "Conditions", usize::MAX, &c).unwrap();
+    s.lay(b, "Conditions", 1, &c[..1]).unwrap();
+    assert_eq!(values(&s, b), ["1", "1", "0"]);
+    assert_eq!(get(&s, b, "Conditions[1].Condition.Param1"), "LibKeyword [KYWD:01000801]");
+    s.undo().unwrap();
+    s.undo().unwrap();
+    assert!(values(&s, b).is_empty());
+    assert!(s.lay(b, "Items", 0, &c).is_err(), "в другой список нельзя");
+    // Список ссылок внутри одной подзаписи, скопированный из чужого плагина.
+    let l = s.create(*b"FLST", "MyList").unwrap();
+    let armor = s.resolve("LibArmor").unwrap();
+    let words: Vec<_> = (0..2).map(|i| s.lift(armor, &format!("Keywords[{i}]")).unwrap()).collect();
+    let mine = s.create(*b"ARMO", "MyArmor").unwrap();
+    s.lay(mine, "Keywords", 0, &words).unwrap();
+    s.shift_item(mine, "Keywords[1]", 0).unwrap();
+    let of = |s: &Session| [0, 1].map(|i| get(s, mine, &format!("Keywords[{i}]")).split(' ').next().unwrap().to_string());
+    assert_eq!(of(&s), ["WeapTypeSword", "LibKeyword"]);
+    let raw = s.active.records[&mine].subs().unwrap();
+    assert_eq!(raw.iter().find(|x| x.sig == *b"KSIZ").unwrap().data, u(2), "счётчик сходится");
+    assert!(s.exists(l) && fk_core::clip::loose(*b"NPC_", "Packages") && !fk_core::clip::loose(*b"QUST", "Stages") && fk_core::clip::loose(*b"SCEN", "Phases[0].CompletionConditions"));
+}
+
+/// Список с тем же именем бывает устроен иначе: эффект заклинания, вставленный в перк, запись перка сломал бы.
+#[test]
+fn an_item_goes_only_into_a_list_of_the_same_make() {
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let made: Vec<Key> = [b"SPEL", b"PERK", b"COBJ", b"ALCH", b"OTFT", b"CONT", b"LVLI", b"LVLN"].iter().enumerate().map(|(i, g)| s.create(**g, &format!("My{i}")).unwrap()).collect();
+    let [spell, perk, recipe, potion, outfit, chest, things, people] = made[..] else { panic!() };
+    for (k, l) in [(spell, "Effects"), (perk, "Effects"), (perk, "Effects[0].PerkConditions"), (perk, "Effects[0].PerkConditions[0].Conditions"), (recipe, "Conditions"), (chest, "Items"), (outfit, "Items"), (things, "Entries"), (people, "Entries")] {
+        if find(&s.decode_winner(k).unwrap().1.nodes, &format!("{l}[0]")).is_none() { s.edit(k, &[EOp::Add(l.into())]).unwrap() }
+    }
+    let whole = |s: &Session, k: Key| s.active.records[&k].subs().unwrap();
+    for (from, item, to, list) in [
+        (spell, "Effects[0]", perk, "Effects"), (perk, "Effects[0]", spell, "Effects"), (recipe, "Conditions[0]", perk, "Effects[0].PerkConditions"),
+        (perk, "Effects[0].PerkConditions[0]", recipe, "Conditions"), (chest, "Items[0]", outfit, "Items"), (outfit, "Items[0]", chest, "Items"), (things, "Entries[0]", people, "Entries"),
+    ] {
+        let (c, was) = (s.lift(from, item).unwrap(), whole(&s, to));
+        assert!(s.lay(to, list, 0, &[c]).is_err() && whole(&s, to) == was, "{item} → {list}");
+    }
+    // Такой же список у другого вида записи подходит, а условия — любому списку условий.
+    let c = s.lift(spell, "Effects[0]").unwrap();
+    s.lay(potion, "Effects", 0, &[c]).unwrap();
+    let c = s.lift(recipe, "Conditions[0]").unwrap();
+    s.lay(perk, "Effects[0].PerkConditions[0].Conditions", 1, &[c.clone()]).unwrap();
+    s.lay(spell, "Effects[0].Conditions", 0, &[c]).unwrap();
+    for k in [spell, perk, potion] {
+        let (_, d) = s.decode_winner(k).unwrap();
+        fn known(n: &fk_core::tree::Node) -> bool { !matches!(n.kind, fk_core::tree::Kind::Opaque(_)) && n.children.iter().all(known) }
+        assert!(d.nodes.iter().all(known), "{}", s.describe(k));
+    }
+}
+
+/// Новая атака расы не занимает место той, у которой события нет.
+#[test]
+fn a_new_attack_of_a_race_leaves_the_others_alone() {
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let k = s.create(*b"RACE", "MyBeast").unwrap();
+    s.add_attack(k, "attackStart_Bite").unwrap();
+    // Вторая без события, третья — с ним.
+    s.edit(k, &[EOp::Add("Attacks".into()), EOp::Add("Attacks".into()), set("Attacks[2].AttackEvent", Val::Str("attackStart_Claw".into()))]).unwrap();
+    s.add_attack(k, "attackStart_Tail").unwrap();
+    let have = |i: usize| find(&s.decode_winner(k).unwrap().1.nodes, &format!("Attacks[{i}].AttackEvent")).and_then(|n| n.val().cloned());
+    let text = |t: &str| Some(Val::Str(t.into()));
+    assert_eq!([0, 1, 2, 3].map(have), [text("attackStart_Bite"), None, text("attackStart_Claw"), text("attackStart_Tail")]);
+}
+
+/// Поля, которые CK пишет всегда, хотя по описанию формата они необязательны: сняты с модов, сделанных в нём.
+#[test]
+fn new_records_carry_what_ck_always_writes() {
+    let (_t, d) = world();
+    std::fs::write(d.join("Skyrim.esm"), plugin(F_ESM, &[], &[group(b"EQUP", &[rec(b"EQUP", 0x1_3F44, &[Sub::new(b"EDID", z("EitherHand")), Sub::new(b"DATA", u(0))])])])).unwrap();
+    std::fs::write(d.join("Lib.esm"), plugin(F_ESM, &["Skyrim.esm"], &[])).unwrap();
+    let mut s = open_new(&d, false);
+    let sigs = |s: &Session, k: Key| s.active.records[&k].subs().unwrap().iter().map(|x| fk_core::sig_str(x.sig)).collect::<Vec<_>>().join(" ");
+    let raw = |s: &Session, k: Key, g: &Sig| s.active.records[&k].subs().unwrap().into_iter().find(|x| x.sig == *g).map(|x| x.data);
+    // Любая рука — у оружия и заклинания, а броне слот не нужен.
+    for (g, want) in [(b"WEAP", true), (b"SPEL", true), (b"ARMO", false)] {
+        let k = s.create(*g, &format!("My{}", fk_core::sig_str(*g))).unwrap();
+        assert_eq!(raw(&s, k, b"ETYP"), want.then(|| u(0x1_3F44)));
+    }
+    let man = s.create(*b"NPC_", "MyMan").unwrap();
+    assert_eq!(raw(&s, man, b"QNAM").unwrap(), [127f32 / 255.0; 3].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+    let hum = s.create(*b"SNDR", "MyHum").unwrap();
+    assert_eq!((raw(&s, hum, b"LNAM"), raw(&s, hum, b"BNAM")), (Some(vec![0; 4]), Some(vec![0, 0, 128, 0, 0, 0])));
+    // Сцена: как вести себя, если актёр погиб или дерётся; у реплики — пауза между повторами и на кого смотреть.
+    let q = s.create(*b"QUST", "MyQuest").unwrap();
+    let sc = s.new_scene(q, "MyScene").unwrap();
+    assert_eq!(raw(&s, sc, b"VNAM").unwrap(), [3u32; 4].iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+    s.add_action(sc, 0, 0, 0).unwrap();
+    assert!(sigs(&s, sc).contains("ANAM NAM0 ALID INAM FNAM SNAM ENAM HTID DMAX DMIN DEMO DEVA ANAM"), "{}", sigs(&s, sc));
+    assert_eq!((raw(&s, sc, b"HTID").unwrap(), raw(&s, sc, b"DMAX").unwrap()), (vec![0xFF; 4], 10f32.to_le_bytes().to_vec()));
+    let (b, talk) = s.new_branch(q, "MyBranch").unwrap();
+    assert_eq!(raw(&s, b, b"TNAM"), Some(u(0)));
+    // Тема, отданная действию сцены, становится темой сцены; тема из ветки остаётся разговором.
+    let line = s.new_topic(q, "MyLine", None).unwrap();
+    assert_eq!((raw(&s, line, b"SNAM"), raw(&s, line, b"DATA")), (Some(b"CUST".to_vec()), Some(vec![0; 4])));
+    for (t, want) in [(line, (b"SCEN".to_vec(), vec![0, 2, 14, 0], false)), (talk, (b"CUST".to_vec(), vec![0; 4], true))] {
+        s.edit(sc, &[EOp::Set("Actions[0].Topic".into(), EVal::Form(Some(t)))]).unwrap();
+        assert_eq!((raw(&s, t, b"SNAM").unwrap(), raw(&s, t, b"DATA").unwrap(), raw(&s, t, b"FULL").is_some()), want);
+    }
+    // Алиас с создаваемым предметом: слот голоса в конце и уровень рядом с предметом.
+    s.edit(q, &[EOp::Add("ReferenceAlias".into()), EOp::Add("ReferenceAlias".into()), EOp::Add("ReferenceAlias[1].Object".into()), EOp::Add("ReferenceAlias[1].Alias3".into())]).unwrap();
+    assert!(sigs(&s, q).ends_with("ALST ALID FNAM VTCK ALED ALST ALID FNAM ALCO ALCA ALCL VTCK ALED"), "{}", sigs(&s, q));
+}
+
+/// Где место в списке само служит номером, а номер связан с чем-то ещё, порядок менять нельзя.
+#[test]
+fn numbered_lists_keep_their_order() {
+    use fk_core::clip::loose;
+    for (sig, l) in [
+        (b"RACE", "BipedObjectNames"), (b"RACE", "PhonemeTargetNames"), (b"RACE", "MovementTypeNames"), (b"RACE", "BodyData.MaleBodyData.Parts"), (b"RACE", "HeadData.FemaleHeadData.HeadParts"),
+        (b"RACE", "HeadData.MaleHeadData.TintMasks"), (b"AVIF", "PerkTree"), (b"INFO", "Responses"), (b"WTHR", "CloudColors"), (b"IMAD", "BlurRadius"), (b"NPC_", "Tints"),
+        (b"WRLD", "Offsets"), (b"WRLD", "MaxHeightData.CellHeights"), (b"STAT", "ModelTextures"), (b"ARMO", "MaleTextures"), (b"WEAP", "DestStages[0].Textures"),
+    ] { assert!(!loose(*sig, l), "{l}") }
+    for (sig, l) in [
+        (b"RACE", "ActorEffects"), (b"RACE", "Keywords"), (b"RACE", "Attacks"), (b"INFO", "Conditions"), (b"NPC_", "Items"), (b"SPEL", "Effects"), (b"FLST", "Forms"),
+        (b"RACE", "HeadData.MaleHeadData.FaceDetailsTextureSetListMale"), (b"MESG", "MenuButtons"), (b"LVLI", "Entries"),
+    ] { assert!(loose(*sig, l), "{l}") }
+}
+
+/// В локализованном плагине на месте строки лежит номер. Текст из обычного плагина на его место класть нельзя: вышел бы случайный номер.
+#[test]
+fn text_does_not_become_a_string_number() {
+    let (_t, d) = localized();
+    // Соседний плагин без файлов строк, а в нём — сообщение с кнопкой.
+    let m = rec(b"MESG", 0x0100_0800, &[Sub::new(b"EDID", z("LibBox")), Sub::new(b"DESC", z("Да?")), Sub::new(b"INAM", u(0)), Sub::new(b"DNAM", u(1)), Sub::new(b"ITXT", z("Хорошо"))]);
+    std::fs::write(d.join("Lib.esm"), plugin(F_ESM, &["Skyrim.esm"], &[group(b"MESG", &[m])])).unwrap();
+    let mut s = Session::load(&d, &order(&["Skyrim.esm", "Lib.esm", "My.esp"]), ActiveSpec::Existing("My.esp".into()), "russian").unwrap();
+    let from = s.resolve("LibBox").unwrap();
+    let mine = s.create(*b"MESG", "MyBox").unwrap();
+    let c = s.lift(from, "MenuButtons[0]").unwrap();
+    s.lay(mine, "MenuButtons", 0, &[c.clone(), c.clone()]).unwrap();
+    // Копия своей же кнопки, где вместо текста уже номер.
+    let own = s.lift(mine, "MenuButtons[1]").unwrap();
+    s.lay(mine, "MenuButtons", 2, &[own]).unwrap();
+    let ids = |s: &Session| s.active.records[&mine].subs().unwrap().iter().filter(|x| x.sig == *b"ITXT").map(|x| x.data.clone()).collect::<Vec<_>>();
+    let all = ids(&s);
+    assert!(all.len() == 3 && all.iter().all(|x| x.len() == 4 && *x != vec![0; 4]) && all[0] != all[1] && all[1] != all[2] && all[0] != all[2], "у каждой кнопки свой номер: {all:?}");
+    s.edit(mine, &[set("MenuButtons[1].ButtonText", Val::Str("Отмена".into()))]).unwrap();
+    s.save(&d.join("bak"), false).unwrap();
+    let s = reopen(&d);
+    assert_eq!([0, 1, 2].map(|i| get(&s, mine, &format!("MenuButtons[{i}].ButtonText"))), ["Хорошо", "Отмена", "Хорошо"]);
+    // В обычный плагин — можно, текст тот же.
+    let (_t, d) = world();
+    std::fs::write(d.join("Lib.esm"), plugin(F_ESM, &["Skyrim.esm"], &[])).unwrap();
+    let mut s = open_new(&d, false);
+    let mine = s.create(*b"MESG", "MyBox").unwrap();
+    s.lay(mine, "MenuButtons", 0, &[c]).unwrap();
+    assert_eq!(get(&s, mine, "MenuButtons[0].ButtonText"), "Хорошо");
+}
+
+/// Без флага «Has Distant LOD» игра дальних моделей не берёт, как бы их ни задали: окном, полем записи или выбором файла.
+#[test]
+fn distant_models_raise_the_flag_of_the_record() {
+    use fk_core::pile::HAS_FAR;
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let k = s.create(*b"STAT", "MyRock").unwrap();
+    let on = |s: &Session| s.active.records[&k].h.flags & HAS_FAR != 0;
+    assert!(!on(&s));
+    s.edit(k, &[EOp::Add("DistantLOD".into())]).unwrap();
+    assert!(!on(&s), "поля есть, а моделей ещё нет");
+    s.edit(k, &[set("DistantLOD.Level1", Val::Str("LOD\\Rock_LOD_1.nif".into()))]).unwrap();
+    assert!(on(&s));
+    // Две правки одного поля подряд отменяются вместе, поэтому между ними — другая.
+    s.edit(k, &[set("Model", Val::Str("Old.nif".into()))]).unwrap();
+    s.edit(k, &[set("DistantLOD.Level1", Val::Str(String::new()))]).unwrap();
+    assert!(!on(&s), "моделей нет — и флага нет");
+    s.undo().unwrap();
+    assert!(on(&s), "отмена возвращает и модель, и флаг");
+    s.edit(k, &[EOp::Remove("DistantLOD".into())]).unwrap();
+    assert!(!on(&s));
+    // Другие поля флаг не трогают.
+    s.undo().unwrap();
+    s.edit(k, &[set("Model", Val::Str("Rock.nif".into()))]).unwrap();
+    assert!(on(&s));
+}
+
+/// Дальние модели статики — текст в полях по 260 байт, а не байты. Хвост после нуля в непустом поле CK оставляет мусорным, мы его не трогаем.
+#[test]
+fn distant_models_are_text_of_fixed_width() {
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let k = s.create(*b"STAT", "MyRock").unwrap();
+    s.edit(k, &[EOp::Add("DistantLOD".into()), set("DistantLOD.Level0", Val::Str("LOD\\Rock_LOD_0.nif".into())), set("DistantLOD.Level2", Val::Str("LOD\\Rock_LOD.nif".into()))]).unwrap();
+    let raw = |s: &Session| s.active.records[&k].subs().unwrap().into_iter().find(|x| x.sig == *b"MNAM").unwrap().data;
+    let b = raw(&s);
+    assert!(b.len() == 1040 && b.starts_with(b"LOD\\Rock_LOD_0.nif\0") && b[520..].starts_with(b"LOD\\Rock_LOD.nif\0") && b[260..520].iter().all(|x| *x == 0));
+    assert_eq!((get(&s, k, "DistantLOD.Level0"), get(&s, k, "DistantLOD.Level1")), ("LOD\\Rock_LOD_0.nif".into(), String::new()));
+    assert!(s.edit(k, &[set("DistantLOD.Level1", Val::Str("x".repeat(260)))]).is_err());
+    s.edit(k, &[set("DistantLOD.Level1", Val::Str("x".repeat(259)))]).unwrap();
+    assert_eq!(raw(&s).len(), 1040);
+}
+
+/// Стадия разрушения хранит свой номер: копия, вставка, перестановка и удаление оставляют номера по порядку.
+#[test]
+fn destruction_stages_stay_numbered() {
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let k = s.create(*b"ACTI", "MyBarrel").unwrap();
+    s.edit(k, &[EOp::Add("DestStages".into()), EOp::Add("DestStages".into()), set("DestStages[0].Stage.HealthPct", Val::Int(80)), set("DestStages[1].Stage.HealthPct", Val::Int(40))]).unwrap();
+    let look = |s: &Session| s.active.records[&k].subs().unwrap().iter().filter(|x| x.sig == *b"DSTD").map(|x| (x.data[0], x.data[1])).collect::<Vec<_>>();
+    assert_eq!(look(&s), [(80, 0), (40, 1)]);
+    let c = s.lift(k, "DestStages[0]").unwrap();
+    s.lay(k, "DestStages", 1, &[c]).unwrap();
+    assert_eq!(look(&s), [(80, 0), (80, 1), (40, 2)]);
+    s.shift_item(k, "DestStages[2]", 0).unwrap();
+    assert_eq!(look(&s), [(40, 0), (80, 1), (80, 2)]);
+    s.edit(k, &[EOp::Remove("DestStages[0]".into())]).unwrap();
+    assert_eq!(look(&s), [(80, 0), (80, 1)]);
+    // Чужой порядок номеров не наш: его не трогают.
+    s.edit(k, &[set("DestStages[0].Stage.Index", Val::Int(5))]).unwrap();
+    s.edit(k, &[EOp::Add("DestStages".into())]).unwrap();
+    assert_eq!(look(&s), [(80, 5), (80, 1), (0, 0)]);
 }

@@ -94,7 +94,7 @@ impl Editor {
         let Some(mut w) = self.deeds.take() else { return };
         let keys = self.world.picked.clone();
         let (mut open, mut go, mut pick, mut word) = (true, None, false, false);
-        egui::Window::new(t!("Действия над выбранными")).id(egui::Id::unique("deeds")).open(&mut open).collapsible(false).resizable(false).default_width(420.0).default_pos(ctx.content_rect().center() - egui::vec2(210.0, 300.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Действия над выбранными"), egui::Id::unique("deeds"), &mut open).collapsible(false).resizable(false).default_width(420.0).default_pos(ctx.content_rect().center() - egui::vec2(210.0, 300.0)).show(ctx, |ui| {
             ui.label(tf!("Выбрано объектов: {}", keys.len()));
             let was = w.what;
             let r = egui::ComboBox::from_id_salt("deed").selected_text(w.what.title()).width(400.0).height(520.0).show_ui(ui, |ui| for d in Deed::ALL { ui.selectable_value(&mut w.what, d, d.title()); });

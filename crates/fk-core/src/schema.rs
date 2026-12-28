@@ -3,7 +3,7 @@ use crate::Sig;
 use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct EnumDef {
     pub items: Vec<(i64, String)>,
 }
@@ -72,7 +72,7 @@ pub enum Decider {
     Size,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Ty {
     Int(Int),
     F32,
@@ -83,6 +83,8 @@ pub enum Ty {
     LStr,
     LenStr4,
     LenStr2,
+    /// Текст в поле постоянной ширины, дополненный нулями: пути дальних моделей, коды движений расы.
+    Chars(usize),
     /// Ссылка на запись; пустой список — любой тип.
     Form(Vec<Sig>),
     Enum(Int, &'static EnumDef),
@@ -108,7 +110,7 @@ pub enum Ty {
     Marker,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Field {
     /// Пустой ключ — служебные байты.
     pub key: &'static str,
@@ -120,7 +122,7 @@ pub struct Field {
     pub until: u16,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Item {
     Sub { sig: Sig, required: bool, field: Field, count: Option<(Sig, Int)> },
     Repeat { key: &'static str, label: &'static str, items: Vec<Item>, count: Option<(Sig, Int)>, single: bool, any: bool },
@@ -181,6 +183,8 @@ pub enum ParamKind {
     Sex,
     Axis,
     CastSource,
+    /// Перечисление с этим именем.
+    Named(&'static str),
     Form,
 }
 
@@ -191,6 +195,8 @@ pub struct CondFunc {
     pub params: [ParamKind; 2],
     /// Параметр — ссылка/актёр/пакет: при флагах «алиас»/«данные пакета» это уже не FormID.
     pub aliasable: [bool; 2],
+    /// Вид параметра словом из определения функции.
+    pub words: [&'static str; 2],
     pub tys: [Ty; 2],
 }
 
@@ -199,6 +205,8 @@ pub struct Schema {
     by_sig: FxHashMap<Sig, usize>,
     pub enums: FxHashMap<String, &'static EnumDef>,
     pub cond_funcs: Vec<CondFunc>,
+    /// GetVATSValue: чем оказывается второй параметр, решает первый.
+    pub vats: Vec<(u32, Ty)>,
     pub cond_fn_enum: EnumDef,
     header_flags: FxHashMap<Sig, EnumDef>,
     /// Флаги REFR по виду базового объекта.
@@ -455,6 +463,12 @@ fn parse_ty(p: &mut P, c: &Ctx) -> R<Ty> {
         }
         "array" => Ty::Array(inner(p)?),
         "carray" => Ty::CArray(inner(p)?),
+        "chars" => {
+            p.need("(")?;
+            let n = p.num()? as usize;
+            p.need(")")?;
+            Ty::Chars(n)
+        }
         "bytes" => {
             if p.eat("(") {
                 let n = p.num()? as usize;
@@ -599,9 +613,18 @@ fn param_kind(n: &str) -> (ParamKind, Vec<Sig>) {
         "Sex" => (Sex, vec![]),
         "Axis" => (Axis, vec![]),
         "CastingSource" => (CastSource, vec![]),
-        "Integer" | "String" | "Alias" | "Event" | "Packdata" | "QuestStage" | "Alignment" | "CrimeType"
-        | "CriticalStage" | "FurnitureAnim" | "FurnitureEntry" | "MiscStat" | "PlayerAction" | "VATSValueFunction"
-        | "WardState" => (Int, vec![]),
+        "Alignment" => (Named("Alignment"), vec![]),
+        "CrimeType" => (Named("CrimeType"), vec![]),
+        "CriticalStage" => (Named("CriticalStage"), vec![]),
+        "FurnitureAnim" => (Named("FurnitureAnim"), vec![]),
+        "FurnitureEntry" => (Named("FurnitureEntry"), vec![]),
+        "MiscStat" => (Named("MiscStat"), vec![]),
+        "PlayerAction" => (Named("PlayerAction"), vec![]),
+        "VATSValueFunction" => (Named("VatsAsk"), vec![]),
+        "WardState" => (Named("WardState"), vec![]),
+        "Event" => (Named("EventParam"), vec![]),
+        // Кто стоит за этими числами, знает только сама запись: см. `names`.
+        "Integer" | "String" | "Alias" | "Packdata" | "QuestStage" => (Int, vec![]),
         // Смысл зависит от первого параметра; может быть и ссылкой.
         "VATSValueParam" => (Unknown, vec![]),
         "Actor" | "Reference" => (Form, sigs("REFR,ACHR")),
@@ -711,6 +734,8 @@ fn parse(src: &str, conds: &str) -> R<Schema> {
                 ParamKind::Sex => Ty::Enum(Int::U32, e("Sex")),
                 ParamKind::Axis => Ty::Enum(Int::U32, e("Axis")),
                 ParamKind::CastSource => Ty::Enum(Int::U32, e("CastSource")),
+                ParamKind::Named("FurnitureEntry") => Ty::Flags(Int::U32, e("FurnitureEntry")),
+                ParamKind::Named(n) => Ty::Enum(if n == "CrimeType" { Int::I32 } else { Int::U32 }, e(n)),
                 ParamKind::Form => Ty::Form(f),
                 ParamKind::Int | ParamKind::None | ParamKind::Unknown => Ty::Int(Int::I32),
             };
@@ -719,20 +744,51 @@ fn parse(src: &str, conds: &str) -> R<Schema> {
                 name: leak(w[1].to_string()),
                 params: [a, b],
                 aliasable: [al(w[2]), al(w[3])],
+                words: [leak(w[2].to_string()), leak(w[3].to_string())],
                 tys: [ty(a, fa), ty(b, fb)],
             }
         })
         .collect();
     cond_funcs.sort_by_key(|f| f.id);
+    let e = |n: &str| c.enums.get(n).copied().expect(t!("перечисление параметров"));
+    let one = |s: &[u8; 4]| Ty::Form(vec![*s]);
+    let vats = vec![
+        (0, one(b"WEAP")), (1, one(b"FLST")), (2, one(b"NPC_")), (3, one(b"FLST")), (5, Ty::Enum(Int::I32, e("ActorValue"))), (6, Ty::Enum(Int::U32, e("VatsAction"))),
+        (9, one(b"SPEL")), (10, one(b"FLST")), (15, Ty::Enum(Int::U32, e("WeaponAnim"))), (18, Ty::Enum(Int::U32, e("VatsProjectile"))), (19, Ty::Enum(Int::U32, e("Delivery"))), (20, Ty::Enum(Int::U32, e("CastType"))),
+    ];
     let mut fe: Vec<(i64, String)> = cond_funcs.iter().map(|f| (f.id as i64, f.name.to_string())).collect();
     fe.sort_by(|a, b| a.1.cmp(&b.1));
     let by_sig = records.iter().enumerate().map(|(i, r)| (r.sig, i)).collect();
-    Ok(Schema { records, by_sig, enums: c.enums, cond_funcs, cond_fn_enum: EnumDef { items: fe }, header_flags, ref_flags })
+    Ok(Schema { records, by_sig, enums: c.enums, cond_funcs, vats, cond_fn_enum: EnumDef { items: fe }, header_flags, ref_flags })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Новое поле не должно получать число, которого нет среди его значений: Mutagen на таком падает, а игра ведёт себя неизвестно как.
+    #[test]
+    fn a_new_field_starts_with_a_value_it_can_have() {
+        // Эти поля появляются, только когда их добавляет автор, и выбрать за него нечего: событие он укажет сам.
+        const ASKED: [&str; 3] = ["QUST Event", "QUST FromEvent", "SMEN Type"];
+        fn look(rec: &str, f: &Field, bad: &mut Vec<String>) {
+            match &f.ty {
+                Ty::Enum(_, e) if e.name(f.default as i64).is_none() => bad.push(format!("{rec} {}", f.key)),
+                Ty::Struct(v) => v.iter().for_each(|f| look(rec, f, bad)),
+                _ => {}
+            }
+        }
+        fn walk(rec: &str, v: &[Item], bad: &mut Vec<String>) {
+            for i in v {
+                match i { Item::Sub { field, .. } => look(rec, field, bad), Item::Repeat { items, .. } | Item::Section { items, .. } => walk(rec, items, bad) }
+            }
+        }
+        let mut bad = vec![];
+        for r in &schema().records { walk(&crate::sig_str(r.sig), &r.items, &mut bad); }
+        bad.sort();
+        bad.dedup();
+        assert_eq!(bad, ASKED);
+    }
 
     fn size(t: &Ty) -> Option<usize> {
         Some(match t {
@@ -741,6 +797,7 @@ mod tests {
             Ty::CondOp => 1,
             Ty::CondFn => 2,
             Ty::Bytes(n) => (*n)?,
+            Ty::Chars(n) => *n,
             Ty::Struct(f) => f.iter().map(|f| size(&f.ty)).sum::<Option<usize>>()?,
             Ty::Union(_, v) => size(&v[0].1)?,
             _ => return None,

@@ -139,11 +139,14 @@ impl Site<'_> {
     fn one(&self, st: &fk_core::stage::Stage, cell: Key, square: Option<Grid>, layers: &FxHashSet<u32>, r: &Recipe, near: &[Draft], covers: bool) -> Result<Grown, String> {
         // Один битый файл не должен остановить весь мир.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let (mut t, _) = survey::whole(st, square, layers, &self.s.arrivals(cell), r.start, &mut |l| self.store.get(self.assets, l));
+            let scene = |land: bool| survey::whole(st, square, layers, &self.s.arrivals(cell), r.start, land, &mut |l| self.store.get(self.assets, l)).0;
+            let mut t = scene(r.land);
             t.near = near.iter().flat_map(|d| d.rim().into_iter().map(move |(f, e)| { let c = d.corners(f); (c[e], c[(e + 1) % 3]) })).collect();
             let mut n = grow(&t, r, square, self.s.blank_nav(cell).home()).map_err(|e| format!("{e:#}"))?;
             if let Some(g) = square { match_border(&mut n.draft, g, &near.iter().collect::<Vec<_>>()).map_err(|e| format!("{e:#}"))?; }
             if covers {
+                // Обрыв виден, только когда земля на месте.
+                let t = if r.land { t } else { scene(true) };
                 let w = Shape::mesh(t.verts, t.tris);
                 cover::find(&mut n.draft, &probe(&w), &Default::default());
             }

@@ -6,12 +6,14 @@ use crate::nav::{Draft, Face};
 use rustc_hash::FxHashMap;
 
 type V3 = [f32; 3];
-/// Стоит, когда у треугольника есть хоть одно укрытие: так у всех таких треугольников игры.
-pub const ANY: u16 = 0x4000;
+/// Укрытие нашла программа. По этому биту CK отличает найденное от поставленного руками («Clear Generated Cover»): в игре он стоит
+/// у 548 818 треугольников с укрытием из 572 540.
+pub const FOUND: u16 = 0x4000;
 /// Ниже этого за стеной не спрятаться.
 pub const LEAST: u16 = 4;
 pub const LEDGE: u16 = 2;
-/// Можно выглянуть за конец стороны и за её начало.
+/// Можно выглянуть за конец стороны и за её начало. Если стоять лицом к стене, конец слева, начало справа:
+/// в определениях xEdit это биты «Left» и «Right».
 pub const PAST_END: u16 = 1;
 pub const PAST_START: u16 = 2;
 
@@ -23,10 +25,20 @@ fn put(f: &mut Face, e: usize, high: u16, sides: u16) {
     let at = e as u32 * 6;
     let b = if high > 0 { high.min(15) | (sides & 3) << 4 } else { 0 };
     f.cover = f.cover & !(0x3F << at) | b << at;
-    f.cover = if f.cover & 0xFFF != 0 { f.cover | ANY } else { 0 };
+    if f.cover & 0xFFF == 0 { f.cover = 0 }
 }
-/// Записать укрытие. Сторону, для которой нет места, ставит на место свободной. `false` — заняты обе.
+/// Поставлено ли укрытие треугольника руками.
+pub fn by_hand(f: &Face) -> bool {
+    f.cover & 0xFFF != 0 && f.cover & FOUND == 0
+}
+/// Поставить укрытие руками. Сторону, для которой нет места, ставит на место свободной. `false` — заняты обе.
 pub fn set(f: &mut Face, e: usize, high: u16, sides: u16) -> bool {
+    let ok = lay(f, e, high, sides);
+    if ok { f.cover &= !FOUND }
+    ok
+}
+/// Записать укрытие; пометку [`FOUND`] ставит тот, кто зовёт.
+fn lay(f: &mut Face, e: usize, high: u16, sides: u16) -> bool {
     if e < 2 {
         put(f, e, high, sides);
         return true;
@@ -105,7 +117,36 @@ pub fn measure(p: &Probe, a: V3, b: V3, r: &Rules) -> u16 {
     let drop = |k: f32| !wall(k, 32.5) && p(at(k, 0.0, 64.0), [out[0] * 0.8, out[1] * 0.8, -0.6], 576.0).is_none();
     if spots.into_iter().all(drop) { LEDGE } else { 0 }
 }
-/// Найти укрытия и обрывы по всему краю навмеша. Прежние на краю заменяются. Возвращает, сколько сторон стало тем и другим.
+/// За какие концы стороны можно выглянуть, судя по тому, куда поворачивает край навмеша: «Compute Side Cover».
+/// `None` — сторона не на краю.
+pub fn sides(d: &Draft, f: usize, e: usize, r: &Rules) -> Option<u16> {
+    let rim = d.rim();
+    let v = d.faces.get(f)?.v;
+    let (a, b) = (v[e], v[(e + 1) % 3]);
+    let ends = |x: &(usize, usize)| { let v = d.faces[x.0].v; (v[x.1], v[(x.1 + 1) % 3]) };
+    rim.iter().any(|x| ends(x) == (a, b)).then(|| {
+        let next = rim.iter().map(ends).find(|x| x.0 == b).map(|x| x.1);
+        let last = rim.iter().map(ends).find(|x| x.1 == a).map(|x| x.0);
+        let way = |a: u16, b: u16| { let (p, q) = (d.verts[a as usize], d.verts[b as usize]); [q[0] - p[0], q[1] - p[1]] };
+        let end = next.is_some_and(|n| around(way(a, b), way(b, n), r));
+        let start = last.is_some_and(|n| around(way(n, a), way(a, b), r));
+        (if end { PAST_END } else { 0 }) | (if start { PAST_START } else { 0 })
+    })
+}
+/// Край поворачивает направо — навмеш обходит стену, и за ней можно встать боком.
+fn around(u: [f32; 2], v: [f32; 2], r: &Rules) -> bool {
+    (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]).to_degrees() <= -r.corner
+}
+/// Записать треугольнику такие укрытия: концы стороны, высота, бока. `found` — нашла ли их программа.
+pub fn put_all(f: &mut Face, all: &[(u16, u16, u16, u16)], found: bool) {
+    f.cover = 0;
+    for (a, b, high, sides) in all.iter().copied() {
+        // Предыдущее укрытие могло повернуть треугольник: номер стороны ищется каждый раз.
+        if let Some(e) = (0..3).find(|e| (f.v[*e], f.v[(e + 1) % 3]) == (a, b)) { lay(f, e, high, sides); }
+    }
+    if found && f.cover != 0 { f.cover |= FOUND }
+}
+/// Найти укрытия и обрывы по всему краю навмеша. Прежние найденные заменяются, поставленные руками остаются. Возвращает, сколько сторон стало тем и другим.
 pub fn find(d: &mut Draft, p: &Probe, r: &Rules) -> (usize, usize) {
     let mut rim: Vec<Vec<usize>> = vec![vec![]; d.faces.len()];
     // Какая сторона края приходит в точку и какая уходит из неё.
@@ -118,8 +159,6 @@ pub fn find(d: &mut Draft, p: &Probe, r: &Rules) -> (usize, usize) {
         to.insert(b, a);
     }
     let way = |a: u16, b: u16| { let (p, q) = (d.verts[a as usize], d.verts[b as usize]); [q[0] - p[0], q[1] - p[1]] };
-    // Край поворачивает направо — навмеш обходит стену, и за ней можно встать боком.
-    let around = |u: [f32; 2], v: [f32; 2]| (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1]).to_degrees() <= -r.corner;
     let mut all = vec![];
     for (f, edges) in rim.iter().enumerate().filter(|x| !x.1.is_empty()) {
         let c = d.corners(f);
@@ -129,8 +168,8 @@ pub fn find(d: &mut Draft, p: &Probe, r: &Rules) -> (usize, usize) {
             let high = measure(p, c[a], c[b], r);
             if high == 0 { return None }
             let here = way(v[a], v[b]);
-            let end = from.get(&v[b]).is_some_and(|n| around(here, way(v[b], *n)));
-            let start = to.get(&v[a]).is_some_and(|n| around(way(*n, v[a]), here));
+            let end = from.get(&v[b]).is_some_and(|n| around(here, way(v[b], *n), r));
+            let start = to.get(&v[a]).is_some_and(|n| around(way(*n, v[a]), here, r));
             Some((high == LEDGE, here[0].hypot(here[1]), v[a], v[b], high, if end { PAST_END } else { 0 } | if start { PAST_START } else { 0 }))
         }).collect();
         // Места два: сначала стены, потом обрывы, и те и другие — от длинных к коротким.
@@ -140,12 +179,14 @@ pub fn find(d: &mut Draft, p: &Probe, r: &Rules) -> (usize, usize) {
     let mut n = (0, 0);
     for (f, got) in all {
         let x = &mut d.faces[f];
+        if by_hand(x) { continue }
         rim[f].iter().filter(|e| **e < 2).for_each(|e| put(x, *e, 0, 0));
         for (ledge, _, a, b, high, sides) in got.into_iter().take(2) {
             // После поворота треугольника номер стороны другой.
             let e = (0..3).find(|e| (x.v[*e], x.v[(e + 1) % 3]) == (a, b)).unwrap();
-            if set(x, e, high, sides) { if ledge { n.1 += 1 } else { n.0 += 1 } }
+            if lay(x, e, high, sides) { if ledge { n.1 += 1 } else { n.0 += 1 } }
         }
+        if x.cover != 0 { x.cover |= FOUND }
     }
     n
 }
@@ -177,7 +218,7 @@ mod tests {
             assert_eq!(find(&mut d, &wall(h, -500.0, 500.0), &Rules::default()), ((want > 0) as usize, 0), "{h}");
             // Сторона 1–2 первого треугольника — единственная у стены; навмеш за её концы не заходит.
             assert_eq!(get(&d.faces[0], 1), (want, 0));
-            assert_eq!(d.faces[0].cover & ANY != 0, want > 0);
+            assert_eq!(d.faces[0].cover & FOUND != 0, want > 0);
             assert_eq!(d.faces[1].cover, 0);
         }
         let mut d = square();
@@ -214,11 +255,38 @@ mod tests {
         let mut d = square();
         assert_eq!(find(&mut d, &pit(200.0), &Rules::default()), (0, 0));
         assert_eq!(find(&mut d, &pit(300.0), &Rules::default()), (0, 1));
-        assert_eq!((get(&d.faces[0], 1).0, d.faces[0].cover & ANY != 0, d.faces[1].cover), (LEDGE, true, 0));
+        assert_eq!((get(&d.faces[0], 1).0, d.faces[0].cover & FOUND != 0, d.faces[1].cover), (LEDGE, true, 0));
         // Стена у самого обрыва важнее.
         let (rail, hole) = (wall(900.0, -500.0, 500.0), pit(300.0));
         assert_eq!(find(&mut d, &|o, v, far| if v[2] < 0.0 { hole(o, v, far) } else { rail(o, v, far) }, &Rules::default()), (1, 0));
         assert_eq!(get(&d.faces[0], 1).0, 15);
+    }
+    /// Поставленное руками поиск не меняет и не помечает: иначе «Убрать найденные» стёрло бы чужую работу.
+    #[test]
+    fn covers_made_by_hand_survive_the_search() {
+        let mut d = square();
+        assert!(set(&mut d.faces[0], 1, 5, 3) && by_hand(&d.faces[0]));
+        assert_eq!(find(&mut d, &wall(900.0, -500.0, 500.0), &Rules::default()), (0, 0));
+        assert_eq!((get(&d.faces[0], 1), by_hand(&d.faces[0])), ((5, 3), true));
+        // Найденное, которое потом поправили руками, — уже не найденное.
+        let mut d = square();
+        find(&mut d, &wall(900.0, -500.0, 500.0), &Rules::default());
+        assert!(!by_hand(&d.faces[0]) && set(&mut d.faces[0], 1, 8, 0) && by_hand(&d.faces[0]));
+    }
+    /// «Compute Side Cover»: бока одной стороны выходят те же, что при поиске по всему краю.
+    #[test]
+    fn sides_of_one_edge_follow_the_rim() {
+        // Пол буквой Г: внутренний угол у точки 3, край там обходит стену.
+        let mut d = Draft::new(Home::Cell(Some(1)));
+        for p in [[0.0, 0.0], [400.0, 0.0], [400.0, 200.0], [200.0, 200.0], [200.0, 400.0], [0.0, 400.0]] { d.add_vertex([p[0], p[1], 0.0]).unwrap(); }
+        for f in [[0, 1, 2], [0, 2, 3], [0, 3, 5], [3, 4, 5]] { d.add_face(f).unwrap(); }
+        let r = Rules::default();
+        let at = |a: u16, b: u16| (0..d.faces.len()).flat_map(|f| (0..3).map(move |e| (f, e))).find(|(f, e)| (d.faces[*f].v[*e], d.faces[*f].v[(e + 1) % 3]) == (a, b)).unwrap();
+        // Сторона 2→3 кончается внутренним углом, 3→4 с него начинается; у наружных углов выглядывать не за что.
+        for (a, b, want) in [(2, 3, PAST_END), (3, 4, PAST_START), (0, 1, 0), (4, 5, 0)] { let (f, e) = at(a, b); assert_eq!(sides(&d, f, e, &r), Some(want), "{a}→{b}"); }
+        // Общая сторона двух треугольников — не край.
+        let (f, e) = at(2, 0);
+        assert_eq!(sides(&d, f, e, &r), None);
     }
     #[test]
     fn the_third_side_moves_to_a_free_place_with_its_link() {

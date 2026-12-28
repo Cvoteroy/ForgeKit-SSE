@@ -48,7 +48,7 @@ commands! {
     ToQuest APP, t!("Открыть квест"), "Ctrl+2"
     ToScripts APP, t!("Открыть скрипты"), "Ctrl+3"
     ToStory APP, t!("Открыть менеджер сюжетов"), "Ctrl+4"
-    ToWorld APP, t!("Открыть окно мира"), "Ctrl+5"
+    ToWorld APP, t!("Открыть окно мира"), "Ctrl+5"; "Ctrl+Shift+5"
     ToVoice APP, t!("Открыть озвучку"), "Ctrl+6"
     Back APP, t!("Назад по истории"), "Alt+Left"
     Forward APP, t!("Вперёд по истории"), "Alt+Right"
@@ -95,7 +95,14 @@ commands! {
     Water WORLD, t!("Вода"), "Shift+W"
     Grass WORLD, t!("Трава"), "8"
     Leaves WORLD, t!("Листва деревьев"), "V"
-    Sky WORLD, t!("Небо"), "Y"
+    Sky WORLD, t!("Небо"), "Y"; "6"
+    Fog WORLD, t!("Туман"), ""; "Ctrl+5"
+    Trees WORLD, t!("Деревья и растения"), ""; "Alt+T"
+    LightMarks WORLD, t!("Значки света"), ""; "Ctrl+I"
+    SoundMarks WORLD, t!("Значки звука"), ""
+    Planes WORLD, t!("Плоскости окклюзии"), ""; "U"
+    Havok WORLD, t!("Уронить по физике"), ""; "Alt+H"
+    Picking WORLD, t!("Что выбирать мышью"), ""; "/"
     Solids WORLD, t!("Столкновения"), "F4"
     Animate WORLD, t!("Движение огня и воды"), "P"
     Alone WORLD, t!("Только эта ячейка"), ""
@@ -104,20 +111,23 @@ commands! {
     BrushLess LAND, t!("Радиус кисти меньше"), "["
     BrushMore LAND, t!("Радиус кисти больше"), "]"
     BrushPick LAND, t!("Взять текстуру под указателем"), "I"
+    BrushUse LAND, t!("Текстуры ячейки"), "Shift+I"
     NavPoints NAV, t!("Точки"), "V"
     NavEdges NAV, t!("Стороны"), "G"
     NavFaces NAV, t!("Треугольники"), "T"
     NavCreate NAV, t!("Создать треугольник"), "A"
-    NavWeld NAV, t!("Слить точки"), "Q"
+    NavWeld NAV, t!("Слить точки"), "Q M"
     NavFlip NAV, t!("Повернуть сторону"), "S"
     NavSplit NAV, t!("Разрезать сторону"), "X"
     NavDrop NAV, t!("На пол или всё связанное"), "F"
     NavDelete NAV, t!("Удалить из навмеша"), "R Delete"
     NavInverse NAV, t!("Выбрать остальное"), "I"
     NavClear NAV, t!("Снять выбор навмеша"), "D"
-    NavPrefer NAV, t!("Предпочтительный или переход"), "P"
+    NavPrefer NAV, t!("Предпочтительный или переход"), "O P"
     NavJump NAV, t!("Спрыгивание"), "Shift+P"
-    NavWater NAV, t!("Под водой"), "O"
+    NavWater NAV, t!("Под водой"), "Shift+O"
+    NavEdgeCover NAV, t!("Укрытие стороны"), "E"
+    NavCenter NAV, t!("Камера к выбранному навмешу"), "C"
     NavJoin NAV, t!("Связать границы и двери"), "Ctrl+1"
     NavCovers NAV, t!("Найти укрытия"), "Ctrl+2"
     NavCheck NAV, t!("Проверить навмеш"), "Ctrl+F"
@@ -324,7 +334,7 @@ impl Editor {
         let (b, style) = (self.bound(), self.world.handling.keys);
         let (mut open, mut undo) = (true, None);
         let m = &mut self.keymap;
-        egui::Window::new(t!("Клавиши")).open(&mut open).collapsible(false).default_size([560.0, 560.0]).default_pos(ctx.content_rect().center() - egui::vec2(280.0, 300.0)).show(ctx, |ui| {
+        crate::windows::window(ctx, t!("Клавиши"), egui::Id::unique("keymap"), &mut open).collapsible(false).default_size([560.0, 560.0]).default_pos(ctx.content_rect().center() - egui::vec2(280.0, 300.0)).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 named(ui.add(egui::TextEdit::singleline(&mut m.find).hint_text(t!("команда или клавиша")).desired_width(240.0)), t!("Найти команду"));
                 if ui.add_enabled(!m.own.is_empty(), egui::Button::new(t!("Вернуть все клавиши"))).clicked() { undo = Some(None) }

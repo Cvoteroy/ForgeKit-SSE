@@ -68,6 +68,11 @@ fn a_mod_is_built_without_the_window() {
     names.sort();
     assert_eq!(names, ["meshes\\slab.nif", "seq\\my.seq"]);
 
+    // Списков локаций в моде нет: пересобирать нечего, и файл остаётся прежним.
+    let was = std::fs::read(d.join("My.esp")).unwrap();
+    assert!(ok(&["locations", data, "My.esp"]).contains("уже в порядке"));
+    assert_eq!(std::fs::read(d.join("My.esp")).unwrap(), was);
+
     // Лёгкий плагин: номер ужат, объект по-прежнему стоит на своей статике, прежний файл в копиях.
     assert!(ok(&["esl", data, "My.esp"]).contains("сменили номер 1"));
     let s = Session::load(&d, &["My.esp".into()], ActiveSpec::Existing("My.esp".into()), "english").unwrap();

@@ -88,7 +88,7 @@ pub fn read(sig: Sig, n: &[Node]) -> Option<(Flat, Vec<String>)> {
             let g = |p: &str| num(n, &format!("Data.{p}"));
             let s = Storm {
                 fall: g("GravityVelocity"), spin: g("RotationVelocity"), size: [g("ParticleSizeX"), g("ParticleSizeY")], shift: [g("CenterOffsetMin"), g("CenterOffsetMax")], turn: g("InitialRotationRange"),
-                tiles: [g("OfSubtexturesX").max(1.0) as u32, g("OfSubtexturesY").max(1.0) as u32], snow: g("Type") != 0.0, area: { let x = g("BoxSize"); if x > 0.0 { x } else { AREA } }, dense: g("ParticleDensity"),
+                tiles: [g("OfSubtexturesX").max(1.0) as u32, g("OfSubtexturesY").max(1.0) as u32], snow: g("Type") != 0.0, area: { let x = g("BoxSize"); if x > 0.0 { x } else { fk_core::sky::FALL_AREA } }, dense: g("ParticleDensity"),
             };
             (Flat::Storm(s), vec![text(n, "ParticleTexture")])
         }
@@ -133,8 +133,6 @@ pub fn flares(v: &[Sprite], light: Pos2, frame: Rect) -> Vec<(Pos2, Vec2, f32, f
 }
 /// Наименьший размер частицы на экране: снежинка в единицу на область в 740 была бы меньше точки, и просмотр казался пустым.
 const SPECK: f32 = 5.0;
-/// Область для записей без её размера: в игре таких две, а у остальных чаще всего 740 (5 из 16). Что берёт сама игра, неизвестно — предположение.
-const AREA: f32 = 740.0;
 /// Частицы в этот миг: место в долях области, поворот и номер кусочка текстуры. Одно и то же время даёт одно и то же.
 pub fn drops(s: &Storm, time: f32, count: usize) -> Vec<([f32; 2], f32, u32)> {
     let r = |i: usize, k: u32| { let mut x = (i as u32).wrapping_mul(0x9E37_79B9) ^ k.wrapping_mul(0x85EB_CA6B); x ^= x >> 15; x = x.wrapping_mul(0x2C1B_3C6D); x ^= x >> 12; x = x.wrapping_mul(0x297A_2D39); (x ^ x >> 15) as f32 / u32::MAX as f32 };

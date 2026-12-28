@@ -8,9 +8,6 @@ use anyhow::{bail, ensure, Context, Result};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// Родитель → дети менеджера сюжетов.
-pub type StoryTree = FxHashMap<Option<Key>, Vec<Key>>;
-
 pub const START_ENABLED: i64 = 1;
 
 /// Всё, что относится к одному квесту.
@@ -60,9 +57,20 @@ impl Session {
             _ => None,
         }
     }
+    /// Записи, перечисленные в массиве ссылок.
+    pub fn forms_at(&self, k: Key, path: &str) -> Vec<Key> {
+        let Ok((p, d)) = self.decode_winner(k) else { return vec![] };
+        tree::find(&d.nodes, path).map_or(vec![], |n| n.children.iter().filter_map(|c| match c.val() { Some(Val::Form(f)) => self.global(p, *f).filter(|_| *f != 0), _ => None }).collect())
+    }
     pub fn int_at(&self, k: Key, path: &str) -> Option<i64> {
         match leaf(&self.decode_winner(k).ok()?.1, path)? {
             Val::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+    pub fn f32_at(&self, k: Key, path: &str) -> Option<f32> {
+        match leaf(&self.decode_winner(k).ok()?.1, path)? {
+            Val::F32(x) => Some(*x),
             _ => None,
         }
     }
@@ -207,6 +215,20 @@ impl Session {
             Ok(t)
         })
     }
+    /// Сделать обычную тему темой сцены: так записаны все 49 тем сцен в модах из CK — категория «Scenes», вид `SCEN`, без ветки и без
+    /// надписи для игрока. Тему, которая уже в ветке, другого вида или чужая, не трогаем.
+    pub(crate) fn for_scene(&mut self, topic: Key) -> Result<()> {
+        let Some(r) = self.active.records.get(&topic).filter(|r| r.h.sig == *b"DIAL" && key_plugin(topic) == self.active.idx).cloned() else { return Ok(()) };
+        let mut subs = r.subs()?;
+        let is = |g: &[u8; 4], v: &[u8]| subs.iter().any(|s| s.sig == *g && s.data == v);
+        if subs.iter().any(|s| s.sig == *b"BNAM") || !is(b"SNAM", b"CUST") || !is(b"DATA", &[0; 4]) { return Ok(()) }
+        subs.retain(|s| s.sig != *b"FULL" || s.data.iter().any(|b| *b != 0));
+        for s in &mut subs {
+            match &s.sig { b"SNAM" => s.data = b"SCEN".to_vec(), b"DATA" => s.data = vec![0, 2, 14, 0], _ => {} }
+        }
+        self.put(topic, Some(r.with_subs(&subs)));
+        Ok(())
+    }
     /// Ветка вместе с начальной темой и первой репликой: пустая ветка в игре не видна.
     pub fn new_branch(&mut self, quest: Key, edid: &str) -> Result<(Key, Key)> {
         self.check_edid(edid)?;
@@ -249,6 +271,10 @@ impl Session {
             let next = used.max(s.int_at(scene, "LastActionIndex").unwrap_or(0)) + 1;
             let set = |k: &str, v: i64| EOp::Set(format!("Actions[{n}].{k}"), EVal::Val(Val::Int(v)));
             let mut ops = vec![EOp::Add("Actions".into()), set("Type", ty), set("ActorID", actor), set("Index", next), set("StartPhase", phase), set("EndPhase", phase), EOp::Set("LastActionIndex".into(), EVal::Val(Val::Int(next)))];
+            // Без этих полей реплика не крутила бы головой и не ждала между повторами. Числа — как у 46 действий из 48 в модах из CK.
+            if ty == 0 {
+                ops.extend([set("HeadtrackActorID", -1), EOp::Set(format!("Actions[{n}].LoopingMax"), EVal::Val(Val::F32(10.0))), EOp::Set(format!("Actions[{n}].LoopingMin"), EVal::Val(Val::F32(1.0))), set("EmotionType", 0), set("EmotionValue", 0)]);
+            }
             if ty == 2 {
                 ops.extend([EOp::Add(format!("Actions[{n}].Timer")), EOp::Set(format!("Actions[{n}].Timer.DurationSeconds"), EVal::Val(Val::F32(1.0)))]);
             }
@@ -356,6 +382,20 @@ impl Session {
     }
 
     // ───── фрагменты ─────
+
+    /// Записи квеста, на которых бывает код: он сам, реплики, сцены и пакеты.
+    pub fn quest_scripted(&self, q: Key, parts: &Parts) -> Vec<Key> {
+        let infos: Vec<Key> = parts.topics.par_iter().flat_map_iter(|t| self.ordered_infos(*t)).collect();
+        [q].into_iter().chain(infos).chain(parts.scenes.iter().copied()).chain(parts.packages.iter().copied()).collect()
+    }
+    /// Весь код квеста по порядку: стадии, реплики, сцены, пакеты. В CK это окно «Quest Info Results».
+    pub fn quest_code(&self, q: Key, parts: &Parts) -> Vec<(Key, Entry)> {
+        self.quest_scripted(q, parts).into_par_iter().flat_map_iter(|k| {
+            let mut v = self.fragments(k).unwrap_or_default();
+            v.sort_by_key(|e| e.slot);
+            v.into_iter().map(move |e| (k, e))
+        }).collect()
+    }
 
     pub fn fragments(&self, k: Key) -> Result<Vec<Entry>> {
         let p = *self.versions(k).last().context(t!("запись не найдена"))?;
@@ -573,48 +613,16 @@ impl Session {
 
     // ───── менеджер сюжетов ─────
 
-    /// Узлы менеджера сюжетов: родитель → дети по порядку. Корни лежат под ключом `None`.
-    pub fn story_tree(&self) -> StoryTree {
-        let all: Vec<(Key, Option<Key>, Option<Key>)> = self
-            .rows
-            .par_iter()
-            .filter(|r| r.alive && matches!(&r.sig, b"SMEN" | b"SMBN" | b"SMQN"))
-            .map(|r| (r.key, self.form_of(r.key, "ParentNode"), self.form_of(r.key, "PreviousNode")))
-            .collect();
-        let known: FxHashSet<Key> = all.iter().map(|x| x.0).collect();
-        let mut by: FxHashMap<Option<Key>, Vec<(Key, Option<Key>)>> = FxHashMap::default();
-        for (k, p, prev) in all {
-            by.entry(p.filter(|p| known.contains(p))).or_default().push((k, prev));
-        }
-        by.into_iter()
-            .map(|(p, mut v)| {
-                v.sort();
-                let mut out: Vec<Key> = vec![];
-                while !v.is_empty() {
-                    let i = v.iter().position(|(_, p)| p.is_none_or(|p| out.contains(&p) || !v.iter().any(|x| x.0 == p))).unwrap_or(0);
-                    let (k, prev) = v.remove(i);
-                    let at = prev.and_then(|p| out.iter().position(|x| *x == p)).map_or(out.len(), |i| i + 1);
-                    out.insert(at, k);
-                }
-                (p, out)
-            })
-            .collect()
-    }
     pub fn story_quests(&self, node: Key) -> Vec<Key> {
         let Ok((p, d)) = self.decode_winner(node) else { return vec![] };
         let list = tree::find(&d.nodes, "Quests").map(|n| n.children.as_slice()).unwrap_or_default();
         list.iter().filter_map(|c| c.children.iter().find(|x| x.key == "Quest")).filter_map(|x| if let Some(Val::Form(f)) = x.val() { self.global(p, *f) } else { None }).collect()
     }
+    /// Новый узел последним среди детей этого события или ветки.
     pub fn new_story_node(&mut self, sig: Sig, edid: &str, parent: Key) -> Result<Key> {
         ensure!(matches!(&sig, b"SMBN" | b"SMQN"), t!("создать можно ветку или узел квестов"));
-        ensure!(matches!(self.sig_of(parent), Some(s) if s == *b"SMEN" || s == *b"SMBN"), t!("узел добавляется в событие или ветку"));
-        self.check_edid(edid)?;
-        let last = self.story_tree().get(&Some(parent)).and_then(|v| v.last().copied());
-        self.txn(tf!("Создать узел {edid}"), None, |s| {
-            let k = s.create_in(sig, edid, None)?;
-            s.apply_ops(k, &[EOp::Set("ParentNode".into(), EVal::Form(Some(parent))), EOp::Set("PreviousNode".into(), EVal::Form(last))])?;
-            Ok(k)
-        })
+        let last = self.grove(sig).of(Some(parent)).last().copied();
+        self.sprout(sig, edid, Some(parent), last)
     }
 
     // ───── SEQ ─────

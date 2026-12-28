@@ -117,6 +117,78 @@ pub fn slab() -> Vec<u8> {
     for i in 0..9 { text(&mut set, if i < 2 { ["textures\\lod\\wall.dds", "textures\\lod\\wall_n.dds"][i] } else { "" }) }
     file(&[("NiNode", node), ("BSTriShape", shape), ("BSLightingShaderProperty", shader), ("BSShaderTextureSet", set)], &["Scene", "Slab"])
 }
+/// Коробка с картинкой и настоящим телом Havok; дно на нуле. `layer` — слой столкновений: 1 — стены, 4 — мелкие вещи.
+#[allow(dead_code)]
+pub fn brick(size: [f32; 3], layer: u8, picture: &str) -> Vec<u8> {
+    let half = size.map(|x| x / 2.0);
+    let node = {
+        let mut o = vec![];
+        for v in [0, 0, u32::MAX, 14] { u(&mut o, v) }
+        f(&mut o, &[0.0; 3]);
+        f(&mut o, &EYE);
+        f(&mut o, &[1.0]);
+        for v in [4, 1, 1, 0] { u(&mut o, v) }
+        o
+    };
+    let mut shape = vec![];
+    for v in [1, 0, u32::MAX, 14] { u(&mut shape, v) }
+    f(&mut shape, &[0.0; 3]);
+    f(&mut shape, &EYE);
+    f(&mut shape, &[1.0]);
+    u(&mut shape, u32::MAX);
+    f(&mut shape, &[0.0, 0.0, half[2], half.iter().map(|x| x * x).sum::<f32>().sqrt()]);
+    for v in [u32::MAX, 2, u32::MAX] { u(&mut shape, v) }
+    shape.extend(0x0001_B000_0065_0407u64.to_le_bytes());
+    shape.extend([12, 0, 24, 0]);
+    u(&mut shape, 24 * 28 + 72);
+    let byte = |x: f32| ((x + 1.0) * 127.5).round() as u8;
+    // Грань: ось, на которую она смотрит, и две оси рисунка.
+    let faces: Vec<([f32; 3], [f32; 3], [f32; 3])> = (0..3).flat_map(|k| [1.0f32, -1.0].map(|s| {
+        let axis = |i: usize, v: f32| std::array::from_fn(|j| if j == i { v } else { 0.0 });
+        (axis(k, s), axis((k + 1) % 3, s), axis((k + 2) % 3, 1.0))
+    })).collect();
+    for (n, a, b) in &faces {
+        for (x, y) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let p: [f32; 3] = std::array::from_fn(|i| (n[i] + a[i] * x + b[i] * y) * half[i] + if i == 2 { half[2] } else { 0.0 });
+            f(&mut shape, &[p[0], p[1], p[2], b[0]]);
+            for v in [x, y] { shape.extend((if v > 0.0 { 0x4000u16 } else { 0 }).to_le_bytes()) }
+            shape.extend([byte(n[0]), byte(n[1]), byte(n[2]), byte(b[1]), byte(a[0]), byte(a[1]), byte(a[2]), byte(b[2])]);
+        }
+    }
+    for i in 0..6u16 { for k in [0, 1, 2, 0, 2, 3] { shape.extend((i * 4 + k).to_le_bytes()) } }
+    u(&mut shape, 0);
+    let mut shader = vec![];
+    for v in [0, u32::MAX, 0, u32::MAX, 0x8040_0000, 5] { u(&mut shader, v) }
+    f(&mut shader, &[0.0, 0.0, 1.0, 1.0]);
+    u(&mut shader, 3);
+    f(&mut shader, &[0.0, 0.0, 0.0, 1.0]);
+    u(&mut shader, 3);
+    f(&mut shader, &[1.0, 0.0, 33.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
+    let mut set = vec![];
+    u(&mut set, 9);
+    for i in 0..9 { text(&mut set, if i == 0 { picture } else { "" }) }
+    let mut hit = vec![];
+    u(&mut hit, 0);
+    hit.extend(129u16.to_le_bytes());
+    u(&mut hit, 5);
+    let mut body = vec![];
+    u(&mut body, 6);
+    body.extend([layer, 0, 0, 0]);
+    body.extend([0; 44]);
+    f(&mut body, &[0.0, 0.0, half[2] / 69.99125, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    body.extend([0; 96]);
+    f(&mut body, &[if layer == 1 { 0.0 } else { 10.0 }, 0.1, 0.05, 1.0, 1.0, 0.5, 0.0, 0.3, 104.4, 31.57, 0.15]);
+    body.extend([if layer == 1 { 7 } else { 2 }, 1, 1, 1]);
+    body.extend([0; 16]);
+    u(&mut body, 0);
+    body.extend([0, 0]);
+    let mut form = vec![];
+    u(&mut form, 0);
+    f(&mut form, &[0.0, 0.0, 0.0]);
+    f(&mut form, &half.map(|x| x / 69.99125));
+    f(&mut form, &[0.0]);
+    file(&[("NiNode", node), ("BSTriShape", shape), ("BSLightingShaderProperty", shader), ("BSShaderTextureSet", set), ("bhkCollisionObject", hit), ("bhkRigidBodyT", body), ("bhkBoxShape", form)], &["Scene", "Box"])
+}
 /// Модель кадра камеры: узел едет от одного места к другому за `long` секунд.
 #[allow(dead_code)]
 pub fn dolly(from: [f32; 3], to: [f32; 3], long: f32) -> Vec<u8> {

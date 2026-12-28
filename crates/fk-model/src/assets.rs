@@ -143,7 +143,8 @@ impl Assets {
     pub fn loose(&self, path: &str) -> Option<PathBuf> {
         self.place(path).filter(|p| p.is_file())
     }
-    fn place(&self, path: &str) -> Option<PathBuf> {
+    /// Где на диске лежит этот путь игры: файл или папка.
+    pub fn place(&self, path: &str) -> Option<PathBuf> {
         if path.split('\\').any(|x| x == ".." || x.contains(':')) {
             return None;
         }

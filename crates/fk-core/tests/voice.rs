@@ -83,7 +83,7 @@ fn every_export_has_its_rows() {
         match sig {
             b"GMST" => x.s.edit(k, &[txt("Value", "Да")]).unwrap(),
             b"FACT" => x.s.edit(k, &[EOp::Add("Ranks".into()), EOp::Add("Ranks[0].MaleTitle".into()), txt("Ranks[0].MaleTitle", "Новичок")]).unwrap(),
-            b"RELA" => x.s.edit(k, &[EOp::Add("Data".into()), form("Data.Parent", x.anna), form("Data.Child", x.boris)]).unwrap(),
+            b"RELA" => x.s.edit(k, &[form("Data.Parent", x.anna), form("Data.Child", x.boris)]).unwrap(),
             b"BPTD" => x.s.edit(k, &[EOp::Add("BodyParts".into()), txt("BodyParts[0].PartNode", "NPC Head")]).unwrap(),
             _ => {}
         }

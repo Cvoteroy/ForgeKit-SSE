@@ -1,5 +1,7 @@
 //! Проверки там, где одно должно точно прилегать к другому: порталы к стенам комнат и вода соседних ячеек друг к другу.
-//! В CK это «Validate room/portal alignment» и «Validate water geometry». Что именно проверяет CK, неизвестно: здесь то,
+//! В CK это «Validate room/portal alignment» и «Validate water geometry». Правила CK сняты с самой программы: портал и стены
+//! обеих комнат должны лежать в одной плоскости с точностью [`FLUSH`]; у воды проверяется устройство модели (`census::water`).
+//! Остальное — то,
 //! из-за чего в игре пропадают комнаты и видны ступени воды.
 use crate::land::{Lands, SIDE};
 use crate::place::builtin::{PORTAL, ROOM};
@@ -14,6 +16,24 @@ type V3 = [f32; 3];
 type Grid = (i32, i32);
 /// Столько единиц между порталом и стеной ещё не ошибка: у Bethesda каждый четвёртый неточный портал ближе этого.
 const GAP: f32 = 16.0;
+/// Допуск CK (`fPortalTolerance`): и для наклона плоскостей, и для расстояния между ними.
+const FLUSH: f32 = 0.1;
+
+/// Насколько стена комнаты, ближайшая к плоскости портала, наклонена к ней и насколько от неё отстоит.
+fn askew(room: &Placed, half: V3, portal: &Placed, thin: usize) -> (f32, f32) {
+    let (m, r) = (matrix(portal.spot.rot), matrix(room.spot.rot));
+    let dot = |a: V3, b: V3| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
+    let n: V3 = std::array::from_fn(|i| m[i][thin]);
+    let d = dot(n, portal.spot.pos);
+    (0..6).map(|k| {
+        let (axis, sign) = (k / 2, if k % 2 == 0 { 1.0 } else { -1.0 });
+        let w: V3 = std::array::from_fn(|i| r[i][axis] * sign);
+        // Стена смотрит в ту же сторону, что и портал, или в обратную: плоскость от этого не меняется.
+        let turn = if dot(w, n) < 0.0 { -1.0 } else { 1.0 };
+        let lean = (0..3).map(|i| (w[i] * turn - n[i]).powi(2)).sum::<f32>().sqrt();
+        (lean, ((dot(w, room.spot.pos) + half[axis]) * turn - d).abs())
+    }).min_by(|a, b| ((a.0 * 1000.0).round(), a.1).partial_cmp(&((b.0 * 1000.0).round(), b.1)).unwrap_or(std::cmp::Ordering::Equal)).unwrap()
+}
 
 /// Точка в осях объекта.
 fn local(at: &Spot, p: V3) -> V3 {
@@ -87,7 +107,10 @@ impl Session {
                 let name = self.form_id(end);
                 let off = corners.iter().map(|c| from_wall(room, *half, *c)).fold(f32::MIN, f32::max);
                 let deep = -from_wall(room, *half, p.spot.pos);
-                if off > GAP { say(p, tf!("портал выходит за стены комнаты {name}"), off) } else if deep > GAP { say(p, tf!("портал стоит внутри комнаты {name}, а не на её стене"), deep) }
+                if off > GAP { say(p, tf!("портал выходит за стены комнаты {name}"), off) } else if deep > GAP { say(p, tf!("портал стоит внутри комнаты {name}, а не на её стене"), deep) } else {
+                    let (lean, by) = askew(room, *half, p, thin);
+                    if lean > FLUSH { say(p, tf!("портал повёрнут относительно стены комнаты {name}, градусы"), (lean / 2.0).min(1.0).asin().to_degrees() * 2.0) } else if by > FLUSH { say(p, tf!("портал не в одной плоскости со стеной комнаты {name}: об этом предупреждает и CK"), by) }
+                }
             }
         }
         for (a, _) in &rooms {

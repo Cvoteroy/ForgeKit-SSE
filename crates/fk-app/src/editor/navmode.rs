@@ -72,6 +72,15 @@ pub struct NavMode {
     pub list: bool,
     pub calc: super::navgen::Gen,
     find: String,
+    /// Навмеш, в котором ищут треугольник; пусто — выбранный.
+    find_in: String,
+    /// Которая по счёту ошибка показана последней.
+    step: usize,
+    /// Окна «Укрытие стороны» и «Свойства треугольника».
+    pub edge: super::navprops::Edge,
+    pub props: bool,
+    /// Клавиша «камера к выбранному» нажата, но ею же держат ось: решается, когда её отпустят.
+    center: bool,
 }
 
 /// Навмеш рисуется чуть выше пола, иначе он мерцал бы на нём.
@@ -84,7 +93,7 @@ fn side(a: u16, b: u16) -> (u16, u16) {
 }
 
 impl NavMode {
-    fn net(&self, k: Key) -> Option<&Net> {
+    pub(super) fn net(&self, k: Key) -> Option<&Net> {
         self.nets.iter().find(|n| n.key == k)
     }
     /// Где точка сейчас, с учётом того, что её тащат.
@@ -116,7 +125,7 @@ impl NavMode {
         self.edges.clear();
         self.faces.clear();
     }
-    fn any(&self) -> bool {
+    pub(super) fn any(&self) -> bool {
         !self.dots.is_empty() || !self.edges.is_empty() || !self.faces.is_empty()
     }
     pub fn set_part(&mut self, p: Part) {
@@ -358,8 +367,8 @@ pub enum NavDo {
     /// Переход между двумя выбранными сторонами; `true` — спрыгивание с верхней на нижнюю.
     Portal(bool),
     Unlink,
-    /// Укрытие выбранных сторон: высота от 0 до 15.
-    Cover(u16),
+    /// Укрытие выбранных сторон: высота от 0 до 15 и бока; `None` — посчитать их по краю навмеша.
+    Cover(u16, Option<u16>),
     HideNet,
     ShowNets,
 }
@@ -460,17 +469,12 @@ impl Editor {
                     b(ui, e == 2, t!("Переход"), &tip(t!("Связать две стороны: NPC пройдёт из одной в другую"), Cmd::NavPrefer), NavDo::Portal(false));
                     b(ui, e == 2, t!("Спрыгивание"), &tip(t!("С верхней стороны на нижнюю"), Cmd::NavJump), NavDo::Portal(true));
                     b(ui, e > 0, t!("Убрать переходы"), t!("Отвязать выбранные стороны"), NavDo::Unlink);
-                    ui.add_enabled_ui(e > 0, |ui| ui.menu_button(t!("Укрытие"), |ui| {
-                        for (h, t) in [(0, t!("нет")), (2, t!("обрыв")), (4, t!("64: присев")), (6, "96"), (8, t!("128: стоя")), (12, "192"), (15, t!("240 и выше"))] {
-                            if ui.button(t).clicked() {
-                                act.set(Some(NavDo::Cover(h)));
-                            }
-                        }
-                    }).response.on_hover_text(t!("Высота стены вдоль стороны в единицах игры")));
+                    if ui.selectable_label(n.edge.open, t!("Укрытие…")).on_hover_text(tip(t!("Высота стены вдоль стороны и откуда из-за неё выглядывают"), Cmd::NavEdgeCover)).clicked() { n.edge.open ^= true }
                 }
                 Part::Face => {
                     b(ui, faces, t!("Вода"), &tip(t!("Треугольник под водой"), Cmd::NavWater), NavDo::Flag(flag::WATER));
                     b(ui, faces, t!("Предпочтительный"), &tip(t!("NPC выбирают такие треугольники охотнее"), Cmd::NavPrefer), NavDo::Flag(flag::PREFERRED));
+                    if ui.selectable_label(n.props, t!("Свойства…")).on_hover_text(t!("Номер, соседи, признаки и укрытия. Открывается и двойным щелчком по треугольнику")).clicked() { n.props ^= true }
                     b(ui, faces, t!("Без крупных"), t!("Крупные существа сюда не заходят"), NavDo::Flag(flag::NO_LARGE));
                     b(ui, faces, t!("Связанные"), &tip(t!("Выбрать всё, куда отсюда можно дойти"), Cmd::NavDrop), NavDo::Flood);
                     b(ui, faces, t!("Остальные"), &tip(t!("Выбрать всё, что с этим не связано"), Cmd::NavInverse), NavDo::Inverse);
@@ -506,6 +510,7 @@ impl Editor {
         }
         ui.horizontal_wrapped(|ui| self.nav_gen_bar(ui));
         self.nav_flaws_ui(ui.ctx());
+        self.nav_props_ui(ui.ctx());
         self.nav_gen_ui(ui.ctx());
     }
 
@@ -578,6 +583,13 @@ impl Editor {
             add.0.into_iter().for_each(|d| if !n.dots.contains(&d) { n.dots.push(d) });
             add.1.into_iter().for_each(|d| if !n.edges.contains(&d) { n.edges.push(d) });
             n.faces.extend(add.2);
+            return;
+        }
+        if r.double_clicked() && w.nav.part == Part::Face && !w.nav.faces.is_empty() { w.nav.props = true }
+        // Ctrl и правая кнопка — место, которое проба пути обходит, как в CK.
+        if mods.command && w.nav.calc.path_open && w.right_click(r) {
+            let at = w.surface(m, aspect).map(|s| s.0);
+            if let Some(p) = at { let r = self.nav_avoid(p); self.done(r, |_| None); }
             return;
         }
         if r.clicked() {
@@ -782,16 +794,22 @@ impl Editor {
                     Ok(())
                 })?;
             }
-            NavDo::Cover(h) => {
+            NavDo::Cover(h, sides) => {
                 let edges = n.edges.clone();
                 let mut third = 0;
                 self.s.edit_navs(&keys, t!("укрытие"), |k, d| {
-                    for f in &mut d.faces {
+                    // Бока считаются по целому навмешу, поэтому заранее: ниже он уже меняется.
+                    let around: Vec<[u16; 3]> = if sides.is_some() { vec![] } else { (0..d.faces.len()).map(|f| std::array::from_fn(|e| {
+                        let v = d.faces[f].v;
+                        let (a, b) = side(v[e], v[(e + 1) % 3]);
+                        if edges.contains(&(k, a, b)) { fk_core::cover::sides(d, f, e, &Default::default()).unwrap_or(0) } else { 0 }
+                    })).collect() };
+                    for (i, f) in d.faces.iter_mut().enumerate() {
                         for e in 0..3 {
                             let (a, b) = side(f.v[e], f.v[(e + 1) % 3]);
                             if !edges.contains(&(k, a, b)) { continue }
                             // У треугольника есть место для укрытий только двух сторон.
-                            if !fk_core::cover::set(f, e, h, fk_core::cover::PAST_END | fk_core::cover::PAST_START) { third += 1 }
+                            if !fk_core::cover::set(f, e, h, sides.unwrap_or_else(|| around[i][e])) { third += 1 }
                             // Треугольник мог повернуться: остальные его стороны уже под другими номерами.
                             break;
                         }
@@ -829,8 +847,20 @@ impl Editor {
         }
         Ok(None)
     }
+    /// Камера к середине выбранного: клавиша C в режиме навмеша CK.
+    pub fn nav_center(&mut self) {
+        let v: Vec<V3> = self.world.nav.points().into_iter().filter_map(|d| self.world.nav.at(d)).collect();
+        if v.is_empty() { return }
+        let (lo, hi) = v.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(a, b), p| (std::array::from_fn(|i| a[i].min(p[i])), std::array::from_fn(|i| b[i].max(p[i]))));
+        let size = (0..3).map(|i| hi[i] - lo[i]).fold(0.0, f32::max);
+        if let Some(c) = &mut self.world.cam {
+            c.target = std::array::from_fn(|i| (lo[i] + hi[i]) / 2.0);
+            // Издали выбранное не разглядеть, а большое не должно вылезать за край окна.
+            c.distance = c.distance.clamp((size * 0.8).max(150.0), (size * 2.5).max(900.0));
+        }
+    }
     /// Показать треугольник: выбрать его и подвинуть к нему камеру.
-    fn nav_show(&mut self, k: Key, f: usize) {
+    pub(super) fn nav_show(&mut self, k: Key, f: usize) {
         let w = &mut self.world;
         let Some(p) = w.nav.net(k).filter(|n| f < n.d.faces.len()).map(|n| n.d.middle(f)) else { return };
         w.nav.set_part(Part::Face);
@@ -846,7 +876,9 @@ impl Editor {
         let (mut open, mut go) = (true, None);
         let mut look = None;
         let mut find = std::mem::take(&mut self.world.nav.find);
-        egui::Window::new(t!("Проверка навмеша")).open(&mut open).default_width(430.0).show(ctx, |ui| {
+        let mut find_in = std::mem::take(&mut self.world.nav.find_in);
+        let (mut step, mut gone, mut lost) = (self.world.nav.step, None, false);
+        crate::windows::window(ctx, t!("Проверка навмеша"), egui::Id::unique("navcheck"), &mut open).default_pos(below_menu(ctx)).default_width(430.0).show(ctx, |ui| {
             if self.world.nav.checking.is_some() {
                 ui.label(t!("Проверяю…"));
             } else if all.is_empty() {
@@ -860,16 +892,40 @@ impl Editor {
                     }
                 }
             });
+            // «Next Warning» и «Delete Warning Triangle» окна CK «Select Triangle».
+            ui.horizontal(|ui| {
+                let some = all.iter().filter(|x| x.1.kind != Kind::Parts).count();
+                if ui.add_enabled(some > 0, egui::Button::new(t!("Следующая ошибка"))).clicked() {
+                    let (k, f) = all.iter().filter(|x| x.1.kind != Kind::Parts).nth(step % some).unwrap();
+                    (go, look) = (Some((*k, f.tri.unwrap_or(0))), Some(f.at));
+                    step = step % some + 1;
+                }
+                let at = step.checked_sub(1).and_then(|i| all.iter().filter(|x| x.1.kind != Kind::Parts).nth(i)).and_then(|(k, f)| Some((*k, f.tri?)));
+                if ui.add_enabled(at.is_some(), egui::Button::new(t!("Удалить её треугольник"))).on_hover_text(t!("Треугольник ошибки, показанной последней")).clicked() { gone = at }
+                if some > 0 { ui.weak(tf!("{} из {some}", step.min(some))); }
+            });
             ui.horizontal(|ui| {
                 ui.label(t!("Треугольник №"));
                 let r = named(ui.add(egui::TextEdit::singleline(&mut find).desired_width(70.0)), t!("Номер треугольника"));
-                if r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)) {
-                    let k = self.world.nav.faces.first().map(|f| f.0).or(self.world.nav.nets.first().map(|n| n.key));
-                    go = k.zip(find.trim().parse().ok());
+                ui.label(t!("навмеш"));
+                let q = named(ui.add(egui::TextEdit::singleline(&mut find_in).hint_text(t!("выбранный")).desired_width(90.0)), t!("FormID навмеша"));
+                let enter = (r.lost_focus() || q.lost_focus()) && ui.input(|i| i.key_pressed(K::Enter));
+                if ui.button(t!("Перейти")).clicked() || enter {
+                    let id = find_in.trim().to_lowercase();
+                    let k = if id.is_empty() { self.world.nav.faces.first().map(|f| f.0).or(self.world.nav.nets.first().map(|n| n.key)) } else { self.world.nav.nets.iter().map(|n| n.key).find(|k| self.s.form_id(*k).to_lowercase().ends_with(&id)) };
+                    go = k.zip(if find.trim().is_empty() { Some(0) } else { find.trim().parse().ok() });
+                    lost = go.is_none_or(|(k, f)| self.world.nav.net(k).is_none_or(|n| f >= n.d.faces.len()));
                 }
             });
         });
-        self.world.nav.find = find;
+        (self.world.nav.find, self.world.nav.find_in, self.world.nav.step) = (find, find_in, step);
+        if lost { self.say(t!("В открытых навмешах такого треугольника нет"), true) }
+        if let Some((k, f)) = gone {
+            self.world.nav.set_part(Part::Face);
+            self.world.nav.faces = [(k, f)].into();
+            self.nav_do(NavDo::Delete);
+            return;
+        }
         if !open {
             self.world.nav.list = false;
         }
@@ -908,7 +964,14 @@ impl Editor {
         if on(Cmd::NavHide) { act = Some(NavDo::HideNet) }
         if on(Cmd::NavPrefer) { act = Some(if m.part == Part::Edge { NavDo::Portal(false) } else { NavDo::Flag(flag::PREFERRED) }) }
         if on(Cmd::NavWater) { act = Some(NavDo::Flag(flag::WATER)) }
+        if on(Cmd::NavEdgeCover) && m.part == Part::Edge { m.edge.open = true }
+        // C держат и для сдвига по оси Y: камера едет, только если за это время ничего не потянули.
+        if on(Cmd::NavCenter) { m.center = true }
+        if m.center && (m.drag.is_some() || ctx.input(|i| i.pointer.any_down())) { m.center = false }
+        let center = m.center && ctx.input(|i| i.keys_down.is_empty());
+        if center { m.center = false }
         if on(Cmd::NavSplit) && m.part == Part::Edge && m.drag.is_none() { act = Some(NavDo::Split) }
+        if center { self.nav_center() }
         if let Some(a) = act {
             self.nav_do(a);
         }

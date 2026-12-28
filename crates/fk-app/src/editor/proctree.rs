@@ -17,8 +17,12 @@ pub struct ProcTree {
     drag: Option<usize>,
     /// Показывать в отдельном окне: в узкой колонке большое дерево не помещается.
     pub wide: bool,
+    /// Новой процедуре — новые входные значения, даже если подходящие в пакете уже есть.
+    pub anew: bool,
     /// Процедуры, для которых есть образец; ищутся один раз.
     known: Option<(usize, Vec<String>)>,
+    /// Скопированный шаг: пакет и номер.
+    taken: Option<(Key, usize)>,
 }
 /// Что значит вид ветви — словами.
 fn about(kind: &str) -> (&'static str, &'static str) {
@@ -85,7 +89,7 @@ impl Editor {
         if self.procs.wide {
             let mut on = true;
             let name = self.s.row(k).map(|r| r.edid.to_string()).unwrap_or_default();
-            egui::Window::new(format!("{title}: {name}")).id(egui::Id::unique("procwin")).open(&mut on).default_size([940.0, 520.0]).show(ui.ctx(), |ui| {
+            crate::windows::window(ui.ctx(), format!("{title}: {name}"), egui::Id::unique("procwin"), &mut on).default_pos(below_menu(ui.ctx())).default_size([940.0, 520.0]).show(ui.ctx(), |ui| {
                 self.proc_canvas(ui, own, &mut tweak);
                 if own { self.proc_edit(ui, &mut tweak) }
             });
@@ -166,6 +170,8 @@ impl Editor {
         if self.procs.known.as_ref().is_none_or(|k| k.0 != count) {
             self.procs.known = Some((count, self.s.known_procs().into_iter().map(|k| k.0).collect()));
         }
+        let mut anew = self.procs.anew;
+        let mut taken = self.procs.taken;
         let t = &self.procs;
         let cur = t.steps.get(t.cur);
         // Новое встаёт в выбранную ветвь, а если выбрана процедура — рядом с ней.
@@ -174,8 +180,12 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             ui.menu_button(t!("+ Процедура"), |ui| {
                 if names.is_empty() { ui.weak(t!("В открытых плагинах нет ни одного шаблона пакета")); }
-                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| for n in &names { if ui.button(n).clicked() { *tweak = Some(Tweak::Proc(to, n.clone())); ui.close() } });
+                let mut reuse = !anew;
+                if ui.checkbox(&mut reuse, t!("Брать готовые данные пакета")).on_hover_text(t!("Процедура возьмёт входные значения того же вида, которые в пакете уже есть. Без галочки получит новые")).changed() { anew = !reuse }
+                ui.separator();
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| for n in &names { if ui.button(n).clicked() { *tweak = Some(Tweak::Proc(to, n.clone(), !anew)); ui.close() } });
             });
+            if let Some((from, step)) = t.taken.filter(|x| self.s.exists(x.0)) { if ui.button(t!("Вставить")).on_hover_text(t!("Скопированный шаг — в выбранную ветвь. Из другого пакета придут и нужные ему входные значения")).clicked() { *tweak = Some(Tweak::Paste(to, from, step)) } }
             ui.menu_button(t!("+ Ветвь"), |ui| for b in BRANCHES { let (n, h) = about(b); if ui.button(n).on_hover_text(format!("{b}: {h}")).clicked() { *tweak = Some(Tweak::Branch(to, b.into())) } });
             let Some(s) = cur else { return };
             ui.menu_button(t!("Обернуть"), |ui| for b in BRANCHES { let (n, h) = about(b); if ui.button(n).on_hover_text(h).clicked() { *tweak = Some(Tweak::Wrap(t.cur, b.into())) } }).response.on_hover_text(t!("Поместить шаг внутрь новой ветви"));
@@ -183,9 +193,12 @@ impl Editor {
             let i = sib.iter().position(|x| *x == t.cur).unwrap_or(0);
             if named(ui.add_enabled(i > 0, egui::Button::new("▲")), t!("Шаг выше")).clicked() { *tweak = Some(Tweak::Move(t.cur, s.parent, i - 1)) }
             if named(ui.add_enabled(i + 1 < sib.len(), egui::Button::new("▼")), t!("Шаг ниже")).clicked() { *tweak = Some(Tweak::Move(t.cur, s.parent, i + 1)) }
+            if ui.button(t!("Копировать")).on_hover_text(t!("Шаг вместе со всем, что внутри. Вставить его можно и в другой шаблон пакета")).clicked() { taken = t.key.map(|k| (k.0, t.cur)) }
             if ui.button(t!("Убрать шаг")).on_hover_text(t!("Вместе со всем, что внутри")).clicked() { *tweak = Some(Tweak::Remove(t.cur)) }
         });
-        let Some(s) = cur else { return };
+        (self.procs.anew, self.procs.taken) = (anew, taken);
+        let t = &self.procs;
+        let Some(s) = t.steps.get(t.cur) else { return };
         if let Some(b) = &s.branch {
             ui.horizontal_wrapped(|ui| {
                 let r = egui::ComboBox::from_id_salt("branch").selected_text(about(b).0).show_ui(ui, |ui| for x in BRANCHES { if ui.selectable_label(b == x, about(x).0).on_hover_text(about(x).1).clicked() && b != x { *tweak = Some(Tweak::Kind(t.cur, x.into())) } });

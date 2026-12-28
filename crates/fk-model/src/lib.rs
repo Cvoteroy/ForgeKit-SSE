@@ -1,6 +1,7 @@
 //! Модели и текстуры. Здесь нет ничего про видеокарту: рисует отдельный модуль.
 #[macro_use]
 extern crate fk_lang;
+pub mod echo;
 pub mod assets;
 pub mod body;
 pub mod census;
