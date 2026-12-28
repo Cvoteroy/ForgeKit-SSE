@@ -5,11 +5,11 @@
 The windows for quests, dialogue, scenes and the story manager, all the right-click menus and the keys of the *View* menu were compared with the Creation Kit; what was missing was added. There was no game in this check either.
 
 **New: quests and dialogue**
-- Stages, aliases, scene phases and actors, faction ranks and 14 more kinds of condition parameters are chosen by name instead of a number. Conditions are written out in words.
-- *How it is filled*: the fill type of an alias, as in the windows of the Creation Kit. Changing it removes the fields of the old type.
-- Dialogue graph: the conditions of the chosen line with those around it, *Suppose that* to try different answers, *Around the topic*, a counter of characters.
+- Stages, aliases, scene phases and actors, faction ranks and 14 more kinds of condition parameters are chosen by name instead of a number. A condition is one readable line, such as `GetStage(MillersDebt) < 10`.
+- *Fill type* of an alias, as in the windows of the Creation Kit. Changing it removes the fields of the old type.
+- Dialogue graph: the conditions of the chosen line with those around it, *Assume that* to try different answers, *Around the topic*, a counter of characters.
 - Right-click menus: move or copy lines to another topic, a topic to another branch, a branch, scene or package to another quest. Alias numbers follow the names of the aliases, and aliases the new quest does not have are listed.
-- Shared lines, a phase inserted before another, copies of scene actions, of aliases with their scripts, of stages and objectives.
+- Shared lines (*Shared Info*), a phase inserted before another, copies of scene actions, of aliases with their scripts, of stages and objectives.
 - Whole quest: compile all of its scripts, export its dialogue or scenes, all of its code in one list.
 - Story manager: drag nodes, change their order, search, properties next to the tree.
 - Package procedure tree: a step with everything inside it is copied and pasted, also into another template.
@@ -23,12 +23,12 @@ The windows for quests, dialogue, scenes and the story manager, all the right-cl
 
 **New: world and navmesh**
 - Navmesh: triangle properties, cover of an edge, go to a triangle by number, next warning. The path test knows the height and radius of the body and places that cost more. The keys follow the Creation Kit: `O` preferred, `M` merge, `E` cover, `C` camera; water moved to `Shift+O`.
-- *Texture use* of a cell: which textures cover each quarter and how much, replace or remove one (`Shift+I` in the land mode).
+- *Cell textures*: which textures cover each quarter and how much, replace or remove one (`Shift+I` in the land mode).
 - *World → Rebuild location lists* and `forgekit-cli locations` for mods made earlier.
 - With the keys of the Creation Kit: sky `6`, fog `Ctrl+5`, trees `Alt+T`, light icons `Ctrl+I`, sound icons `S`, occlusion planes `U`, Havok `Alt+H`, picking `/`. In that set the world window opens with `Ctrl+Shift+5`.
 
 **New: records and windows**
-- The table has folders inside every type of record and *changed only*, as the Object Window does. Types can get a colour or be hidden, and such views are saved as templates.
+- The table has folders inside every type of record and *edited only*, as the Object Window does. Types can get a colour or be hidden, and such views are saved as templates.
 - Preview: wireframe and points, wind, a picture as the background, floor height, a push for a falling body, the levels of detail built into a model. An idle record finds its animation through the behavior graph by itself.
 - Collision layers: which layers collide with some and not with others. Perk tree: another perk or skill in the same node. *Duplicate* in the trees of animations, camera paths and the story manager.
 - Archive: the list of files is saved and loaded as `.achlist`.
