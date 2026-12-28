@@ -3027,8 +3027,17 @@ fn a_sound_descriptor_is_auditioned_and_a_room_is_tried() {
     };
     ed(&mut h).open(k);
     steps(&mut h, 3);
+    // Без динамиков (сервер сборки, Wine) играть не на чем: программа обязана это сказать, а числа помещения проверяются всё равно.
+    let mute = fk_app::sound::speakers() == 0;
+    if mute {
+        click(&mut h, "Проиграть");
+        wait(&mut h, "об ошибке не сказано", &|n| n.error.is_some() && n.what.is_none());
+        steps(&mut h, 2);
+        let e = ed(&mut h).audio().now().error.unwrap();
+        assert!(h.query_by_label(&e).is_some(), "ошибка не видна в окне: {e}");
+    }
     let mut heard = std::collections::HashSet::new();
-    for _ in 0..40 {
+    for _ in 0..if mute { 0 } else { 40 } {
         click(&mut h, "Проиграть");
         wait(&mut h, "звук не пошёл", &|n| n.len > 0.0);
         let n = ed(&mut h).audio().now();
@@ -3041,13 +3050,13 @@ fn a_sound_descriptor_is_auditioned_and_a_room_is_tried() {
         wait(&mut h, "звук не остановился", &|n| n.what.is_none());
         if heard.len() == 3 { break }
     }
-    assert_eq!(heard.len(), 3, "звучат все файлы записи: {heard:?}");
+    assert!(mute || heard.len() == 3, "звучат все файлы записи: {heard:?}");
     // Старая запись SOUN ведёт к описанию, и играет оно, а не голый файл.
     let e = ed(&mut h);
     let at = e.s.decode_winner(old).unwrap().1.nodes.iter().find(|n| matches!(n.val(), Some(Val::Form(_)))).map(|n| n.key.to_string()).unwrap_or("SoundDescriptor".into());
     e.s.edit(old, &[EOp::Set(at, EVal::Form(Some(k)))]).unwrap();
     e.audition(old, None);
-    wait(&mut h, "SOUN", &|n| n.len > 50.0);
+    if !mute { wait(&mut h, "SOUN", &|n| n.len > 50.0); }
     // Помещение: готовый набор одним шагом, и звук в нём длиннее на хвост.
     let e = ed(&mut h);
     e.s.edit(k, &[EOp::Set("Values.Looping".into(), EVal::Val(Val::Int(0)))]).unwrap();
@@ -3057,6 +3066,7 @@ fn a_sound_descriptor_is_auditioned_and_a_room_is_tried() {
     assert_eq!(e.s.history().count(), steps0 + 1);
     let r = e.room(room);
     assert_eq!((r.decay, r.high, r.hf, r.room, r.early, r.late, r.early_at, r.late_at), (2.91, 1.3, 5000.0, -10.0, -6.0, -3.0, 0.015, 0.022));
+    if mute { return }
     e.audition(k, Some(r));
     wait(&mut h, "помещение", &|n| n.len > 0.0 && n.what.is_some());
     let n = ed(&mut h).audio().now();
