@@ -13,7 +13,11 @@ impl Editor {
         // «Найти подходящее» без условий и события в записи ничем не отличается от «пусто»: выбранное помнится здесь.
         let (id, me) = (egui::Id::unique(("fill", q, whole("AliasID"), loc)), whole("AliasID"));
         let real = fill_of(n, loc);
-        let mut now = if real == Fill::Empty { ui.data(|d| d.get_temp(id)).unwrap_or(real) } else { real };
+        let now = if real == Fill::Empty { ui.data(|d| d.get_temp(id)).unwrap_or(real) } else { real };
+        // «Игрок» — сокращение для конкретной ссылки, отдельного режима в ESP нет.
+        let player = if loc { None } else { self.s.player_ref() };
+        let is_player = real == Fill::Specific && player.is_some_and(|k|
+            matches!(child(n, "Reference").and_then(|r| r.val()), Some(Val::Form(f)) if self.s.global(p, *f) == Some(k)));
         let mut take = |keys: &[&str]| -> Vec<(&tree::Node, String)> {
             let (a, b) = std::mem::take(rest).into_iter().partition(|x: &(&tree::Node, String)| keys.contains(&x.0.key));
             *rest = b;
@@ -23,17 +27,34 @@ impl Editor {
         self.nodes_form(ui, q, p, &top, vec![]);
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let was = now;
+            let was = (!is_player).then_some(now);
+            let mut choice = was;
             ui.horizontal(|ui| {
                 ui.strong(t!("Как заполняется"));
-                named(egui::ComboBox::from_id_salt(("fill", path)).width(260.0).selected_text(now.title(loc)).show_ui(ui, |ui| for f in Fill::all(loc) {
-                    ui.selectable_value(&mut now, *f, f.title(loc));
+                let title = if is_player { t!("Игрок") } else { now.title(loc) };
+                named(egui::ComboBox::from_id_salt(("fill", path)).width(260.0).selected_text(title).show_ui(ui, |ui| for f in Fill::all(loc) {
+                    if !loc && *f == Fill::Specific {
+                        ui.add_enabled_ui(player.is_some(), |ui| ui.selectable_value(&mut choice, None, t!("Игрок")))
+                            .response.on_disabled_hover_text(t!("Для выбора игрока загрузите Skyrim.esm"));
+                    }
+                    ui.selectable_value(&mut choice, Some(*f), f.title(loc));
                 }).response, t!("Как заполняется"));
             });
-            if now != was {
-                ui.data_mut(|d| d.insert_temp(id, now));
-                let r = self.s.set_fill(q, path, now);
-                self.done(r, |_| None);
+            if choice != was {
+                let r = match choice {
+                    None => self.s.set_player_alias(q, path),
+                    Some(Fill::Specific) if is_player => self.s.edit(q, &[EOp::Set(format!("{path}.Reference"), EVal::Form(None))]),
+                    Some(f) => self.s.set_fill(q, path, f),
+                };
+                if self.done(r, |_| None).is_some() {
+                    ui.data_mut(|d| {
+                        if choice == Some(Fill::Match) { d.insert_temp(id, Fill::Match); } else { d.remove::<Fill>(id); }
+                    });
+                }
+                return;
+            }
+            if is_player {
+                take(&["Reference"]);
                 return;
             }
             match now {

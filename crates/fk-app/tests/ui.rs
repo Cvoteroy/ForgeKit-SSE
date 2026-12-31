@@ -2359,6 +2359,30 @@ fn choose(h: &mut Harness<'static, fk_app::App>, list: &str, item: &str) {
     steps(h, 3);
 }
 
+#[test]
+fn player_alias_is_selected_in_fill_menu() {
+    let (t, mut h) = harness();
+    let mut master = fk_core::plugin::Header::new(false, 1.7);
+    master.h.flags = 1;
+    let mut bytes = vec![];
+    master.write(&mut bytes);
+    std::fs::write(t.path().join("Skyrim.esm"), bytes).unwrap();
+    let mut s = Session::load(t.path(), &["Skyrim.esm".into()], ActiveSpec::New { name: "Ui.esp".into(), light: true, version: 1.7 }, "russian").unwrap();
+    let q = s.create(*b"QUST", "PlayerQuest").unwrap();
+    s.edit(q, &[EOp::Add("ReferenceAlias".into())]).unwrap();
+    *ed(&mut h) = editor(s);
+    ed(&mut h).open_quest(q);
+    steps(&mut h, 3);
+    click(&mut h, "Алиасы");
+    assert!(h.query_all_by_label("Игрок").next().is_none());
+    choose(&mut h, "Как заполняется", "Игрок");
+    assert_eq!(ed(&mut h).s.form_of(q, "ReferenceAlias[0].Reference"), Some(key(0, 0x14)));
+    assert_eq!(h.query_all_by_label("Как заполняется").last().unwrap().value().as_deref(), Some("Игрок"));
+    choose(&mut h, "Как заполняется", "Конкретный объект");
+    assert_eq!(ed(&mut h).s.form_of(q, "ReferenceAlias[0].Reference"), None);
+    assert_eq!(h.query_all_by_label("Как заполняется").last().unwrap().value().as_deref(), Some("Конкретный объект"));
+}
+
 /// Алиас заполняется одним из способов CK, а номера алиасов, стадий и участников события показаны именами.
 #[test]
 fn an_alias_is_filled_the_way_ck_offers() {

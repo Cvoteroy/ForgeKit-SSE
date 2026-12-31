@@ -62,7 +62,7 @@ pub(crate) fn may_be_temporary(from: crate::Sig) -> bool {
 }
 const TIES: &[&str] = &["TeleportDestination", "EnableParent", "LinkedReferences", "ActivateParentRefs", "AttachRef", "MultiBoundReference", "SpawnContainer"];
 /// Игрок в мире.
-const PLAYER_REF: u32 = 0x14;
+pub(crate) const PLAYER_REF: u32 = 0x14;
 
 /// Служебные объекты движка: их номера одинаковы во всех версиях игры.
 pub mod builtin {

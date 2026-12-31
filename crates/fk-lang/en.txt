@@ -5385,3 +5385,5 @@ Initially Disabled: навмеш выбранного треугольника �
 Реплика из {home}: новая запись заменит её озвучку в игре. Заменять	This line is from {home}: a new recording replaces its voice in the game. Replace it
 Выгружать нечего: в списке нет ни одной реплики	Nothing to export: the list has no lines
 Строк не нашлось, в файле только заголовок — {}	No rows found, the file has only a header — {}
+Игрок	Player
+Для выбора игрока загрузите Skyrim.esm	Load Skyrim.esm to select the player

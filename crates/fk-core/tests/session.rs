@@ -118,6 +118,30 @@ fn set(p: &str, v: Val) -> EOp {
 }
 
 #[test]
+fn player_alias_switches_fill_in_one_step_and_survives_save() {
+    use fk_core::alias::{fill_of, Fill};
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let q = s.create(*b"QUST", "PlayerQuest").unwrap();
+    s.edit(q, &[EOp::Add("ReferenceAlias".into()), EOp::Add("LocationAlias".into())]).unwrap();
+    let path = "ReferenceAlias[0]";
+    let mode = |s: &Session| fill_of(find(&s.decode_winner(q).unwrap().1.nodes, path).unwrap(), false);
+    s.set_fill(q, path, Fill::Unique).unwrap();
+    let steps = s.history().count();
+    assert!(s.set_player_alias(q, "LocationAlias[0]").is_err());
+    s.set_player_alias(q, path).unwrap();
+    assert_eq!(s.history().count(), steps + 1);
+    assert_eq!(mode(&s), Fill::Specific);
+    assert_eq!(s.form_of(q, "ReferenceAlias[0].Reference"), Some(key(0, 0x14)));
+    s.undo().unwrap();
+    assert_eq!(mode(&s), Fill::Unique);
+    s.redo().unwrap();
+    s.save(&d.join("bak"), false).unwrap();
+    let s = reopen(&d);
+    assert_eq!(s.form_of(q, "ReferenceAlias[0].Reference"), Some(key(0, 0x14)));
+}
+
+#[test]
 fn override_localized_then_master_inserted_before() {
     let (_t, d) = world();
     let mut s = open_new(&d, false);

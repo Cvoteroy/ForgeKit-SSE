@@ -67,12 +67,31 @@ pub fn fill_of(n: &Node, location: bool) -> Fill {
 }
 
 impl Session {
+    /// PlayerRef — встроенная ссылка Skyrim.esm. В дереве записей её может не быть.
+    pub fn player_ref(&self) -> Option<Key> {
+        let i = self.base.plugins.iter().position(|p| p.name.eq_ignore_ascii_case("Skyrim.esm"))?;
+        Some(crate::session::key(i as u16, crate::place::PLAYER_REF))
+    }
+
+    pub fn set_player_alias(&mut self, q: Key, path: &str) -> Result<()> {
+        ensure!(path.starts_with("ReferenceAlias[") && path.ends_with(']') && !path.contains('.'), t!("так этот алиас не заполняется"));
+        let player = self.player_ref().context(t!("Для выбора игрока загрузите Skyrim.esm"))?;
+        let mut ops = self.fill_ops(q, path, Fill::Specific)?;
+        ops.push(EOp::Set(format!("{path}.Reference"), EVal::Form(Some(player))));
+        self.edit(q, &ops)
+    }
+
     fn alias_node(&self, q: Key, path: &str) -> Result<Node> {
         let (_, d) = self.decode_winner(q)?;
         find(&d.nodes, path).cloned().context(t!("такого алиаса нет"))
     }
     /// Сменить способ заполнения: лишние поля убираются, нужные появляются.
     pub fn set_fill(&mut self, q: Key, path: &str, to: Fill) -> Result<()> {
+        let ops = self.fill_ops(q, path, to)?;
+        if ops.is_empty() { return Ok(()) }
+        self.edit(q, &ops)
+    }
+    fn fill_ops(&self, q: Key, path: &str, to: Fill) -> Result<Vec<EOp>> {
         let loc = path.starts_with("LocationAlias");
         ensure!(Fill::all(loc).contains(&to), t!("так этот алиас не заполняется"));
         let n = self.alias_node(q, path)?;
@@ -87,8 +106,7 @@ impl Session {
             let me = find(&n.children, "AliasID").and_then(|x| x.val()).cloned();
             if let Some(a) = self.aliases(q).into_iter().find(|a| !a.2 && Some(&Val::Int(a.0)) != me.as_ref()) { ops.push(EOp::Set(format!("{path}.Alias3.Alias"), EVal::Val(Val::Int(a.0)))) }
         }
-        if ops.is_empty() { return Ok(()) }
-        self.edit(q, &ops)
+        Ok(ops)
     }
     /// «Near Alias»: искать возле другого алиаса — среди связанных с ним через Linked Ref. Иной близости CK не знает.
     pub fn set_near(&mut self, q: Key, path: &str, alias: Option<i64>) -> Result<()> {
