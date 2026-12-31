@@ -1,4 +1,6 @@
 //! Окно квеста: вкладки как в Creation Kit.
+mod groups;
+use fk_core::alias_group::Groups;
 use super::graph::Graph;
 use super::*;
 use crate::jobs::{Job, Poll};
@@ -33,7 +35,23 @@ pub struct QuestWin {
     pub(super) taken: Option<(Key, usize)>,
     pub(super) drag: Option<(usize, bool, i64, i64, f32)>,
     pub(super) code: CodeList,
+    pub(super) flat_aliases: bool,
+    /// Выбрана строка группы алиасов: (это локация, база имени).
+    pub(super) alias_group: Option<(bool, String)>,
+    /// Развёрнутые группы алиасов: тип и базовое имя.
+    pub(super) alias_open: std::collections::HashSet<(bool, String)>,
+    pub(super) alias_diffs: Option<(Key, u64, Arc<std::collections::HashMap<fk_core::alias_group::GroupKey, fk_core::alias_group::Differences>>)>,
+    /// Открытое окно «Новая группа» или «Добавить в группу».
+    pub(super) alias_dlg: Option<AliasDlg>,
 }
+
+/// Окно работы с группой алиасов.
+pub(super) enum AliasDlg {
+    Confirm { key: (bool, String), count: usize, revision: u64 },
+    New { base: String, count: u32, loc: bool, picked: std::collections::HashSet<i64>, err: Option<String> },
+    Add { loc: bool, base: String, picked: std::collections::HashSet<i64>, err: Option<String> },
+}
+
 /// Одно место, где у квеста есть код.
 pub(super) struct CodeRow {
     key: Key,
@@ -63,11 +81,12 @@ impl QuestWin {
     /// Готовые списки пора построить заново.
     pub(super) fn forget(&mut self) {
         self.parts = None;
+        self.alias_diffs = None;
     }
 }
 impl Default for QuestWin {
     fn default() -> QuestWin {
-        QuestWin { key: None, tab: QTab::Stages, sel: 0, empty: true, parts: None, graph: Graph::default(), scene: None, pick: ScenePick::None, taken: None, drag: None, code: CodeList::default() }
+        QuestWin { key: None, tab: QTab::Stages, sel: 0, empty: true, parts: None, graph: Graph::default(), scene: None, pick: ScenePick::None, taken: None, drag: None, code: CodeList::default(), flat_aliases: false, alias_group: None, alias_open: Default::default(), alias_diffs: None, alias_dlg: None }
     }
 }
 
@@ -184,6 +203,8 @@ impl Editor {
             }
             if tab != self.qw.tab {
                 self.qw.sel = 0;
+                self.qw.alias_group = None;
+                self.qw.alias_dlg = None;
             }
         });
         ui.separator();
@@ -238,6 +259,8 @@ impl Editor {
     fn quest_list(&mut self, ui: &mut Ui, q: Key, what: &str) {
         let Some((_, _, p, _, dec, _)) = self.decoded(q) else { return };
         let Ok(d) = &*dec else { return };
+        let groups = if what == "Alias" { Groups::new(d) } else { Groups::default() };
+        if self.qw.alias_group.as_ref().is_some_and(|g| !groups.members.contains_key(g)) { self.qw.alias_group = None; }
         let lists: &[&str] = if what == "Alias" { &["ReferenceAlias", "LocationAlias"] } else { std::slice::from_ref(&what) };
         let mut items: Vec<(&tree::Node, String, String)> = vec![];
         for l in lists {
@@ -276,6 +299,9 @@ impl Editor {
                         }
                     }
                     _ => {
+                        if ui.button(t!("+ Группа")).on_hover_text(t!("Несколько алиасов с общей базой и номером: Slot00, Slot01…")).clicked() {
+                            self.qw.alias_dlg = Some(AliasDlg::New { base: String::new(), count: 2, loc: false, picked: Default::default(), err: None });
+                        }
                         for (l, t, base) in [("ReferenceAlias", t!("+ Ссылка"), "Alias"), ("LocationAlias", t!("+ Локация"), "Location")] {
                             if ui.button(t).clicked() {
                                 let have: Vec<String> = self.s.aliases(q).into_iter().map(|a| a.1).collect();
@@ -288,12 +314,16 @@ impl Editor {
                         }
                     }
                 }
-                if let Some(i) = items.get(self.qw.sel) {
+                if let Some(g) = &self.qw.alias_group {
+                    if ui.button(t!("Удалить группу")).clicked() {
+                        self.qw.alias_dlg = Some(AliasDlg::Confirm { key: g.clone(), count: 0, revision: self.s.revision });
+                    }
+                } else if let Some(i) = items.get(self.qw.sel) {
                     if ui.button(t!("Удалить")).clicked() {
                         ops = vec![EOp::Remove(i.1.clone())];
                     }
                     if ui.button(t!("Дублировать")).on_hover_text(t!("Дублировать под новым номером. Скрипты алиаса копируются, код стадии — нет")).clicked() { twin = Some(i.1.clone()) }
-                    if what != "Stages" {
+                    if what != "Stages" && (self.qw.flat_aliases || groups.members.is_empty()) {
                         // Порядок важен алиасам: игра заполняет их сверху вниз.
                         let (list, at) = i.1.trim_end_matches(']').rsplit_once('[').map(|(l, n)| (l.to_string(), n.parse::<usize>().unwrap_or(0))).unwrap_or_default();
                         let n = items.iter().filter(|x| x.1.starts_with(&format!("{list}["))).count();
@@ -306,7 +336,18 @@ impl Editor {
                     }
                 }
             });
+            if what == "Alias" && !groups.members.is_empty() {
+                let mut tree = !self.qw.flat_aliases;
+                if ui.checkbox(&mut tree, t!("Дерево групп")).on_hover_text(t!("Отключите дерево для перестановки алиасов в порядке заполнения")).changed() {
+                    self.qw.flat_aliases = !tree;
+                    if let Some(key) = self.qw.alias_group.take() { self.qw.sel = groups.members[&key][0]; }
+                }
+            }
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                if !self.qw.flat_aliases && !groups.members.is_empty() {
+                    self.alias_tree(ui, q, d, &groups);
+                    return;
+                }
                 for (i, (_, _, t)) in items.iter().enumerate() {
                     let r = ui.add(egui::Button::selectable(i == self.qw.sel, RichText::new(t).monospace()).truncate().min_size([ui.available_width(), 20.0].into()));
                     if r.clicked() {
@@ -327,8 +368,19 @@ impl Editor {
             let r = self.s.edit(q, &ops);
             if self.done(r, |_| None).is_some() {
                 self.qw.sel = select.unwrap_or(self.qw.sel);
+                self.qw.alias_group = None;
             }
             return;
+        }
+        if what == "Alias" {
+            if self.alias_dialog_ui(ui.ctx().clone(), q, &groups) { return; }
+            if let Some(key) = self.qw.alias_group.clone() {
+                let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(ui.available_rect_before_wrap().shrink2(egui::vec2(8.0, 0.0))));
+                egui::ScrollArea::vertical().id_salt(("qgroup", q, &key)).auto_shrink(false).show(ui, |ui| {
+                    ui.push_id((q, &key), |ui| self.alias_group_panel(ui, q, p, d, &groups, &key));
+                });
+                return;
+            }
         }
         let Some((n, path, _)) = items.get(self.qw.sel) else {
             ui.centered_and_justified(|ui| ui.weak(t!("Список пуст")));

@@ -116,15 +116,38 @@ impl Session {
     }
     /// Вставить скопированное в список по порядку, начиная с места `at`; за концом списка — в конец.
     pub fn lay(&mut self, k: Key, list: &str, at: usize, clips: &[Clip]) -> Result<()> {
-        ensure!(!clips.is_empty(), t!("ничего не скопировано"));
-        ensure!(self.sig_of(k).is_some_and(|g| loose(g, list)), t!("порядок этого списка связан с номерами: добавляйте элементы по одному"));
+        self.lay_many(k, &[(list.to_owned(), at)], clips)
+    }
+    /// Вставка в одинаковые списки нескольких алиасов за один шаг отмены.
+    pub fn lay_many(&mut self, k: Key, lists: &[(String, usize)], clips: &[Clip]) -> Result<()> {
+        ensure!(!lists.is_empty() && !clips.is_empty(), t!("ничего не скопировано"));
         let (_, d) = self.decode_winner(k)?;
-        let to = find(&d.nodes, list).context(t!("такого списка нет"))?;
-        for c in clips {
-            ensure!(c.list == tail(list), tf!("скопировано из списка «{}», а это «{}»", c.list, tail(list)));
-            ensure!(c.fits(to, list), t!("у этого списка то же имя, но элементы в нём устроены иначе"));
+        for (list, _) in lists {
+            ensure!(self.sig_of(k).is_some_and(|g| loose(g, list)), t!("порядок этого списка связан с номерами: добавляйте элементы по одному"));
+            let to = find(&d.nodes, list).context(t!("такого списка нет"))?;
+            for c in clips {
+                ensure!(c.list == tail(list), tf!("скопировано из списка «{}», а это «{}»", c.list, tail(list)));
+                ensure!(c.fits(to, list), t!("у этого списка то же имя, но элементы в нём устроены иначе"));
+            }
         }
-        self.txn(tf!("{}: вставить ({})", self.describe(k), clips.len()), None, |s| s.lay_in(k, list, at, clips))
+        self.txn(tf!("{}: вставить ({})", self.describe(k), clips.len()), None, |s| {
+            for (list, at) in lists {
+                s.lay_in(k, list, *at, clips)?;
+            }
+            Ok(())
+        })
+    }
+    /// У каждого участника дублируется его собственный элемент.
+    pub fn twin_many(&mut self, k: Key, paths: &[String]) -> Result<()> {
+        self.txn(tf!("{}: вставить ({})", self.describe(k), paths.len()), None, |s| {
+            for path in paths {
+                let (list, i) = path.strip_suffix(']').and_then(|p| p.rsplit_once('[')).context(t!("такого списка нет"))?;
+                ensure!(s.sig_of(k).is_some_and(|g| loose(g, list)), t!("порядок этого списка связан с номерами: добавляйте элементы по одному"));
+                let clip = s.lift(k, path)?;
+                s.lay_in(k, list, i.parse::<usize>()?.saturating_add(1), &[clip])?;
+            }
+            Ok(())
+        })
     }
     /// То же внутри начатой правки и без вопроса, связан ли порядок списка с номерами: номера поправит тот, кто зовёт.
     pub(crate) fn lay_in(&mut self, k: Key, list: &str, at: usize, clips: &[Clip]) -> Result<()> {

@@ -18,6 +18,10 @@ pub enum Target {
     Field(Key, String),
     /// Новый элемент списка: запись, список, номер, хвост пути.
     List(Key, String, usize, String),
+    /// То же поле сразу у нескольких записей (группа алиасов): пути полей.
+    GroupField(Key, u64, Vec<String>),
+    /// Новый элемент списка сразу у нескольких записей: путь, номер и хвост.
+    GroupList(Key, u64, Vec<(String, usize, String)>),
     /// Окно массовой правки.
     Bulk,
     /// Какой квест показать в окне квеста.
@@ -518,7 +522,9 @@ const PROP_TYPES: [(u8, &str); 10] = [(1, "Объект (форма)"), (2, "Str
 /// Добавление скрипта или свойства по списку из скомпилированных файлов либо вручную.
 pub struct ScriptDlg {
     pub key: Key,
-    pub path: String,
+    /// Пути блоков скриптов: один или несколько (у группы алиасов — по пути на участника).
+    pub revision: Option<u64>,
+    pub paths: Vec<String>,
     /// `None` — выбираем скрипт; иначе — свойство этого скрипта.
     pub script: Option<String>,
     have: Vec<String>,
@@ -546,11 +552,17 @@ pub enum ScriptAct {
 }
 impl ScriptDlg {
     pub fn script(key: Key, path: String, lib: &Library) -> ScriptDlg {
+        Self::script_many(key, vec![path], lib)
+    }
+    pub fn script_many(key: Key, paths: Vec<String>, lib: &Library) -> ScriptDlg {
         let all = lib.names().into_iter().map(|n| (n, 0, String::new(), String::new())).collect();
         let note = lib.is_empty().then(|| t!("Скомпилированные скрипты (.pex) не найдены. Введите имя вручную.").to_string());
-        ScriptDlg { key, path, script: None, have: vec![], q: String::new(), ty: 1, all, props: vec![], note, focus: true, fresh: Default::default(), foreign: false, types: vec![] }
+        ScriptDlg { key, paths, revision: None, script: None, have: vec![], q: String::new(), ty: 1, all, props: vec![], note, focus: true, fresh: Default::default(), foreign: false, types: vec![] }
     }
     pub fn prop(key: Key, path: String, script: String, have: Vec<String>, lib: &Library, me: &str) -> ScriptDlg {
+        Self::prop_many(key, vec![path], script, have, lib, me)
+    }
+    pub fn prop_many(key: Key, paths: Vec<String>, script: String, have: Vec<String>, lib: &Library, me: &str) -> ScriptDlg {
         let (props, miss) = lib.props(&script);
         // Рядом с типом — значение из скрипта: оно действует, пока своего у записи нет.
         let kind = |p: &Prop| { let d = p.default_text(); if d.is_empty() { p.ty.clone() } else { format!("{} = {d}", p.ty) } };
@@ -558,7 +570,7 @@ impl ScriptDlg {
         let note = miss.map(|m| tf!("Не найден файл {m}.pex — его свойства не показаны, но имя можно ввести вручную."));
         let foreign = lib.foreign(&script.to_lowercase(), me);
         let types = ["Int", "Float", "Bool", "String"].iter().map(|t| t.to_string()).chain(lib.names()).collect();
-        ScriptDlg { key, path, script: Some(script), have, q: String::new(), ty: 1, all, props, note, focus: true, fresh: Default::default(), foreign, types }
+        ScriptDlg { key, paths, revision: None, script: Some(script), have, q: String::new(), ty: 1, all, props, note, focus: true, fresh: Default::default(), foreign, types }
     }
     /// С чего начнёт свойство записи: со значения из скрипта.
     fn start(&self, name: &str) -> V {
@@ -646,7 +658,7 @@ impl ScriptDlg {
             if !self.have.is_empty() {
                 ui.weak(tf!("Уже задано свойств: {}", self.have.len()));
             }
-            if self.script.is_some() { if let Some(p) = self.fresh_ui(ui) { out = Some(ScriptAct::New(p)) } }
+            if self.paths.len() == 1 && self.script.is_some() { if let Some(p) = self.fresh_ui(ui) { out = Some(ScriptAct::New(p)) } }
             TableBuilder::new(ui).id_salt(("sl", self.script.is_some())).striped(true).sense(egui::Sense::click()).column(Column::initial(250.0).clip(true).resizable(true)).column(Column::initial(150.0).at_least(60.0).clip(true).resizable(true)).column(Column::remainder().clip(true)).min_scrolled_height(300.0).body(|b| {
                 b.rows(20.0, vis.len(), |mut r| {
                     let (n, c, t, d) = &self.all[vis[r.index()]];

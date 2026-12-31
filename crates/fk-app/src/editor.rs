@@ -1733,12 +1733,14 @@ impl Editor {
             match d.ui(ctx) {
                 None => self.script = Some(d),
                 Some(ScriptAct::Close) => {}
+                Some(_) if d.revision.is_some_and(|r| r != self.s.revision) => self.say(t!("Группа изменилась. Повторите действие."), true),
                 Some(ScriptAct::Script(n)) => {
-                    let r = self.s.edit(k, &[EOp::AddScript(d.path.clone(), n)]);
+                    let ops: Vec<EOp> = d.paths.iter().map(|p| EOp::AddScript(p.clone(), n.clone())).collect();
+                    let r = self.s.edit(k, &ops);
                     self.done(r, |_| Some(t!("Скрипт добавлен").into()));
                 }
                 Some(ScriptAct::Prop(n, t, init)) => {
-                    let r = self.s.give_prop(k, &d.path, &n, t, &init);
+                    let r = self.s.give_prop_many(k, &d.paths, &n, t, &init);
                     self.done(r, |_| Some(t!("Свойство добавлено").into()));
                 }
                 Some(ScriptAct::New(p)) => match self.new_prop(k, &d, &p) {

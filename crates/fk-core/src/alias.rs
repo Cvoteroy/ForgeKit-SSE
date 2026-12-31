@@ -92,13 +92,16 @@ impl Session {
         self.edit(q, &ops)
     }
     fn fill_ops(&self, q: Key, path: &str, to: Fill) -> Result<Vec<EOp>> {
+        let n = self.alias_node(q, path)?;
+        self.fill_node_ops(q, path, to, &n)
+    }
+    fn fill_node_ops(&self, q: Key, path: &str, to: Fill, n: &Node) -> Result<Vec<EOp>> {
         let loc = path.starts_with("LocationAlias");
         ensure!(Fill::all(loc).contains(&to), t!("так этот алиас не заполняется"));
-        let n = self.alias_node(q, path)?;
         let (need, may) = to.fields(loc);
-        let mut ops: Vec<EOp> = fill_fields(loc).into_iter().filter(|k| there(&n, k) && !need.contains(k) && !may.contains(k)).map(|k| EOp::Remove(format!("{path}.{k}"))).collect();
+        let mut ops: Vec<EOp> = fill_fields(loc).into_iter().filter(|k| there(n, k) && !need.contains(k) && !may.contains(k)).map(|k| EOp::Remove(format!("{path}.{k}"))).collect();
         // Уровень у создаваемого предмета ставит сама правка, как только появляется предмет.
-        let fresh: Vec<&str> = need.iter().copied().filter(|k| !there(&n, k) && *k != "Level").collect();
+        let fresh: Vec<&str> = need.iter().copied().filter(|k| !there(n, k) && *k != "Level").collect();
         ops.extend(fresh.iter().map(|k| EOp::Add(format!("{path}.{k}"))));
         // Условия поиска у других способов ни на что не влияют, но при смене туда и обратно их жаль терять: они остаются.
         if to == Fill::Create && fresh.contains(&"Alias3") {
@@ -108,6 +111,27 @@ impl Session {
         }
         Ok(ops)
     }
+    pub fn set_group_fill(&mut self, q: Key, group: &crate::alias_group::GroupKey, choice: Option<Fill>) -> Result<()> {
+        let (p, d) = self.decode_winner(q)?;
+        let groups = crate::alias_group::Groups::new(&d);
+        let rows = groups.sorted(group);
+        ensure!(rows.len() >= 2 && (choice.is_some() || !group.0), t!("так этот алиас не заполняется"));
+        let mut ops = vec![];
+        for row in rows {
+            ops.extend(self.fill_node_ops(q, &row.path, choice.unwrap_or(Fill::Specific), row.node)?);
+            let reference = format!("{}.Reference", row.path);
+            if choice.is_none() {
+                let player = self.player_ref().context(t!("Для выбора игрока загрузите Skyrim.esm"))?;
+                ops.push(EOp::Set(reference, EVal::Form(Some(player))));
+            } else if choice == Some(Fill::Specific) && !group.0 && self.player_ref().is_some_and(|player|
+                matches!(find(&row.node.children, "Reference").and_then(Node::val), Some(Val::Form(f)) if self.global(p, *f) == Some(player))) {
+                ops.push(EOp::Set(reference, EVal::Form(None)));
+            }
+        }
+        if ops.is_empty() { return Ok(()) }
+        self.edit(q, &ops)
+    }
+
     /// «Near Alias»: искать возле другого алиаса — среди связанных с ним через Linked Ref. Иной близости CK не знает.
     pub fn set_near(&mut self, q: Key, path: &str, alias: Option<i64>) -> Result<()> {
         let n = self.alias_node(q, path)?;

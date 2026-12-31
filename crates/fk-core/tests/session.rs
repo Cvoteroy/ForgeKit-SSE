@@ -1883,3 +1883,171 @@ fn destruction_stages_stay_numbered() {
     s.edit(k, &[EOp::Add("DestStages".into())]).unwrap();
     assert_eq!(look(&s), [(80, 5), (80, 1), (0, 0)]);
 }
+
+#[test]
+fn alias_differences_compare_items_and_script_properties() {
+    use fk_core::alias_group::{Change, Groups};
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let q = s.create(*b"QUST", "AliasComparison").unwrap();
+    let key = (false, "Slot".into());
+    s.change_alias_group(q, &key, Change::Create(3, &Default::default()), None).unwrap();
+    let diff = |s: &Session| {
+        let (_, data) = s.decode_winner(q).unwrap();
+        Groups::new(&data).differences(&data).remove(&key)
+    };
+    assert!(diff(&s).is_none());
+    for i in 0..3 {
+        s.edit(q, &[EOp::Add(format!("ReferenceAlias[{i}].Items"))]).unwrap();
+        if i == 0 {
+            let changes = diff(&s).unwrap();
+            assert_eq!(changes.fields.len(), 1);
+            assert_eq!(changes.fields[&0], ["Предметы"]);
+            assert_ne!(changes.example.unwrap(), 0);
+        }
+    }
+    assert!(diff(&s).is_none());
+    s.edit(q, &[EOp::Set("ReferenceAlias[2].Items[0].Item.Count".into(), EVal::Val(Val::Int(3)))]).unwrap();
+    assert_eq!(diff(&s).unwrap().fields[&2], ["Предметы"]);
+    s.undo().unwrap();
+    let ids: Vec<_> = s.aliases(q).iter().map(|a| a.0).collect();
+    s.add_alias_scripts_many(q, &ids).unwrap();
+    for index in 1..=3 {
+        let path = format!("Scripts.AliasScripts[{index}].Scripts");
+        let names = if index == 2 { ["B", "A"] } else { ["A", "B"] };
+        for name in names { s.edit(q, &[EOp::AddScript(path.clone(), name.into())]).unwrap(); }
+        if index == 1 { assert_eq!(diff(&s).unwrap().fields[&0], ["Скрипты"]); }
+    }
+    assert!(diff(&s).is_none());
+    s.edit(q, &[EOp::AddProp("Scripts.AliasScripts[2].Scripts.Script[1]".into(), "Level".into(), 3)]).unwrap();
+    assert_eq!(diff(&s).unwrap().fields[&1], ["Скрипты"]);
+    s.edit(q, &[EOp::Set("ReferenceAlias[2].Flags".into(), EVal::Val(Val::Int(2)))]).unwrap();
+    let tied = diff(&s).unwrap();
+    assert_eq!(tied.example, None);
+    assert_eq!(tied.fields.len(), 3);
+}
+
+#[test]
+fn alias_group_lifecycle() {
+    use fk_core::alias_group::{Change::*, alias_split};
+    assert_eq!(alias_split("Slot_010"), Some(("Slot_", 10)));
+    for bad in ["", "123", "Slot", "A９", "A4294967296"] { assert_eq!(alias_split(bad), None); }
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let q = s.create(*b"QUST", "Slots").unwrap();
+    let key = (false, "Slot".to_string());
+    s.edit(q, &[EOp::Add("ReferenceAlias".into()), EOp::Set("ReferenceAlias[0].AliasName".into(), EVal::Val(Val::Str("Other00".into())))]).unwrap();
+    s.change_alias_group(q, &key, Create(2, &Default::default()), None).unwrap();
+    let ids = s.aliases(q);
+    s.add_alias_scripts_many(q, &[ids[0].0, ids[1].0]).unwrap();
+    s.edit(q, &[EOp::AddScript("Scripts.AliasScripts[1].Scripts".into(), "OtherScript".into()), EOp::AddScript("Scripts.AliasScripts[2].Scripts".into(), "MyAlias".into())]).unwrap();
+    s.set_group_fill(q, &key, None).unwrap();
+    let steps = s.history().count();
+    s.change_alias_group(q, &key, Resize(4), None).unwrap();
+    assert_eq!(s.history().count(), steps + 1);
+    assert_eq!(s.form_of(q, "ReferenceAlias[4].Reference"), s.player_ref());
+    let blocks = |s: &Session| {
+        let (_, d) = s.decode_winner(q).unwrap();
+        assert!(!d.opaque);
+        find(&d.nodes, "Scripts").unwrap().children.iter().filter(|n| n.key == "AliasScripts").count()
+    };
+    assert_eq!(blocks(&s), 4);
+    s.undo().unwrap();
+    assert_eq!(s.aliases(q), ids);
+    s.redo().unwrap();
+    s.change_alias_group(q, &key, Resize(2), None).unwrap();
+    assert_eq!(blocks(&s), 2);
+    assert_eq!(s.aliases(q), ids);
+    assert!(s.change_alias_group(q, &key, Rename("Other"), None).is_err());
+    assert!(s.change_alias_group(q, &key, Resize(usize::MAX), None).is_err());
+    s.change_alias_group(q, &key, Rename("Unit"), None).unwrap();
+    s.save(&d.join("bak"), false).unwrap();
+    let mut s = reopen(&d);
+    assert_eq!(blocks(&s), 2);
+    assert_eq!(s.aliases(q)[1], (ids[1].0, "Unit00".into(), false));
+    s.change_alias_group(q, &(false, "Unit".into()), Delete, None).unwrap();
+    assert_eq!(blocks(&s), 1);
+    assert_eq!(s.aliases(q), ids[..1]);
+}
+
+#[test]
+fn alias_group_edits_use_local_indices_and_names() {
+    use fk_core::alias_group::{Change, GroupForm};
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let q = s.create(*b"QUST", "GroupEdits").unwrap();
+    let key = (false, "Slot".into());
+    s.change_alias_group(q, &key, Change::Create(2, &Default::default()), None).unwrap();
+    let roots = ["ReferenceAlias[0]".into(), "ReferenceAlias[1]".into()];
+    let set = |p: &str, v| EOp::Set(p.into(), EVal::Val(Val::Int(v)));
+    s.edit(q, &[set("ReferenceAlias[1].Flags", 4), EOp::Add("ReferenceAlias[1].MatchConditions".into()), EOp::Add("ReferenceAlias[0].Reference".into())]).unwrap();
+    let (_, data) = s.decode_winner(q).unwrap();
+    let form = GroupForm { data: &data, roots: &roots };
+    let adds = form.append("ReferenceAlias[0].MatchConditions", "").unwrap();
+    assert_eq!((adds[0].1, adds[1].1), (0, 1));
+    let ops = form.edits(&[set("ReferenceAlias[0].Flags", 2), EOp::Remove("ReferenceAlias[0].Reference".into())]).unwrap();
+    assert_eq!(ops.len(), 3);
+    s.edit(q, &ops).unwrap();
+    assert_eq!(s.int_at(q, "ReferenceAlias[1].Flags"), Some(6));
+    let ids = s.aliases(q);
+    s.add_alias_scripts_many(q, &[ids[0].0, ids[1].0]).unwrap();
+    let roots = ["Scripts.AliasScripts[1].Scripts".to_string(), "Scripts.AliasScripts[2].Scripts".to_string()];
+    for (i, names) in [["Alpha", "Beta"], ["Beta", "Alpha"]].iter().enumerate() {
+        for name in names { s.edit(q, &[EOp::AddScript(roots[i].clone(), name.to_string())]).unwrap(); }
+    }
+    let (_, data) = s.decode_winner(q).unwrap();
+    let form = GroupForm { data: &data, roots: &roots };
+    let paths = form.paths(&format!("{}.Script[0]", roots[0])).unwrap();
+    assert_eq!(paths[1], format!("{}.Script[1]", roots[1]));
+    let ops = form.edits(&[EOp::Remove(format!("{}.Script[1]", roots[0])), EOp::Remove(format!("{}.Script[0]", roots[0]))]).unwrap();
+    s.edit(q, &ops).unwrap();
+    for root in &roots { assert!(find(&s.decode_winner(q).unwrap().1.nodes, root).unwrap().children.is_empty()); }
+}
+
+#[test]
+fn alias_group_preserves_fragment_bindings() {
+    use fk_core::alias_group::Change::*;
+    use fk_core::fragments::Slot;
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let q = s.create(*b"QUST", "GroupBound").unwrap();
+    let key = (true, "Place".into());
+    s.change_alias_group(q, &key, Create(2, &Default::default()), None).unwrap();
+    s.set_fragment(q, Slot::Stage(10, 0), "QF_Group", Some("Fragment_1")).unwrap();
+    s.change_alias_group(q, &key, Rename("Town"), None).unwrap();
+    s.set_fragment(q, Slot::Stage(20, 0), "QF_Group", Some("Fragment_2")).unwrap();
+    assert_eq!(s.fragment_aliases(q, "QF_Group"), [("Place00".into(), true), ("Place01".into(), true)]);
+    assert_eq!(s.fragment_aliases(q, "Other")[0].0, "Town00");
+    assert!(s.change_alias_group(q, &(true, "Town".into()), Delete, None).is_err());
+    assert_eq!(s.aliases(q).len(), 2);
+}
+
+#[test]
+fn alias_groups_preserve_order_and_separate_kinds() {
+    use fk_core::alias_group::{Change::*, Groups};
+    let (_t, d) = world();
+    let mut s = open_new(&d, false);
+    let q = s.create(*b"QUST", "MixedSlots").unwrap();
+    for (list, i, name) in [("ReferenceAlias", 0, "Slot10"), ("ReferenceAlias", 1, "Other"),
+        ("ReferenceAlias", 2, "Slot2"), ("ReferenceAlias", 3, "slot3"),
+        ("LocationAlias", 0, "Slot20"), ("LocationAlias", 1, "Slot21")] {
+        s.edit(q, &[EOp::Add(list.into()), EOp::Set(format!("{list}[{i}].AliasName"), EVal::Val(Val::Str(name.into())))]).unwrap();
+    }
+    let ids = s.aliases(q);
+    let key = (false, "Slot".into());
+    let (_, data) = s.decode_winner(q).unwrap();
+    let groups = Groups::new(&data);
+    assert_eq!(groups.members.len(), 2);
+    assert_eq!(groups.members[&key], [0, 2]);
+    assert_eq!(groups.sorted(&key)[0].name, "Slot2");
+    assert_eq!(s.aliases(q), ids);
+    s.set_player_alias(q, "ReferenceAlias[1]").unwrap();
+    let picked = [ids[1].0].into_iter().collect();
+    s.change_alias_group(q, &key, Include(&picked), None).unwrap();
+    assert_eq!(s.form_of(q, "ReferenceAlias[1].Reference"), s.player_ref());
+    let names = s.aliases(q);
+    assert_eq!(names.iter().map(|a| a.1.as_str()).collect::<Vec<_>>(), ["Slot01", "Slot02", "Slot00", "slot3", "Slot20", "Slot21"]);
+    for (a, b) in names.iter().zip(&ids) { assert_eq!(a.0, b.0); }
+    s.undo().unwrap();
+    assert_eq!(s.aliases(q), ids);
+}

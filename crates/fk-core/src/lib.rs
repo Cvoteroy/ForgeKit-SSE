@@ -3,6 +3,7 @@
 extern crate fk_lang;
 pub mod actor;
 pub mod alias;
+pub mod alias_group;
 pub mod backups;
 pub mod bigref;
 pub mod boughs;

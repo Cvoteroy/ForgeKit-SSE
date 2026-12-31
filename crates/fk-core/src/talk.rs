@@ -314,7 +314,7 @@ impl Session {
                     let at = |k: &str| format!("{list}[{}].{k}", i + 1);
                     s.apply_ops(q, &[set(at("AliasID"), id), EOp::Set(at("AliasName"), EVal::Val(Val::Str(new)))])?;
                     if s.int_at(q, "NextAliasID").is_some() { s.apply_ops(q, &[set("NextAliasID".into(), id + 1)])? }
-                    s.copy_alias_scripts(q, old, id)?;
+                    s.copy_alias_blocks(q, old, id..id + 1)?;
                     Ok(i + 1)
                 }
                 "Stages" => {
@@ -341,7 +341,7 @@ impl Session {
         })
     }
     /// Скрипты алиаса достаются и его копии.
-    fn copy_alias_scripts(&mut self, q: Key, from: i64, to: i64) -> Result<()> {
+    pub(crate) fn copy_alias_blocks(&mut self, q: Key, from: i64, targets: std::ops::Range<i64>) -> Result<()> {
         let (_, d) = self.decode_winner(q)?;
         let root = d.nodes.iter().find(|n| n.key == "Scripts");
         let Some(b) = root.and_then(|n| n.children.iter().find(|c| c.key == "AliasScripts" && int(c, "Alias") == Some(from))) else { return Ok(()) };
@@ -350,9 +350,11 @@ impl Session {
         let mut block = subs[b.loc.sub].data[b.loc.off..b.loc.off + b.loc.len].to_vec();
         // Номер алиаса: в новой раскладке он перед ссылкой на квест, в старой — после неё.
         let at = if crate::plugin::u16at(&block, 10) == 2 { 2 } else { 4 };
-        block[at..at + 2].copy_from_slice(&(to as i16).to_le_bytes());
         let mut t = fragments::read(*b"QUST", &subs)?;
-        t.push_alias(&block)?;
+        for to in targets {
+            block[at..at + 2].copy_from_slice(&i16::try_from(to)?.to_le_bytes());
+            t.push_alias(&block)?;
+        }
         fragments::write(*b"QUST", &mut subs, &t)?;
         self.put(q, Some(r.with_subs(&subs)));
         Ok(())

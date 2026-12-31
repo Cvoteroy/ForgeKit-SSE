@@ -177,11 +177,17 @@ impl Editor {
     }
     /// Заполнить незаданные свойства скриптов записи: по EditorID, а алиасы — по имени.
     pub fn fill_scripts(&mut self, k: Key) {
+        self.fill_scripts_in(k, vec![]);
+    }
+    pub(super) fn fill_scripts_in(&mut self, k: Key, roots: Vec<String>) {
         let Some(lib) = self.lib.clone() else { return self.say(t!("Список скриптов ещё читается, повторите через пару секунд"), false) };
         // Имена размещённых объектов по всей игре читаются заметное время, поэтому работа всегда в фоне.
         self.run(t!("Заполнение свойств"), usize::MAX, move |s| {
             let refs = s.named_refs();
-            let f = s.fills(k, &lib, &refs);
+            let mut f = s.fills(k, &lib, &refs);
+            if !roots.is_empty() {
+                f.retain(|item| roots.iter().any(|root| item.path.strip_prefix(root).is_some_and(|tail| tail.starts_with(".Script["))));
+            }
             let names: Vec<String> = f.iter().map(|f| format!("{} → {}", f.prop.name, if f.alias >= 0 { s.aliases(f.form).into_iter().find(|a| a.0 == f.alias).map_or(String::new(), |a| a.1) } else { s.describe(f.form) })).collect();
             if !f.is_empty() { s.fill(k, &f)?; }
             Ok(names)

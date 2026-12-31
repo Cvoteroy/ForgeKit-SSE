@@ -3405,6 +3405,31 @@ CSMD (служебное)	CSMD (internal)
 @Размер	Size
 @Замок	Lock Data
 Сила (Power)	Power
+Новая группа алиасов	New alias group
+Базовое имя:	Base name:
+Базовое имя	Base name
+Количество:	Count:
+Вид:	Kind:
+Подхвачены по имени: {}	Picked up by name: {}
+Добавить ещё существующие:	Add more existing:
+Добавить в группу {}	Add to group {}
+Отмеченные алиасы будут переименованы в эту группу с сохранением полей и скриптов.	Selected aliases will be renamed into this group keeping their fields and scripts.
+Добавить в группу	Add to group
++ Группа	+ Group
++ В группу…	+ To group…
+Упорядочить	Renumber
+Номера: 00…{:02}; правки полей применяются ко всем участникам.	Numbers: 00…{:02}; field edits apply to all members.
+имя {n} уже занято другим алиасом	name {n} is already used by another alias
+Имя базы не должно быть пустым и заканчиваться цифрой	Base name must not be empty or end with a digit
+Выбрано алиасов больше, чем количество ({})	More aliases selected than the count ({})
+{}: группа алиасов	{}: alias group
+Несколько алиасов с общей базой и номером: Slot00, Slot01…	Several aliases sharing a base and a number: Slot00, Slot01…
+Свернуть или развернуть	Collapse or expand
+Перенумеровать участников подряд с 00, не меняя их номера AliasID	Renumber members consecutively from 00 without changing their AliasID
+Переименовать выбранные существующие алиасы в эту группу	Rename selected existing aliases into this group
++ Скрипты алиаса остальным участникам	+ Alias scripts for the remaining members
+Скрипты алиасов	Alias scripts
+Нумерация не 00…NN-1 подряд: нажмите «Упорядочить» или измените количество. Правки полей применяются ко всем участникам.	Numbering is not consecutive 00…NN-1: press Renumber or change the count. Field edits apply to all members.
 Все исходники	All sources
 Всё, что лежит в папке исходников	Everything in the source folder
 Где используется алиас {}	Where alias {} is used
@@ -5387,3 +5412,18 @@ Initially Disabled: навмеш выбранного треугольника �
 Строк не нашлось, в файле только заголовок — {}	No rows found, the file has only a header — {}
 Игрок	Player
 Для выбора игрока загрузите Skyrim.esm	Load Skyrim.esm to select the player
+Некорректные номера алиасов	Invalid alias IDs
+В группе должно быть от 2 до 999 алиасов	A group must contain 2 to 999 aliases
+Алиас {id} используется в {} ({why})	Alias {id} is used in {} ({why})
+Дерево групп	Group tree
+Отключите дерево для перестановки алиасов в порядке заполнения	Turn off the tree to reorder aliases in fill order
+Удалить группу	Delete group
+Удалить алиасов: {}?	Delete {} aliases?
+Разные значения	Mixed values
+Общие правки применяются ко всей группе. Показаны значения {}.	Edits apply to all members. Showing values from {}.
+Состав списка различается. Измените элементы по отдельности.	List contents differ. Edit items individually.
+Действие доступно для отдельного алиаса	This action is available on individual aliases
+Группа изменилась. Повторите действие.	The group has changed. Try again.
+Сравнение с {}	Compared with {}
+Несколько вариантов встречаются одинаково часто	Several configurations are equally common
+Ещё {}	{} more

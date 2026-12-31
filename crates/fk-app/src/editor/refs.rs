@@ -191,6 +191,21 @@ impl Editor {
                 let r = self.s.edit(k, &[EOp::Add(l.clone()), EOp::Set(format!("{l}[{i}]{tail}"), EVal::Form(Some(f)))]);
                 self.done(r, |_| None);
             }
+            Target::GroupField(_, rev, _) | Target::GroupList(_, rev, _) if rev != self.s.revision => self.say(t!("Группа изменилась. Повторите действие."), true),
+            Target::GroupField(k, _, paths) => {
+                let ops: Vec<EOp> = paths.into_iter().map(|p| EOp::Set(p, EVal::Form(Some(f)))).collect();
+                let r = self.s.edit(k, &ops);
+                self.done(r, |_| None);
+            }
+            Target::GroupList(k, _, items) => {
+                let mut ops = vec![];
+                for (l, i, tail) in items {
+                    ops.push(EOp::Add(l.clone()));
+                    ops.push(EOp::Set(format!("{l}[{i}]{tail}"), EVal::Form(Some(f))));
+                }
+                let r = self.s.edit(k, &ops);
+                self.done(r, |_| None);
+            }
             Target::Deed => if let Some(d) = &mut self.deeds { d.to = Some(f) },
             Target::DeedWord => if let Some(d) = &mut self.deeds { d.word = Some(f) },
             Target::Quest => {

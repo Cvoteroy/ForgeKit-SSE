@@ -520,7 +520,20 @@ impl Session {
 
     /// Завести алиасу место для скриптов. Сами скрипты добавляются как у любой записи.
     pub fn add_alias_scripts(&mut self, q: Key, alias: i64) -> Result<()> {
-        ensure!(self.aliases(q).iter().any(|a| a.0 == alias), tf!("у квеста нет алиаса с номером {alias}"));
+        self.add_alias_scripts_many(q, &[alias])
+    }
+    pub fn add_alias_scripts_many(&mut self, q: Key, ids: &[i64]) -> Result<()> {
+        let aliases = self.aliases(q);
+        let (_, d) = self.decode_winner(q)?;
+        let mut used = FxHashSet::default();
+        if let Some(sc) = tree::find(&d.nodes, "Scripts") {
+            for block in sc.children.iter().filter(|n| n.key == "AliasScripts") {
+                if let Some(Val::Int(id)) = tree::find(&block.children, "Alias").and_then(|n| n.val()) { used.insert(*id); }
+            }
+        }
+        for &alias in ids {
+            ensure!(aliases.iter().any(|a| a.0 == alias) && used.insert(alias), t!("такого алиаса нет"));
+        }
         self.txn(tf!("{}: скрипты алиаса", self.describe(q)), None, |s| {
             s.ensure_active(q)?;
             let r = s.active.records[&q].clone();
@@ -530,7 +543,7 @@ impl Session {
                 subs.insert(at, Sub::new(b"VMAD", vec![5, 0, 2, 0, 0, 0]));
             }
             let mut t = fragments::read(*b"QUST", &subs)?;
-            t.add_alias(alias as i16, r.h.form_id)?;
+            for &id in ids { t.add_alias(i16::try_from(id)?, r.h.form_id)?; }
             fragments::write(*b"QUST", &mut subs, &t)?;
             s.put(q, Some(r.with_subs(&subs)));
             Ok(())
@@ -552,9 +565,38 @@ impl Session {
         v.sort();
         v
     }
+    pub fn fragment_aliases(&self, q: Key, script: &str) -> Vec<(String, bool)> {
+        let props = self.alias_prop_names(q, script);
+        self.aliases(q).into_iter().map(|(id, name, loc)| {
+            let suffix = props.iter().find(|a| a.0 == id).map(|a| a.1[6..].to_owned());
+            (suffix.unwrap_or_else(|| name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect()), loc)
+        }).collect()
+    }
+    /// Имена свойств-алиасов, уже записанных в VMAD квеста: номер алиаса → имя свойства.
+    fn alias_prop_names(&self, q: Key, script: &str) -> Vec<(i64, String)> {
+        let Ok((p, d)) = self.decode_winner(q) else { return vec![] };
+        let Some(sc) = d.nodes.iter().find(|n| n.key == "Scripts") else { return vec![] };
+        let mut out: Vec<(i64, String)> = vec![];
+        for s in sc.children.iter().filter(|c| c.key == "Script" && c.label.eq_ignore_ascii_case(script)) {
+            for prop in s.children.iter().filter(|c| c.key == "Property" && c.label.get(..6).is_some_and(|s| s.eq_ignore_ascii_case("Alias_"))) {
+                let get = |k: &str| prop.children.iter().find(|c| c.key == k).and_then(|c| c.val());
+                if let (Some(Val::Form(f)), Some(Val::Int(a))) = (get("Form"), get("Alias")) {
+                    if *a >= 0 && self.global(p, *f) == Some(q) && !out.iter().any(|(id, _)| *id == *a) {
+                        out.push((*a, prop.label.to_string()));
+                    }
+                }
+            }
+        }
+        out
+    }
     /// Свойства `Alias_…` скрипта фрагментов указывают на алиасы квеста.
     fn sync_alias_props(&mut self, q: Key, script: &str) -> Result<()> {
+        let existing = self.alias_prop_names(q, script);
         for (id, name, _) in self.aliases(q) {
+            // У переименованного алиаса свойство уже есть под старым именем: второе не нужно.
+            if existing.iter().any(|(a, _)| *a == id) {
+                continue;
+            }
             let (_, d) = self.decode_winner(q)?;
             let all = &d.nodes.iter().find(|n| n.key == "Scripts").context(t!("нет блока скриптов"))?.children;
             let si = all.iter().position(|c| c.key == "Script" && c.label.eq_ignore_ascii_case(script)).context(t!("скрипт не добавлен"))?;
@@ -689,9 +731,16 @@ impl Session {
     /// Где используется алиас квеста: условия, действия сцен, цели, пакеты, другие алиасы, свойства скриптов.
     /// `refs` — готовый индекс ссылок; без него не видны записи, которые называют алиас чужого для них квеста.
     pub fn alias_uses(&self, q: Key, id: i64, refs: Option<&Refs>) -> Vec<(Key, String)> {
+        self.alias_uses_many(q, &[id], refs).into_iter().map(|(_, k, why)| (k, why)).collect()
+    }
+
+    /// Состав квеста и дерево каждой записи читаются один раз на всю группу.
+    pub(crate) fn alias_uses_many(&self, q: Key, ids: &[i64], refs: Option<&Refs>) -> Vec<(i64, Key, String)> {
+        if ids.is_empty() { return vec![]; }
         let parts = self.quest_parts(q, refs);
         let mut keys: Vec<Key> = parts.topics.iter().flat_map(|t| self.children(*t)).chain(parts.scenes).chain(parts.packages).chain([q]).collect();
         keys.extend(refs.into_iter().flat_map(|r| r.of(q)).map(|x| x.1).chain(self.active_refs(q)));
+        if refs.is_none() { keys.extend(self.citing(q, None, &[*b"QUST"])); }
         keys.sort_unstable();
         keys.dedup();
         keys.into_par_iter().flat_map_iter(|k| {
@@ -699,7 +748,9 @@ impl Session {
             let Ok((p, d)) = self.decode_winner(k) else { return out.into_iter() };
             // Условия, пакеты и сцены чужих квестов называют свои алиасы, а не наши.
             let own = k == q || self.quest_of(k) == Some(q);
-            uses(self, p, &d.nodes, "", q, id, own, &mut |t| out.push((k, t)));
+            for &id in ids {
+                uses(self, p, &d.nodes, "", q, id, own, &mut |t| out.push((id, k, t)));
+            }
             out.dedup();
             out.into_iter()
         }).collect()
@@ -720,7 +771,7 @@ fn uses(s: &Session, p: u16, nodes: &[tree::Node], script: &str, q: Key, id: i64
                 if (BY_ALIAS.contains(&f) || by(0)) && is("Param1") || by(1) && is("Param2") { out(tf!("условие {}", name())) }
                 if int(n, "RunOn") == Some(5) && is("Param3") { out(tf!("условие {}: проверяется этот алиас", name())) }
             }
-            "Property" if form(n, "Form") == Some(q) && is("Alias") => out(tf!("свойство {} скрипта {script}", n.label)),
+            "Property" | "Element" if form(n, "Form") == Some(q) && is("Alias") => out(tf!("свойство {} скрипта {script}", n.label)),
             "Actors" | "Actions" if own => {
                 for (i, a) in n.children.iter().enumerate() {
                     let what = if n.key == "Actors" { t!("актёр сцены").to_string() } else { tf!("действие сцены {}", i + 1) };
@@ -732,6 +783,14 @@ fn uses(s: &Session, p: u16, nodes: &[tree::Node], script: &str, q: Key, id: i64
             // Место и цель пакета: номер алиаса стоит там же, где в других случаях запись.
             "Location" | "VendorLocation" if own && matches!(int(n, "Type"), Some(8 | 9)) && (is("LocationValue") || is("Location")) => out(t!("место в пакете").into()),
             "Target" if own && int(n, "Type") == Some(4) && is("Target") => out(t!("цель в пакете").into()),
+            "ReferenceAlias" | "LocationAlias" if !own => {
+                for a in &n.children {
+                    if form(a, "Quest") == Some(q) && int(a, "Alias2") == Some(id) {
+                        let name = tree::find(&a.children, "AliasName").and_then(|n| n.val()).and_then(text).unwrap_or_default();
+                        out(tf!("алиас {name} заполняется через него"));
+                    }
+                }
+            }
             "ReferenceAlias" | "LocationAlias" if own => {
                 for a in &n.children {
                     let name = a.children.iter().find(|c| c.key == "AliasName").and_then(|c| c.val()).and_then(text).unwrap_or_default();

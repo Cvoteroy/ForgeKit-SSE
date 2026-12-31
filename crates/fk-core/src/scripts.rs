@@ -116,12 +116,15 @@ impl Session {
     }
     /// Задать записи свойство. Начинает оно со значения из скрипта, а не с нуля: иначе само добавление уже меняло бы поведение.
     pub fn give_prop(&mut self, k: Key, path: &str, name: &str, ty: u8, init: &crate::pexfile::V) -> Result<()> {
+        self.give_prop_many(k, &[path.to_owned()], name, ty, init)
+    }
+    /// Сначала добавляем все свойства, затем задаём начальные значения в той же транзакции.
+    pub fn give_prop_many(&mut self, k: Key, paths: &[String], name: &str, ty: u8, init: &crate::pexfile::V) -> Result<()> {
         use crate::pexfile::V;
+        anyhow::ensure!(!paths.is_empty(), t!("скрипт не найден"));
         self.txn(tf!("{}: свойство {name}", self.describe(k)), None, |s| {
-            s.apply_ops(k, &[EOp::AddProp(path.into(), name.into(), ty)])?;
-            let (_, d) = s.decode_winner(k)?;
-            let n = tree::find(&d.nodes, path).context(t!("скрипт не найден"))?;
-            let at = n.children.iter().position(|c| c.label.eq_ignore_ascii_case(name)).context(t!("свойство не найдено"))?;
+            let adds: Vec<_> = paths.iter().map(|p| EOp::AddProp(p.clone(), name.into(), ty)).collect();
+            s.apply_ops(k, &adds)?;
             let v = match (ty, init) {
                 (2, V::Str(x)) if !x.is_empty() => Val::Str(x.clone()),
                 (3, V::Int(x)) if *x != 0 => Val::Int(*x as i64),
@@ -130,7 +133,14 @@ impl Session {
                 (5, V::Bool(true)) => Val::Int(1),
                 _ => return Ok(()),
             };
-            s.apply_ops(k, &[EOp::Set(tree::child_path(path, n, at, &n.children[at]), EVal::Val(v))])
+            let (_, d) = s.decode_winner(k)?;
+            let mut sets = Vec::with_capacity(paths.len());
+            for path in paths {
+                let n = tree::find(&d.nodes, path).context(t!("скрипт не найден"))?;
+                let at = n.children.iter().position(|c| c.label.eq_ignore_ascii_case(name)).context(t!("свойство не найдено"))?;
+                sets.push(EOp::Set(tree::child_path(path, n, at, &n.children[at]), EVal::Val(v.clone())));
+            }
+            s.apply_ops(k, &sets)
         })
     }
     pub fn fill(&mut self, k: Key, list: &[Fill]) -> Result<usize> {

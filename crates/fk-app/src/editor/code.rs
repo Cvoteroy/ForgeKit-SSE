@@ -384,7 +384,7 @@ impl Editor {
         // Что получилось, берём из собранного файла, а не из набранного.
         let pex = env::subdir(&self.data(), "Scripts").join(format!("{script}.pex"));
         let made = fk_core::pex::parse(&std::fs::read(pex)?)?.props.into_iter().find(|x| x.name == p.name).context(t!("свойство не найдено"))?;
-        self.s.give_prop(k, &d.path, &made.name, made.code(), &made.init)
+        self.s.give_prop(k, &d.paths[0], &made.name, made.code(), &made.init)
     }
     /// Сохранить и собрать все изменённые скрипты; возвращает текст для строки состояния.
     pub(super) fn save_scripts(&mut self) -> Result<Option<String>, String> {
@@ -746,7 +746,7 @@ impl Editor {
         };
         let (t, f) = fragments::add(&self.code.docs[i].text, sig)?;
         self.s.set_fragment(k, slot, &name, Some(&f))?;
-        let t = if sig == *b"QUST" { fragments::sync_aliases(&t, &self.s.aliases(k).into_iter().map(|a| (a.1, a.2)).collect::<Vec<_>>()) } else { t };
+        let t = if sig == *b"QUST" { fragments::sync_aliases(&t, &self.s.fragment_aliases(k, &name)) } else { t };
         let d = &mut self.code.docs[i];
         let without = std::mem::replace(&mut d.text, unix(t));
         d.changed = Instant::now();

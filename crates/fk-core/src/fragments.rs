@@ -143,6 +143,14 @@ impl Tail {
         Ok(())
     }
 
+    pub(crate) fn retain_aliases(&mut self, blocks: &[(bool, &[u8])]) -> Result<()> {
+        ensure!(self.aliases.len() >= 2 && u16at(&self.aliases, 0) as usize == blocks.len()
+            && self.aliases[2..].iter().copied().eq(blocks.iter().flat_map(|b| b.1.iter().copied())), t!("блок алиасов повреждён"));
+        self.aliases = vec![0, 0];
+        for &(remove, block) in blocks { if !remove { self.push_alias(block)?; } }
+        Ok(())
+    }
+
     /// Скрипты алиаса готовыми байтами: копия другого алиаса.
     pub(crate) fn push_alias(&mut self, block: &[u8]) -> Result<()> {
         ensure!(self.aliases.len() >= 2, t!("блок алиасов повреждён"));

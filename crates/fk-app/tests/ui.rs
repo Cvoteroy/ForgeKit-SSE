@@ -323,6 +323,75 @@ fn script_editor_shows_errors_and_builds() {
     assert!(t.path().join("Scripts/UiScript.pex").is_file());
 }
 
+#[test]
+fn alias_tree_marks_inventory_changes_and_undo() {
+    let (_t, mut h) = harness();
+    steps(&mut h, 3);
+    let q = ed(&mut h).s.create(*b"QUST", "InventoryQuest").unwrap();
+    let item = ed(&mut h).s.create(*b"MISC", "Token").unwrap();
+    ed(&mut h).s.change_alias_group(q, &(false, "Slot".into()), fk_core::alias_group::Change::Create(3, &Default::default()), None).unwrap();
+    ed(&mut h).open_quest(q);
+    steps(&mut h, 3);
+    click(&mut h, "Алиасы");
+    assert!(h.query_all_by_label("⚠ 1").next().is_none());
+    ed(&mut h).s.edit(q, &[EOp::Add("ReferenceAlias[0].Items".into()),
+        EOp::Set("ReferenceAlias[0].Items[0].Item.Item".into(), EVal::Form(Some(item)))]).unwrap();
+    steps(&mut h, 3);
+    assert_eq!(h.query_all_by_label("⚠ 1").count(), 1);
+    assert!(h.query_all_by_label("⚠").next().is_none());
+    click(&mut h, "▶");
+    assert_eq!(h.query_all_by_label("⚠").count(), 1);
+    assert!(h.get_by_label("⚠ 1").rect().left() >= h.get_by_label("Slot (3)").rect().right());
+    let warning = h.get_by_label("⚠").rect();
+    let marked = h.query_all_by_label_contains("Slot00").find(|n| (n.rect().top()..=n.rect().bottom()).contains(&warning.center().y)).unwrap().rect();
+    let plain = h.query_all_by_label_contains("Slot01").next().unwrap().rect();
+    assert_eq!(marked.left(), plain.left());
+    assert!(warning.left() >= marked.right());
+    ed(&mut h).s.undo().unwrap();
+    steps(&mut h, 3);
+    assert!(h.query_all_by_label_contains("⚠").next().is_none());
+    ed(&mut h).s.redo().unwrap();
+    steps(&mut h, 3);
+    assert_eq!(h.query_all_by_label("⚠ 1").count(), 1);
+}
+
+#[test]
+fn alias_group_panel_renders_and_renumbers() {
+    let (_t, mut h) = harness();
+    steps(&mut h, 3);
+    let q = ed(&mut h).s.create(*b"QUST", "AliasQuest").unwrap();
+    ed(&mut h).s.change_alias_group(q, &(false, "Slot".into()), fk_core::alias_group::Change::Create(2, &Default::default()), None).unwrap();
+    ed(&mut h).s.edit(q, &[EOp::Set("ReferenceAlias[1].AliasName".into(), EVal::Val(Val::Str("Slot03".into())))]).unwrap();
+    ed(&mut h).open_quest(q);
+    steps(&mut h, 3);
+    click(&mut h, "Алиасы");
+    click(&mut h, "Slot (2)");
+    assert!(h.query_all_by_label_contains("Базовое имя").count() >= 1);
+    assert!(h.query_all_by_label_contains("Slot03").next().is_none());
+    click(&mut h, "▶");
+    click(&mut h, "Slot (2)");
+    assert!(h.query_all_by_label_contains("Slot03").next().is_some());
+    click(&mut h, "▼");
+    click(&mut h, "Slot (2)");
+    assert!(h.query_all_by_label_contains("Slot03").next().is_none());
+    click(&mut h, "▶");
+    click(&mut h, "Упорядочить");
+    let names: Vec<String> = ed(&mut h).s.aliases(q).into_iter().map(|a| a.1).collect();
+    assert_eq!(names, ["Slot00", "Slot01"]);
+    // Участники группы видны в списке, когда она развёрнута.
+    assert!(h.query_all_by_label_contains("Slot01").count() >= 1);
+    choose(&mut h, "Как заполняется", "Уникальный NPC");
+    for i in 0..2 {
+        assert!(ed(&mut h).s.int_at(q, &format!("ReferenceAlias[{i}].AliasID")).is_some());
+        let (_, d) = ed(&mut h).s.decode_winner(q).unwrap();
+        let node = fk_core::tree::find(&d.nodes, &format!("ReferenceAlias[{i}]")).unwrap();
+        assert_eq!(fk_core::alias::fill_of(node, false), fk_core::alias::Fill::Unique);
+    }
+    click(&mut h, "Дерево групп");
+    assert!(h.query_all_by_label("Slot (2)").next().is_none());
+    assert!(h.query_all_by_label_contains("Slot01").next().is_some());
+}
+
 fn set_damage(e: &mut Editor, n: &str, v: i64) {
     let k = e.s.resolve(n).unwrap();
     e.s.edit(k, &[EOp::Set("Game.Damage".into(), EVal::Val(Val::Int(v)))]).unwrap();
@@ -3110,4 +3179,29 @@ fn a_sound_descriptor_is_auditioned_and_a_room_is_tried() {
     steps(&mut h, 3);
     click(&mut h, "Щелчок");
     wait(&mut h, "щелчок", &|n| n.what.as_deref() == Some("reverb test") && n.len > 2.9);
+}
+
+#[test]
+fn alias_group_created_and_deleted_in_tree() {
+    let (_t, mut h) = harness();
+    steps(&mut h, 3);
+    let q = ed(&mut h).s.create(*b"QUST", "EmptyQuest").unwrap();
+    ed(&mut h).open_quest(q);
+    steps(&mut h, 3);
+    click(&mut h, "Алиасы");
+    click(&mut h, "+ Группа");
+    click(&mut h, "Базовое имя");
+    h.get_by_label("Базовое имя").type_text("Guard");
+    steps(&mut h, 3);
+    assert_eq!(h.get_by_label("Базовое имя").value().as_deref(), Some("Guard"));
+    click(&mut h, "Создать");
+    assert_eq!(ed(&mut h).s.aliases(q).len(), 2);
+    click(&mut h, "Удалить группу");
+    click(&mut h, "Отмена");
+    assert_eq!(ed(&mut h).s.aliases(q).len(), 2);
+    click(&mut h, "Удалить группу");
+    click(&mut h, "Удалить");
+    assert!(ed(&mut h).s.aliases(q).is_empty());
+    ed(&mut h).s.undo().unwrap();
+    assert_eq!(ed(&mut h).s.aliases(q)[0].1, "Guard00");
 }
