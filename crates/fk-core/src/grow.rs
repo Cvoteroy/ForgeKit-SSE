@@ -629,9 +629,20 @@ fn sift(d: &mut Draft, t: &Terrain, r: &Recipe, square: Option<(i32, i32)>) -> (
 
 /// Слой, в котором живут NPC и игрок.
 const PEOPLE: u32 = 30;
+/// Слой, которым CK ищет укрытия: «L_PATHINGPICK».
+const PICK: u32 = 42;
 impl crate::session::Session {
     /// Слои столкновений, в которые упирается человек. Берутся из записей COLL; двери и подвижное сюда не входят.
     pub fn walk_layers(&self) -> FxHashSet<u32> {
+        // С людьми сталкиваются и вода, и звуковые области, и ловушки. Пол и стены — только эти слои.
+        self.layers_against(PEOPLE, &[1, 2, 3, 4, 9, 10, 13, 17, 20, 26, 27, 28, 29, 31, 35])
+    }
+    /// Слои, которые CK считает стеной, когда ищет укрытия. Мелочь и реквизит луч не замечает, а прозрачное (3, 26, 28) CK отбрасывает.
+    pub fn cover_layers(&self) -> FxHashSet<u32> {
+        self.layers_against(PICK, &[1, 2, 9, 13, 17, 20, 27, 35])
+    }
+    /// Какие из слоёв `firm` сталкиваются с этим.
+    fn layers_against(&self, me: u32, firm: &[u32]) -> FxHashSet<u32> {
         let mut by: FxHashMap<crate::session::Key, (u32, Vec<crate::session::Key>)> = FxHashMap::default();
         for r in self.rows.iter().filter(|r| r.alive && r.sig == *b"COLL") {
             let (mut n, mut with) = (None, vec![]);
@@ -647,15 +658,13 @@ impl crate::session::Session {
                 by.insert(r.key, (n, with.into_iter().filter_map(|f| self.global(p, f)).collect()));
             }
         }
-        // С людьми сталкиваются и вода, и звуковые области, и ловушки. Пол и стены — только эти слои.
-        const FIRM: [u32; 15] = [1, 2, 3, 4, 9, 10, 13, 17, 20, 26, 27, 28, 29, 31, 35];
-        let me = by.iter().find(|x| x.1 .0 == PEOPLE).map(|x| (*x.0, x.1 .1.clone()));
+        let me = by.iter().find(|x| x.1 .0 == me).map(|x| (*x.0, x.1 .1.clone()));
         let v: FxHashSet<u32> = match me {
-            Some((k, with)) => by.iter().filter(|(o, x)| with.contains(o) || x.1.contains(&k)).map(|x| x.1 .0).filter(|n| FIRM.contains(n)).collect(),
+            Some((k, with)) => by.iter().filter(|(o, x)| with.contains(o) || x.1.contains(&k)).map(|x| x.1 .0).filter(|n| firm.contains(n)).collect(),
             None => FxHashSet::default(),
         };
         // Без записей игры — то, что неподвижно в самих моделях.
-        if v.contains(&1) { v } else { FIRM.into_iter().collect() }
+        if v.contains(&1) { v } else { firm.iter().copied().collect() }
     }
 }
 

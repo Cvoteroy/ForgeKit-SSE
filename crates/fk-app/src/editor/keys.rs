@@ -43,7 +43,23 @@ commands! {
     Save APP, t!("Сохранить"), "Ctrl+S"
     Undo APP, t!("Отменить"), "Ctrl+Z"
     Redo APP, t!("Повторить"), "Ctrl+Y Ctrl+Shift+Z"
-    Texts APP, t!("Тексты и выгрузки"), "Ctrl+H"
+    Launch APP, t!("Список команд"), "Ctrl+Shift+P"
+    Go APP, t!("Найти запись и перейти к ней"), "Ctrl+P"
+    CloseTab APP, t!("Закрыть вкладку или окно"), "Ctrl+W"
+    Reopen APP, t!("Вернуть закрытую вкладку"), "Ctrl+Shift+T"
+    NextTab APP, t!("Следующая вкладка"), "Ctrl+Tab"
+    PrevTab APP, t!("Предыдущая вкладка"), "Ctrl+Shift+Tab"
+    OpenPlugins APP, t!("Открыть другие плагины"), "Ctrl+O"
+    Options APP, t!("Настройки"), "Ctrl+Comma"
+    KeyList APP, t!("Клавиши"), ""
+    Texts APP, t!("Тексты и выгрузки"), "Ctrl+H Ctrl+Shift+F"
+    Lod APP, t!("Дальняя земля (LOD)"), ""
+    Pack APP, t!("Упаковать мод в архив"), ""
+    Copies APP, t!("Резервные копии"), ""
+    Bigger APP, t!("Крупнее"), "Ctrl+Plus Ctrl+Equals Ctrl+Shift+Plus"
+    Smaller APP, t!("Мельче"), "Ctrl+Minus"
+    Normal APP, t!("Обычный размер"), "Ctrl+0"
+    FullScreen APP, t!("Во весь экран"), "F11"
     ToTable APP, t!("Открыть таблицу"), "Ctrl+1"
     ToQuest APP, t!("Открыть квест"), "Ctrl+2"
     ToScripts APP, t!("Открыть скрипты"), "Ctrl+3"
@@ -53,16 +69,30 @@ commands! {
     Back APP, t!("Назад по истории"), "Alt+Left"
     Forward APP, t!("Вперёд по истории"), "Alt+Right"
     Help APP, t!("Справка"), "F1"
-    Search TABLE, t!("Поиск"), "Ctrl+F"
+    Search TABLE | CODE, t!("Поиск"), "Ctrl+F"
     Create TABLE, t!("Создать запись"), "Ctrl+N"
     Duplicate TABLE, t!("Дублировать запись"), "Ctrl+D"
     Bulk TABLE, t!("Массовая правка"), "Ctrl+B"
     Faces TABLE, t!("Создать лица выбранных NPC"), "Ctrl+F4"
-    Validate TABLE, t!("Проверить плагин"), "F5"
+    Validate TABLE | CODE, t!("Проверить плагин"), "F5"
+    Rename TABLE, t!("Переименовать запись"), "F2"
+    Users TABLE, t!("Где используется запись"), "Shift+F12"
     Remove TABLE, t!("Удалить запись из плагина"), "Delete"
     SelectAll TABLE, t!("Выделить всё"), "Ctrl+A"
     Compile CODE, t!("Собрать скрипт"), "F7"
     Suggest CODE, t!("Показать подсказки"), "Ctrl+Space"
+    CodeNext CODE, t!("Следующее совпадение"), "F3"
+    CodeBack CODE, t!("Предыдущее совпадение"), "Shift+F3"
+    CodeSwap CODE, t!("Заменить в скрипте"), "Ctrl+H"
+    CodeLine CODE, t!("Перейти к строке"), "Ctrl+G"
+    Define CODE, t!("К объявлению"), "F12"
+    Comment CODE, t!("Закомментировать строки или вернуть"), "Ctrl+Slash Ctrl+Shift+Slash Ctrl+Period"
+    LineUp CODE, t!("Строки выше"), "Alt+Up"
+    LineDown CODE, t!("Строки ниже"), "Alt+Down"
+    LineCopy CODE, t!("Повторить строки"), "Ctrl+D"
+    LineRemove CODE, t!("Удалить строки"), "Ctrl+Shift+K"
+    NextDoc CODE, t!("Следующий скрипт"), "Ctrl+PageDown"
+    PrevDoc CODE, t!("Предыдущий скрипт"), "Ctrl+PageUp"
     Move WORLD, t!("Ручка сдвига"), "W"; "E"
     Turn WORLD, t!("Ручка поворота"), "E"; "W"
     Scale WORLD, t!("Ручка размера"), "R"; "2"
@@ -76,6 +106,7 @@ commands! {
     Carry WORLD, t!("Перенести сюда"), "Ctrl+M"
     CarrySame WORLD, t!("Перенести, сохранив координаты"), "Ctrl+Shift+M"
     Erase WORLD, t!("Удалить объект"), "Delete"
+    AllRefs WORLD, t!("Выбрать все видимые объекты"), "Ctrl+A"
     Deselect WORLD, t!("Снять выбор"), "D"
     Deeds WORLD, t!("Действия над выбранными"), "-"
     Find WORLD, t!("Найти и заменить объекты"), "Ctrl+F"
@@ -166,7 +197,7 @@ impl Chord {
     }
     /// Как показать человеку.
     pub fn text(&self) -> String {
-        self.write(match self.key { K::Delete => "Del", K::Minus => "-", K::ArrowLeft => "←", K::ArrowRight => "→", K::Space => t!("Пробел"), k => k.symbol_or_name() })
+        self.write(match self.key { K::Delete => "Del", K::Minus => "-", K::ArrowLeft => "←", K::ArrowRight => "→", K::ArrowUp => "↑", K::ArrowDown => "↓", K::PageUp => "PgUp", K::PageDown => "PgDn", K::Space => t!("Пробел"), k => k.symbol_or_name() })
     }
     /// Одна клавиша без Ctrl и Alt: в поле ввода она печатает букву.
     fn types(&self) -> bool {
@@ -174,7 +205,8 @@ impl Chord {
     }
     /// Занято самой программой или системой.
     fn fixed(&self) -> bool {
-        matches!(self.key, K::Escape | K::Enter | K::Tab | K::ArrowUp | K::ArrowDown) || !self.alt && matches!(self.key, K::ArrowLeft | K::ArrowRight | K::PageUp | K::PageDown)
+        matches!(self.key, K::Escape | K::Enter) || !self.ctrl && self.key == K::Tab || !self.alt && matches!(self.key, K::ArrowUp | K::ArrowDown | K::ArrowLeft | K::ArrowRight)
+            || !self.alt && !self.ctrl && matches!(self.key, K::PageUp | K::PageDown)
             || self.ctrl && !self.shift && !self.alt && matches!(self.key, K::C | K::X | K::V) || self.key == K::Space && !self.ctrl && !self.alt
     }
 }
@@ -200,14 +232,28 @@ impl Bound {
     /// Нажата ли команда; нажатие забирается, чтобы на него не ответил кто-то ещё.
     pub fn hit(&self, ctx: &egui::Context, c: Cmd) -> bool {
         let typing = ctx.egui_wants_keyboard_input();
-        self.of(c).iter().any(|c| (!typing || !c.types()) && take(ctx, *c))
+        called(ctx, c) || self.of(c).iter().any(|c| (!typing || !c.types()) && take(ctx, *c))
     }
     /// Общая команда уступает сочетание команде того места, где человек работает.
     pub fn hit_app(&self, ctx: &egui::Context, c: Cmd, place: u8) -> bool {
         let busy = |x: &Chord| Cmd::ALL.iter().any(|o| o.def().zones & place != 0 && self.of(*o).contains(x));
         let typing = ctx.egui_wants_keyboard_input();
-        self.of(c).iter().any(|c| (!typing || !c.types()) && ctx.input(|i| i.events.iter().any(|e| pressed(e) == Some(*c))) && !busy(c) && take(ctx, *c))
+        called(ctx, c) || self.of(c).iter().any(|c| (!typing || !c.types()) && ctx.input(|i| i.events.iter().any(|e| pressed(e) == Some(*c))) && !busy(c) && take(ctx, *c))
     }
+}
+/// Выполнить команду так, будто нажали её клавишу: тот, кто её ждёт, прочитает это в следующем кадре.
+pub fn call(ctx: &egui::Context, c: Cmd) {
+    // Номер кадра берётся заранее: внутри data_mut контекст занят, и второе обращение к нему повесило бы программу.
+    let now = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("called command"), (c, now)));
+    ctx.request_repaint();
+}
+fn called(ctx: &egui::Context, c: Cmd) -> bool {
+    let (id, now) = (egui::Id::unique("called command"), ctx.cumulative_frame_nr());
+    // Не дождалась своего места за пару кадров — значит, оно не на экране: сработать позже ей нельзя.
+    let mine = ctx.data(|d| d.get_temp::<(Cmd, u64)>(id)).is_some_and(|(x, at)| x == c && now <= at + 2);
+    if mine { ctx.data_mut(|d| d.remove::<(Cmd, u64)>(id)) }
+    mine
 }
 fn pressed(e: &egui::Event) -> Option<Chord> {
     match e { egui::Event::Key { key, pressed: true, modifiers, .. } => Some(Chord::of(*modifiers, *key)), _ => None }

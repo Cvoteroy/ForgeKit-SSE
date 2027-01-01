@@ -27,6 +27,7 @@ pub use editor::layers;
 pub use editor::landmode as soil;
 pub use editor::lod;
 pub use editor::manager;
+pub use editor::plot;
 pub use editor::relief;
 pub use editor::skies;
 pub use dialogs::{Picker, Target};
@@ -143,6 +144,9 @@ impl App {
             return;
         }
         windows::begin(ui.ctx());
+        // В редакторе размер меняют свои команды: их видно в меню, и он запоминается.
+        let edit = matches!(self.screen, Screen::Edit(_));
+        ui.ctx().options_mut(|o| o.zoom_with_keyboard = !edit);
         let next = match &mut self.screen {
             Screen::Start(s) => s.ui(ui).map(|rx| Screen::Loading(rx, Box::new(s.clone()))),
             Screen::Loading(rx, st) => match rx.try_recv() {

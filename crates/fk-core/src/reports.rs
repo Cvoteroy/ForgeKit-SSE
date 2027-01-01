@@ -136,7 +136,7 @@ impl Session {
         (int("DATA.MinLevel"), int("DATA.MaxLevel"))
     }
     /// От какого до какого уровня бывает этот NPC или тот, кого выберет список.
-    fn levels_of(&self, k: Key, level: i64, deep: u8) -> (i64, i64) {
+    pub(crate) fn levels_of(&self, k: Key, level: i64, deep: u8) -> (i64, i64) {
         let Ok((from, d)) = self.decode_winner(k) else { return (0, 0) };
         let int = |p: &str| match find(&d.nodes, p).and_then(|n| n.val()) { Some(Val::Int(i)) => *i, Some(Val::F32(f)) => *f as i64, _ => 0 };
         if self.sig_of(k) == Some(*b"LVLN") {

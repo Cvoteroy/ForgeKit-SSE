@@ -157,6 +157,8 @@ pub fn new_record(def: &'static RecordDef, edid: &str, cx: &Cx) -> Result<Vec<Su
         }
         // Рост и вес: ноль сделал бы тело невидимым.
         b"RACE" => v.iter_mut().filter(|s| s.sig == *b"DATA" && s.data.len() >= 32).for_each(|s| (0..4).for_each(|i| s.data[16 + i * 4..20 + i * 4].copy_from_slice(&1f32.to_le_bytes()))),
+        // Новая настройка ничего не меняет, пока её не поправят: в ней то же, что в самом движке.
+        b"GMST" => if let Some(b) = crate::settings::find(edid).and_then(|s| s.bytes()) { v.iter_mut().filter(|s| s.sig == *b"DATA").for_each(|s| s.data = b.to_vec()) },
         b"PACK" => {
             for m in [b"POBA", b"POEA", b"POCA"] {
                 v.extend([Sub::new(m, vec![]), Sub::new(b"INAM", vec![0; 4]), Sub::new(b"PDTO", vec![0; 8])]);

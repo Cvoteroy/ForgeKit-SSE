@@ -9,6 +9,8 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub const START_ENABLED: i64 = 1;
+/// Второй бит того же: CK всегда пишет их вместе, а движок при загрузке выводит его из первого.
+const STARTS: i64 = 0x11;
 
 /// Всё, что относится к одному квесту.
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -113,48 +115,42 @@ impl Session {
         let r = self.rec(k, p)?;
         if p == self.active.idx { self.active_prev(&r) } else { crate::session::prev_info(&r.h, &r.payload).map(|f| self.global(p, f)) }
     }
-    /// Реплики темы в том порядке, в каком их проверяет игра.
+    /// Реплики темы в том порядке, в каком их проверяет игра. Она расставляет их файл за файлом, по записям; код CK такой же.
+    /// Реплика, которая в теме уже есть, сначала вынимается из неё и встаёт заново, как новая.
     ///
-    /// Основа — порядок в файле. PNAM уточняет его: «после такой-то» или «первая». Проверено на оригинальных файлах:
-    /// в Skyrim.esm поля нет ни у одной реплики, в дополнениях оно в 99% случаев повторяет порядок файла,
-    /// а у реплик, добавленных в чужую тему, указывает место среди чужих.
+    /// - `PNAM` нет — в конец темы. В `Skyrim.esm` поля нет ни у одной реплики, поэтому чужой при правке его надо дописать: [`Self::above`].
+    /// - `PNAM` ноль — первая; указана реплика — сразу за ней.
+    /// - Указанной в теме ещё нет (она ниже по файлу или пропала) — первая. В дополнениях игры таких тем 11.
     pub fn ordered_infos(&self, topic: Key) -> Vec<Key> {
-        let mut out: Vec<Key> = vec![];
-        let place = |out: &mut Vec<Key>, k: Key, after: Option<Key>| {
-            out.retain(|x| *x != k);
-            let at = after.and_then(|p| out.iter().position(|x| *x == p)).map_or(0, |i| i + 1);
-            out.insert(at, k);
-        };
-        for file in self.infos_by_file(topic) {
-            let mut last = None;
-            let mut later = vec![];
-            for &(k, prev) in &file {
-                match prev {
-                    Some(None) => place(&mut out, k, None),
-                    Some(Some(p)) if p != k && out.contains(&p) => place(&mut out, k, Some(p)),
-                    _ => {
-                        // Ссылка вперёд по файлу или на удалённую запись.
-                        if let Some(Some(p)) = prev {
-                            later.push((k, p));
-                        }
-                        // Переопределение без указания места остаётся там, где было.
-                        if !out.contains(&k) {
-                            match last {
-                                Some(l) => place(&mut out, k, Some(l)),
-                                None => out.push(k),
-                            }
-                        }
-                    }
-                }
-                last = Some(k);
-            }
-            for (k, p) in later {
-                if p != k && out.contains(&p) {
-                    place(&mut out, k, Some(p));
-                }
-            }
+        line_up(self.infos_by_file(topic).into_iter().flatten())
+    }
+    /// За кем стоит реплика, которую сейчас скопируют в активный плагин. Сосед из плагина, который нам не мастер, не подходит:
+    /// лишняя зависимость хуже сдвига, поэтому ответ — все, кто выше, от ближнего, а доступного выберут после копирования.
+    pub(crate) fn above(&self, k: Key) -> Vec<Key> {
+        let mut v = self.parent(k).map_or(vec![], |p| self.ordered_infos(p.0));
+        v.truncate(v.iter().position(|x| *x == k).unwrap_or(0));
+        v.reverse();
+        v
+    }
+    /// Записать этот порядок реплик. Идём сверху вниз и поднимаем на место ту, что должна стоять следующей: так порядок верен и в игре,
+    /// а чужие реплики переписываются только там, где без этого не обойтись. `all` — указать место каждой своей.
+    fn arrange_infos(&mut self, topic: Key, v: &[Key], all: bool) -> Result<()> {
+        let (old, mut now) = (self.ordered_infos(topic), self.settled_infos(topic));
+        for (i, &k) in v.iter().enumerate() {
+            let prev = i.checked_sub(1).map(|i| v[i]);
+            let was = now.iter().position(|x| *x == k);
+            let free = was.map_or(i == now.len(), |j| j == i);
+            let ok = match self.active.records.get(&k).map(|r| self.active_prev(r)) {
+                Some(Some(p)) => p == prev,
+                // Без PNAM место задаёт файл: указывать его явно нужно тому, у кого сменился сосед.
+                Some(None) => free && !all && old.iter().position(|x| *x == k).and_then(|i| i.checked_sub(1)).map(|i| old[i]) == prev,
+                None => free,
+            };
+            if !ok { self.apply_ops(k, &[EOp::Set("PreviousINFO".into(), EVal::Form(prev))])? }
+            if let Some(j) = was { now.remove(j); }
+            now.insert(i.min(now.len()), k);
         }
-        out
+        Ok(())
     }
 
     pub fn dialog_graph(&self, parts: &Parts) -> Vec<TopicNode> {
@@ -234,23 +230,25 @@ impl Session {
         self.check_edid(edid)?;
         let topic = format!("{edid}Topic");
         self.check_edid(&topic)?;
-        self.txn(tf!("Создать ветку {edid}"), None, |s| {
-            let b = s.create_in(*b"DLBR", edid, None)?;
-            let t = s.create_in(*b"DIAL", &topic, None)?;
-            // Флаг 1 — ветка верхнего уровня: игрок видит её сразу.
-            s.apply_ops(b, &[EOp::Set("Quest".into(), EVal::Form(Some(quest))), EOp::Set("Flags".into(), EVal::Val(Val::Int(1))), EOp::Set("StartingTopic".into(), EVal::Form(Some(t)))])?;
-            s.apply_ops(t, &[EOp::Add("Name".into()), EOp::Set("Quest".into(), EVal::Form(Some(quest))), EOp::Set("Branch".into(), EVal::Form(Some(b)))])?;
-            s.create_info_in(t)?;
-            Ok((b, t))
-        })
+        self.txn(tf!("Создать ветку {edid}"), None, |s| s.new_branch_in(quest, edid))
+    }
+    pub(crate) fn new_branch_in(&mut self, quest: Key, edid: &str) -> Result<(Key, Key)> {
+        let b = self.create_in(*b"DLBR", edid, None)?;
+        let t = self.create_in(*b"DIAL", &format!("{edid}Topic"), None)?;
+        // Флаг 1 — ветка верхнего уровня: игрок видит её сразу.
+        self.apply_ops(b, &[EOp::Set("Quest".into(), EVal::Form(Some(quest))), EOp::Set("Flags".into(), EVal::Val(Val::Int(1))), EOp::Set("StartingTopic".into(), EVal::Form(Some(t)))])?;
+        self.apply_ops(t, &[EOp::Add("Name".into()), EOp::Set("Quest".into(), EVal::Form(Some(quest))), EOp::Set("Branch".into(), EVal::Form(Some(b)))])?;
+        self.create_info_in(t)?;
+        Ok((b, t))
     }
     pub fn new_scene(&mut self, quest: Key, edid: &str) -> Result<Key> {
         self.check_edid(edid)?;
-        self.txn(tf!("Создать сцену {edid}"), None, |s| {
-            let k = s.create_in(*b"SCEN", edid, None)?;
-            s.apply_ops(k, &[EOp::Set("ParentQuest".into(), EVal::Form(Some(quest))), EOp::Add("Phases".into())])?;
-            Ok(k)
-        })
+        self.txn(tf!("Создать сцену {edid}"), None, |s| s.new_scene_in(quest, edid))
+    }
+    pub(crate) fn new_scene_in(&mut self, quest: Key, edid: &str) -> Result<Key> {
+        let k = self.create_in(*b"SCEN", edid, None)?;
+        self.apply_ops(k, &[EOp::Set("ParentQuest".into(), EVal::Form(Some(quest))), EOp::Add("Phases".into())])?;
+        Ok(k)
     }
     pub fn new_package(&mut self, quest: Key, edid: &str) -> Result<Key> {
         self.check_edid(edid)?;
@@ -363,19 +361,8 @@ impl Session {
             return Ok(());
         }
         self.txn(tf!("{}: порядок реплик", self.describe(topic)), None, |s| {
-            for (i, &k) in v.iter().enumerate() {
-                let before = |v: &[Key], i: usize| i.checked_sub(1).map(|i| v[i]);
-                let prev = before(&v, i);
-                let same_place = before(&old, old.iter().position(|x| *x == k).unwrap()) == prev;
-                // Без PNAM место задаёт файл; указывать его явно нужно только тому, у кого сменился сосед.
-                let ok = match s.prev_of(k) {
-                    Some(p) => p == prev,
-                    None => same_place,
-                };
-                if !ok {
-                    s.apply_ops(k, &[EOp::Set("PreviousINFO".into(), EVal::Form(prev))])?;
-                }
-            }
+            s.arrange_infos(topic, &v, false)?;
+            if s.ordered_infos(topic) != v { s.arrange_infos(topic, &v, true)? }
             ensure!(s.ordered_infos(topic) == v, t!("порядок задать не удалось: часть реплик принадлежит разным плагинам"));
             Ok(())
         })
@@ -415,13 +402,13 @@ impl Session {
         }
         // Номер мастера — как у записи в активном плагине.
         let form = self.local_or_next(k);
-        fragments::script_name(sig, self.active_name().rsplit_once('.').map_or("", |x| x.0), &self.row(k).map(|r| r.edid.to_string()).unwrap_or_default(), form).context(t!("у записей этого типа нет фрагментов"))
+        fragments::script_name(sig, self.active_name().rsplit_once('.').map_or("", |x| x.0), &self.edid_now(k), form).context(t!("у записей этого типа нет фрагментов"))
     }
     /// Связать место с функцией скрипта. Скрипт добавляется к записи, алиасы квеста — к его свойствам.
     pub fn set_fragment(&mut self, k: Key, slot: Slot, script: &str, func: Option<&str>) -> Result<()> {
         self.txn(tf!("{}: фрагмент скрипта", self.describe(k)), None, |s| s.put_fragment(k, slot, script, func))
     }
-    fn put_fragment(&mut self, k: Key, slot: Slot, script: &str, func: Option<&str>) -> Result<()> {
+    pub(crate) fn put_fragment(&mut self, k: Key, slot: Slot, script: &str, func: Option<&str>) -> Result<()> {
         let s = self;
         let sig = s.ensure_active(k)?.h.sig;
         let has = |s: &Session| -> Result<bool> { Ok(s.decode_winner(k)?.1.nodes.iter().find(|n| n.key == "Scripts").is_some_and(|n| n.children.iter().any(|c| c.key == "Script" && c.label.eq_ignore_ascii_case(script)))) };
@@ -521,20 +508,21 @@ impl Session {
     /// Завести алиасу место для скриптов. Сами скрипты добавляются как у любой записи.
     pub fn add_alias_scripts(&mut self, q: Key, alias: i64) -> Result<()> {
         ensure!(self.aliases(q).iter().any(|a| a.0 == alias), tf!("у квеста нет алиаса с номером {alias}"));
-        self.txn(tf!("{}: скрипты алиаса", self.describe(q)), None, |s| {
-            s.ensure_active(q)?;
-            let r = s.active.records[&q].clone();
-            let mut subs = r.subs()?;
-            if !subs.iter().any(|x| x.sig == *b"VMAD") {
-                let at = subs.iter().position(|x| x.sig == *b"EDID").map_or(0, |i| i + 1);
-                subs.insert(at, Sub::new(b"VMAD", vec![5, 0, 2, 0, 0, 0]));
-            }
-            let mut t = fragments::read(*b"QUST", &subs)?;
-            t.add_alias(alias as i16, r.h.form_id)?;
-            fragments::write(*b"QUST", &mut subs, &t)?;
-            s.put(q, Some(r.with_subs(&subs)));
-            Ok(())
-        })
+        self.txn(tf!("{}: скрипты алиаса", self.describe(q)), None, |s| s.add_alias_scripts_in(q, alias))
+    }
+    pub(crate) fn add_alias_scripts_in(&mut self, q: Key, alias: i64) -> Result<()> {
+        self.ensure_active(q)?;
+        let r = self.active.records[&q].clone();
+        let mut subs = r.subs()?;
+        if !subs.iter().any(|x| x.sig == *b"VMAD") {
+            let at = subs.iter().position(|x| x.sig == *b"EDID").map_or(0, |i| i + 1);
+            subs.insert(at, Sub::new(b"VMAD", vec![5, 0, 2, 0, 0, 0]));
+        }
+        let mut t = fragments::read(*b"QUST", &subs)?;
+        t.add_alias(alias as i16, r.h.form_id)?;
+        fragments::write(*b"QUST", &mut subs, &t)?;
+        self.put(q, Some(r.with_subs(&subs)));
+        Ok(())
     }
 
     /// Алиасы квеста: номер, имя, это локация?
@@ -553,7 +541,7 @@ impl Session {
         v
     }
     /// Свойства `Alias_…` скрипта фрагментов указывают на алиасы квеста.
-    fn sync_alias_props(&mut self, q: Key, script: &str) -> Result<()> {
+    pub(crate) fn sync_alias_props(&mut self, q: Key, script: &str) -> Result<()> {
         for (id, name, _) in self.aliases(q) {
             let (_, d) = self.decode_winner(q)?;
             let all = &d.nodes.iter().find(|n| n.key == "Scripts").context(t!("нет блока скриптов"))?.children;
@@ -627,7 +615,18 @@ impl Session {
 
     // ───── SEQ ─────
 
-    /// Квесты, которые стартуют вместе с игрой: без файла SEQ их диалоги не работают до перезагрузки сохранения.
+    /// Начинает ли квест событие менеджера сюжетов. Вместе с игрой такой не запускается: движок снимает у него этот флаг.
+    pub fn by_event(&self, q: Key) -> bool {
+        self.int_at(q, "Event").is_some_and(|e| e as u32 != 0 && e as u32 != u32::MAX)
+    }
+    /// Включить или выключить запуск квеста вместе с игрой.
+    pub fn set_starts(&mut self, q: Key, on: bool) -> Result<()> {
+        let f = self.int_at(q, "General.Flags").unwrap_or(0) & !STARTS;
+        self.edit(q, &[EOp::Set("General.Flags".into(), EVal::Val(Val::Int(if on { f | STARTS } else { f })))])
+    }
+    /// Квесты, которые стартуют вместе с игрой. Реплики темы игра загружает сразу, только если квест назван в файле SEQ; без него
+    /// диалоги не работают до перезагрузки сохранения. CK пишет туда только свои квесты плагина, мы — и чужие, если запуск включили сами:
+    /// лишний номер игре не мешает. У квеста с событием менеджера сюжетов флаг не действует: движок его снимает.
     pub fn seq_quests(&self) -> Vec<Key> {
         let me = self.active.idx;
         let on = |k: Key, p: u16| self.decode(k, p).ok().and_then(|(_, _, d)| if let Some(Val::Int(f)) = leaf(&d, "General.Flags") { Some(f & START_ENABLED != 0) } else { None }).unwrap_or(false);
@@ -637,7 +636,7 @@ impl Session {
             .iter()
             .filter(|(_, r)| r.h.sig == *b"QUST")
             .map(|x| *x.0)
-            .filter(|&k| on(k, me))
+            .filter(|&k| on(k, me) && !self.by_event(k))
             .filter(|&k| {
                 // Чужой квест нужен в списке, только если флаг включили мы.
                 let v = self.versions(k);
@@ -651,6 +650,36 @@ impl Session {
     pub fn build_seq(&self) -> Vec<u8> {
         self.seq_quests().into_iter().map(|k| self.active.records[&k].h.form_id).flat_map(|f| f.to_le_bytes()).collect()
     }
+}
+
+/// Расставить реплики так, как это делает движок: см. [`Session::ordered_infos`].
+pub(crate) fn line_up(list: impl Iterator<Item = (Key, PrevInfo)>) -> Vec<Key> {
+    let mut out: Vec<Key> = vec![];
+    for (k, prev) in list {
+        out.retain(|x| *x != k);
+        let at = match prev {
+            None => out.len(),
+            Some(p) => p.and_then(|p| out.iter().position(|x| *x == p)).map_or(0, |i| i + 1),
+        };
+        out.insert(at, k);
+    }
+    out
+}
+/// Тот же список, но каждая реплика — после своей предыдущей. Замкнутые в круг остаются в конце как были.
+pub(crate) fn chained(list: Vec<(Key, PrevInfo)>) -> Vec<(Key, PrevInfo)> {
+    let mut wait: FxHashSet<Key> = list.iter().map(|x| x.0).collect();
+    let (mut left, mut out) = (list, vec![]);
+    loop {
+        let n = left.len();
+        left.retain(|x| {
+            let ready = !x.1.flatten().is_some_and(|p| p != x.0 && wait.contains(&p));
+            if ready { wait.remove(&x.0); out.push(*x); }
+            !ready
+        });
+        if left.len() == n { break }
+    }
+    out.extend(left);
+    out
 }
 
 pub(crate) fn text(v: &Val) -> Option<String> {

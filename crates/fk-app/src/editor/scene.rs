@@ -126,13 +126,13 @@ impl Editor {
                 }
             }
             ui.menu_button(t!("+ Актёр"), |ui| {
+                if ui.button(t!("Персонаж…")).on_hover_text(t!("NPC, который в игре один")).clicked() { self.picker = Some(Picker::new(Target::Actor(sc), &[*b"NPC_"])); ui.close() }
+                if ui.button(t!("Выбрать в мире…")).clicked() { self.pick_ref(Target::Actor(sc), None); ui.close() }
+                if aliases.iter().any(|a| !a.2 && !ids.contains(&a.0)) { ui.separator(); ui.weak(t!("уже в квесте")); }
                 for (id, n, _) in aliases.iter().filter(|a| !a.2 && !ids.contains(&a.0)) {
                     if ui.button(n).clicked() {
                         ops = Some(vec![EOp::Add("Actors".into()), EOp::Set(format!("Actors[{}].ActorID", actors.len()), EVal::Val(Val::Int(*id)))]);
                     }
-                }
-                if aliases.iter().all(|a| a.2 || ids.contains(&a.0)) {
-                    ui.weak(t!("Нет свободных алиасов: добавьте их на вкладке «Алиасы»"));
                 }
             });
             ui.separator();

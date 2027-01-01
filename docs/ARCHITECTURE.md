@@ -1,6 +1,6 @@
 # Устройство ForgeKit
 
-Состояние на 0.12.0-alpha.5. Около 62 тысяч строк Rust вместе с окнами, без тестов и схемы; стенд сверки — ещё 9 тысяч.
+Состояние на 0.13.0-alpha.5. Около 62 тысяч строк Rust вместе с окнами, без тестов и схемы; стенд сверки — ещё 9 тысяч.
 
 ## Из чего состоит
 ```
@@ -66,11 +66,11 @@ tools/audit  стенд сверки с файлами игры, отдельн�
 |---|---|
 | Файл плагина | `plugin`, `schema`, `tree`, `edit`, `strings`, `bsa`, `env` |
 | Сессия | `session`, `recovery`, `backups`, `log`, `query` |
-| Квесты и скрипты | `quest`, `fragments`, `procs`, `scripts`, `papyrus`, `papyrus_ast`, `papyrus_assist`, `pex`, `pexfile` |
+| Квесты и скрипты | `plot`, `script_text`, `asks`, `deeds`, `quest`, `fragments`, `procs`, `scripts`, `papyrus`, `papyrus_ast`, `papyrus_assist`, `pex`, `pexfile` |
 | Мир | `world`, `place`, `realm` (списки в записях локаций), `stage`, `sky`, `batch`, `hunt`, `rivals`, `shift`, `tops`, `sight`, `bigref`, `seams`, `pile` |
 | Земля | `land`, `ground`, `relief`, `sow`, `strew`, `water` |
 | Навмеш | `nav`, `navmap`, `grow`, `trim`, `cover`, `navcheck`, `navpath`, `navtest`, `navmass`, `mold` |
-| Расчёты и отчёты | `calc`, `loot`, `reports`, `text`, `export`, `voice`, `tone` |
+| Расчёты и отчёты | `calc`, `loot`, `settings` (настройки движка), `reports`, `text`, `export`, `voice`, `tone` |
 | Наглядные редакторы | `stars`, `boughs`, `basics`, `screen` |
 | NPC | `actor`, `face`, `race` |
 
@@ -81,13 +81,13 @@ tools/audit  стенд сверки с файлами игры, отдельн�
 | Тема | Файлы |
 |---|---|
 | Записи | `view`, `flat`, `refs`, `loot`, `bodies`, `faces` |
-| Квесты | `quest`, `graph`, `scene`, `story`, `proctree`, `voice`, `texts` |
-| Скрипты | `code`, `assist`, `manager` |
+| Квесты | `plot`, `story_text`, `quest`, `graph`, `scene`, `story`, `proctree`, `voice`, `texts` |
+| Скрипты | `code`, `typing`, `assist`, `manager` |
 | Мир | `cells`, `world`, `tools`, `drive`, `palette`, `layers`, `deeds`, `hunt`, `pile`, `regions`, `crops`, `wide` |
 | Земля и навмеш | `landmode`, `flowmode`, `relief`, `navmode`, `navgen` |
 | Наглядные редакторы | `stars`, `boughs`, `basics`, `skies`, `screen` |
 | Выпуск и проверки | `lod`, `pack`, `checks`, `copies`, `work` |
-| Окно | `dock`, `keys`, `options` |
+| Окно | `dock`, `keys`, `launcher`, `options` |
 
 Первая строка каждого файла говорит, что в нём и чему это соответствует в CK.
 

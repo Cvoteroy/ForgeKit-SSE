@@ -214,7 +214,7 @@ impl Editor {
         ensure!(!self.world.nav.calc.busy(), t!("прошлый расчёт ещё идёт"));
         let (cell, square) = self.nav_cell().context(t!("ячейка не открыта"))?;
         let only = if want == Want::Cut { self.world.picked.clone() } else { vec![] };
-        let (layers, seeds) = (self.s.walk_layers(), self.s.arrivals(cell));
+        let (layers, seeds) = (if want == Want::Cover { self.s.cover_layers() } else { self.s.walk_layers() }, self.s.arrivals(cell));
         let calc = &mut self.world.nav.calc;
         calc.next += 1;
         calc.ground = None;

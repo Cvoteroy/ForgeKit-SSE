@@ -35,6 +35,7 @@ The same program builds a mod from a script: faces, distant land, `Seq`, BSA arc
 ![Where the alpha stands: what works now and what is not there yet](docs/images/status.png)
 
 - **Records:** 132 types, 110 of them can be created. Search by any field (`damage>=10 weight<5`, `kw:silver`, `is:conflict`), batch edit, comparison across plugins, “used by”, broken reference check, FormID change and compaction for ESL, localized plugins.
+- **Quests as a graph, conversations as text:** nodes for conversations, waiting, forks and endings; stages, conditions and code are written for you; ready templates. See `docs/STORY.md` (in Russian).
 - **Quests and dialogue:** stages, objectives, aliases, a dialogue graph with the conditions of a line below it, scenes on a timeline, AI packages with a procedure tree, story manager. Lines, topics, branches, scenes and packages can be moved or copied to another quest. `Seq` files are kept up to date.
 - **Voice and text:** all lines with the voice files they need, recording, lip sync and `.fuz` packing (with the tools of the Creation Kit), find and replace in all texts, 22 exports, translation tables.
 - **Papyrus:** editor with errors as you type, completion, its own compiler, also for many scripts at once; auto-fill of properties, where a script is used, renaming, new properties right from the record; fragments are edited next to the stage, info, scene or package they belong to.

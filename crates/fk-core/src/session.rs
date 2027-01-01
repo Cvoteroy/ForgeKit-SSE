@@ -787,6 +787,9 @@ impl Session {
     }
     /// Реплики темы по плагинам в порядке загрузки, внутри плагина — в порядке файла.
     pub(crate) fn infos_by_file(&self, topic: Key) -> Vec<Vec<(Key, PrevInfo)>> {
+        self.infos_of(topic, true)
+    }
+    fn infos_of(&self, topic: Key, mine: bool) -> Vec<Vec<(Key, PrevInfo)>> {
         let mut by: std::collections::BTreeMap<u16, Vec<(u32, Key, PrevInfo)>> = Default::default();
         for k in self.base.children(topic) {
             for e in self.base.versions(k).iter().filter(|e| e.parent == topic && e.sig == *b"INFO") {
@@ -795,31 +798,42 @@ impl Session {
             }
         }
         let me = self.active.idx;
-        for (&k, _) in self.active.parents.iter() {
+        let mut moved = false;
+        for (&k, _) in self.active.parents.iter().filter(|_| mine) {
             let Some(r) = self.active.records.get(&k).filter(|r| r.h.sig == *b"INFO") else { continue };
             if self.active_parent(k).is_some_and(|p| p.0 == topic) {
                 // Новые реплики в файле пока не стоят: они идут последними.
                 let at = self.active.infos.get(&k).map_or(u32::MAX, |x| x.0);
+                moved |= self.info_moved(k, r);
                 by.entry(me).or_default().push((at, k, self.active_prev(r)));
             }
         }
-        by.into_values()
-            .map(|mut v| {
+        by.into_iter()
+            .map(|(p, mut v)| {
                 v.sort_unstable();
-                v.into_iter().map(|x| (x.1, x.2)).collect()
+                let v = v.into_iter().map(|x| (x.1, x.2)).collect();
+                // При сохранении эта тема будет записана в порядке разговора: предыдущая реплика окажется в файле раньше.
+                if p == me && moved { crate::quest::chained(v) } else { v }
             })
             .collect()
+    }
+    /// Порядок темы без активного плагина.
+    pub(crate) fn settled_infos(&self, topic: Key) -> Vec<Key> {
+        crate::quest::line_up(self.infos_of(topic, false).into_iter().flatten())
     }
     pub(crate) fn active_prev(&self, r: &Rec) -> PrevInfo {
         prev_info(&r.h, &r.payload).map(|f| self.global(self.active.idx, f))
     }
     /// Реплики активного плагина, место которых изменилось после загрузки: новые и с другой ссылкой на предыдущую.
-    fn moved_infos(&self) -> FxHashSet<Key> {
+    fn info_moved(&self, k: Key, r: &Rec) -> bool {
         let now = |k: Key| self.active.renamed.get(&k).copied().unwrap_or(k);
+        self.active.infos.get(&k).is_none_or(|(_, p)| p.map(|p| p.map(now)) != self.active_prev(r))
+    }
+    fn moved_infos(&self) -> FxHashSet<Key> {
         self.active
             .records
             .iter()
-            .filter(|(k, r)| r.h.sig == *b"INFO" && self.active.infos.get(k).is_none_or(|(_, p)| p.map(|p| p.map(now)) != self.active_prev(r)))
+            .filter(|(k, r)| r.h.sig == *b"INFO" && self.info_moved(**k, r))
             .filter_map(|(k, _)| self.active_parent(*k).map(|p| p.0))
             .collect()
     }
@@ -892,6 +906,14 @@ impl Session {
     }
 
     /// Сменить владельца записи активного плагина.
+    /// Отметить запись изменённой, хотя байты прежние: вместе с ней меняется что-то вне плагина, и шаг отмены нужен.
+    pub(crate) fn touch(&mut self, k: Key) {
+        let old = self.active.records.get(&k).cloned();
+        if let Some(tx) = &mut self.tx {
+            tx.before.entry(k).or_insert(old);
+            tx.touched.insert(k);
+        }
+    }
     pub(crate) fn set_parent(&mut self, k: Key, up: Up) {
         let old = self.swap_parent(k, up);
         if let Some(tx) = &mut self.tx {
@@ -1301,6 +1323,7 @@ impl Session {
     pub(crate) fn grab(&mut self, k: Key) -> Result<Arc<Rec>> {
         if !self.active.records.contains_key(&k) {
             let src = self.winner(k).context(t!("запись не найдена"))?;
+            let above = if self.sig_of(k) == Some(*b"INFO") { Some(self.above(k)) } else { None };
             // Вложенная запись без родителя в файле недопустима: сначала переносим ячейку, мир или тему.
             if let Some((p, kind)) = self.parent(k) {
                 self.ensure_active(p)?;
@@ -1308,6 +1331,11 @@ impl Session {
             }
             let r = self.import(k, src)?;
             self.put(k, Some(r));
+            // Без этого игра перенесла бы правленую чужую реплику в конец разговора.
+            if let Some(v) = above {
+                let prev = v.into_iter().find_map(|x| self.local(x)).unwrap_or(0);
+                self.edit_raw(k, &Op::Set("PreviousINFO".into(), Val::Form(prev)))?;
+            }
         }
         Ok(self.active.records[&k].clone())
     }
@@ -1710,6 +1738,10 @@ impl Session {
             self.active.records.iter().filter(|(_, r)| WORLD_SIGS.contains(&&r.h.sig)).any(|(k, _)| self.placed(*k).is_some_and(|p| p.edid.eq_ignore_ascii_case(edid)))
         }
     }
+    /// EditorID записи, даже если она создана в этой же правке: в общем списке её ещё нет.
+    pub(crate) fn edid_now(&self, k: Key) -> String {
+        self.row(k).map(|r| r.edid.to_string()).filter(|e| !e.is_empty()).or_else(|| self.active.records.get(&k)?.subs().ok()?.iter().find(|x| x.sig == *b"EDID").map(|x| crate::strings::decode(cut(&x.data)))).unwrap_or_default()
+    }
     pub(crate) fn check_edid(&self, edid: &str) -> Result<()> {
         ensure!(!edid.is_empty(), t!("нужен EditorID"));
         ensure!(edid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'), t!("EditorID: только латиница, цифры и «_»"));
@@ -1827,6 +1859,11 @@ impl Session {
 
     /// Убрать записи из активного плагина вместе с вложенными: свои удаляются, чужие возвращаются к исходным.
     pub fn remove(&mut self, keys: &[Key]) -> Result<usize> {
+        let n = self.with_nested(keys).len();
+        self.txn(tf!("Удалить из плагина ({})", n), None, |s| s.remove_in(keys))
+    }
+    /// То же внутри уже начатой правки.
+    pub(crate) fn remove_in(&mut self, keys: &[Key]) -> Result<usize> {
         let all = self.with_nested(keys);
         // Реплика, стоявшая после удалённой, теперь идёт после её предыдущей.
         let gone: FxHashSet<Key> = all.iter().copied().filter(|k| key_plugin(*k) == self.active.idx && self.sig_of(*k) == Some(*b"INFO")).collect();
@@ -1847,21 +1884,19 @@ impl Session {
         // Анимации и пути камеры стоят цепочками: соседи пропавших смыкаются.
         let own: FxHashSet<Key> = all.iter().copied().filter(|k| key_plugin(*k) == self.active.idx).collect();
         let boughs = self.boughs_after(&own);
-        self.txn(tf!("Удалить из плагина ({})", all.len()), None, |s| {
-            for &k in &all {
-                s.put(k, None);
-                // Объект, который переносили в другую ячейку, возвращается в исходную.
-                s.set_parent(k, None);
-            }
-            for (k, prev) in relink {
-                s.apply_ops(k, &[EOp::Set("PreviousINFO".into(), EVal::Form(prev))])?;
-            }
-            s.mend_boughs(boughs)?;
-            for t in topics {
-                s.fix_info_count(t)?;
-            }
-            Ok(all.len())
-        })
+        for &k in &all {
+            self.put(k, None);
+            // Объект, который переносили в другую ячейку, возвращается в исходную.
+            self.set_parent(k, None);
+        }
+        for (k, prev) in relink {
+            self.apply_ops(k, &[EOp::Set("PreviousINFO".into(), EVal::Form(prev))])?;
+        }
+        self.mend_boughs(boughs)?;
+        for t in topics {
+            self.fix_info_count(t)?;
+        }
+        Ok(all.len())
     }
 
     pub fn set_meta(&mut self, author: &str, desc: &str, light: bool) -> Result<()> {

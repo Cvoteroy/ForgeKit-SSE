@@ -605,6 +605,178 @@ fn locations_list_what_stands_in_them() {
     let _ = room;
 }
 
+/// Подзаписи списков локации: имя и содержимое.
+fn lists(s: &Session, l: Key) -> Vec<(String, Vec<u8>)> {
+    s.active.records.get(&l).map_or(vec![], |r| r.subs().unwrap().iter().filter(|x| matches!(&x.sig[..2], b"AC" | b"LC" | b"RC")).map(|x| (fk_core::sig_str(x.sig), x.data.clone())).collect())
+}
+fn names(s: &Session, l: Key) -> Vec<String> {
+    lists(s, l).into_iter().map(|x| x.0).collect()
+}
+const INSIDE: [u8; 4] = [0xFF, 0x7F, 0xFF, 0x7F];
+
+/// Постоянные объекты и уникальные NPC. Правила те же, по которым CK записал `Skyrim.esm`.
+#[test]
+fn locations_list_who_belongs_to_them() {
+    let (_t, d) = game();
+    let mut s = new(&d);
+    let form = |p: &str, k: Key| EOp::Set(p.into(), EVal::Form(Some(k)));
+    let (rock, guard) = (s.resolve("Rock").unwrap(), s.resolve("Guard").unwrap());
+    let (den, inn) = (s.create(*b"LCTN", "MyDen").unwrap(), s.create(*b"LCTN", "MyInn").unwrap());
+    let (hall, hero) = (s.create_cell("MyHall").unwrap(), s.create(*b"NPC_", "MyHero").unwrap());
+    // Живёт в логове, а стоит в таверне.
+    s.edit(hall, &[form("Location", inn)]).unwrap();
+    let put = |s: &mut Session, b: Key, x: f32| { let k = s.place(b, Site::Cell(hall), spot(x, 0.0, 0.0)).unwrap(); s.edit(k, &[form("PersistLocation", den)]).unwrap(); k };
+    let (man, crowd, stone) = (put(&mut s, hero, 0.0), put(&mut s, guard, 100.0), put(&mut s, rock, 200.0));
+    let id = |s: &Session, k: Key| s.file_id(k).to_le_bytes();
+    let stay = |s: &Session, k: Key| [&id(s, k)[..], &id(s, hall), &INSIDE].concat();
+    s.tend_locations(false).unwrap();
+    let all = [stay(&s, man), stay(&s, crowd), stay(&s, stone)].concat();
+    assert_eq!(lists(&s, den), [("LCPR".to_string(), all.clone())], "без флага «Unique» NPC обычный");
+    // Флаг меняется у самого NPC, а список — у локации.
+    s.edit(hero, &[EOp::Set("Config.Flags".into(), EVal::Val(Val::Int(0x20)))]).unwrap();
+    s.tend_locations(false).unwrap();
+    assert_eq!(lists(&s, den), [("LCPR".to_string(), all.clone()), ("LCUN".into(), [id(&s, hero), id(&s, man), id(&s, inn)].concat())]);
+    assert!(names(&s, inn).is_empty(), "в таверне он только стоит");
+    // Отключённый и зависимый: зависимый значится только среди зависимых, и флаг у него один — «наоборот».
+    for k in [crowd, stone] { s.set_record_flag(k, 0x800, true).unwrap(); }
+    s.set_enable_parent(&[stone], man, true).unwrap();
+    s.edit(stone, &[EOp::Set("EnableParent.Flags".into(), EVal::Val(Val::Int(3)))]).unwrap();
+    s.tend_locations(false).unwrap();
+    let v = lists(&s, den);
+    assert_eq!(v[2..], [("LCID".to_string(), id(&s, crowd).to_vec()), ("LCEP".into(), [&id(&s, stone)[..], &id(&s, man), &[1, 0, 0, 0]].concat())]);
+    // Уникальный перестал им быть, постоянный — удалён.
+    s.edit(hero, &[EOp::Set("Config.Flags".into(), EVal::Val(Val::Int(0)))]).unwrap();
+    s.erase(&[crowd]).unwrap();
+    s.tend_locations(false).unwrap();
+    assert_eq!(names(&s, den), ["LCPR", "LCEP"]);
+    assert_eq!(lists(&s, den)[0].1, [stay(&s, man), stay(&s, stone)].concat());
+    assert_eq!(s.tend_locations(true).unwrap(), 0);
+}
+
+/// `PersistAll` — особая локация: игра держит её объекты всегда, и списков CK ей не пишет.
+#[test]
+fn persist_all_keeps_no_lists() {
+    let (_t, d) = game();
+    let mut s = new(&d);
+    let form = |p: &str, k: Key| EOp::Set(p.into(), EVal::Form(Some(k)));
+    let (rock, room) = (s.resolve("Rock").unwrap(), s.resolve("Room").unwrap());
+    let all = s.create(*b"LCTN", "PersistAll").unwrap();
+    let k = s.place(rock, Site::Cell(room), spot(0.0, 0.0, 0.0)).unwrap();
+    s.edit(k, &[form("PersistLocation", all)]).unwrap();
+    s.tend_locations(false).unwrap();
+    assert_eq!(names(&s, all), ["LCPR"], "пока она не назначена особой, это обычная локация");
+    s.create(*b"DOBJ", "DefaultObjects").unwrap();
+    s.set_basic(u32::from_le_bytes(*b"PLOC"), Some(all)).unwrap();
+    s.tend_locations(true).unwrap();
+    assert!(names(&s, all).is_empty(), "прежний список убран");
+    assert_eq!(s.tend_locations(true).unwrap(), 0);
+}
+
+/// Правка чужой локации: пришедшее — в «добавлено», ушедшее — в «убрано», а чего не трогали, того в них нет.
+#[test]
+fn foreign_locations_tell_what_came_and_what_left() {
+    let (_t, d) = game();
+    let mut s = new(&d);
+    let form = |p: &str, k: Key| EOp::Set(p.into(), EVal::Form(Some(k)));
+    let (rock, world) = (s.resolve("Rock").unwrap(), s.resolve("Land").unwrap());
+    let boss = s.create(*b"LCRT", "Boss").unwrap();
+    let v: Vec<Key> = ["MyDen", "MyInn", "MyWilds", "MyLand"].iter().map(|n| s.create(*b"LCTN", n).unwrap()).collect();
+    let (den, inn, wild, land) = (v[0], v[1], v[2], v[3]);
+    let (hall, bar, hero) = (s.create_cell("MyHall").unwrap(), s.create_cell("MyBar").unwrap(), s.create(*b"NPC_", "MyHero").unwrap());
+    s.edit(hero, &[EOp::Set("Config.Flags".into(), EVal::Val(Val::Int(0x20)))]).unwrap();
+    s.edit(hall, &[form("Location", den)]).unwrap();
+    s.edit(bar, &[form("Location", inn)]).unwrap();
+    let man = s.place(hero, Site::Cell(hall), spot(0.0, 0.0, 0.0)).unwrap();
+    s.edit(man, &[form("PersistLocation", den), form("LocationRefType", boss)]).unwrap();
+    let other = s.place(rock, Site::Cell(hall), spot(50.0, 0.0, 0.0)).unwrap();
+    s.edit(other, &[form("PersistLocation", den), form("LocationRefType", boss)]).unwrap();
+    // Квадрат мира со своей локацией и постоянный объект в нём: его запись лежит в общей ячейке мира.
+    let left = s.grid_cell(world, (-1, 0)).unwrap();
+    s.edit(left, &[form("Location", wild)]).unwrap();
+    let post = s.place(rock, Site::World(world), spot(-100.0, 200.0, 0.0)).unwrap();
+    s.edit(post, &[form("LocationRefType", boss), form("PersistLocation", wild)]).unwrap();
+    s.set_persistent(&[post], true).unwrap();
+    s.tend_locations(false).unwrap();
+    assert_eq!((names(&s, den), names(&s, wild)), (vec!["LCPR".to_string(), "LCUN".into(), "LCSR".into()], vec!["LCPR".to_string(), "LCSR".into(), "LCEC".into()]));
+    // Локация всего мира: квадрат с той же локацией отдельно не перечисляют.
+    s.edit(world, &[form("Location", land)]).unwrap();
+    let zero = s.grid_cell(world, (0, 0)).unwrap();
+    s.edit(zero, &[form("Location", land)]).unwrap();
+    s.tend_locations(false).unwrap();
+    assert!(names(&s, land).is_empty());
+    s.save(&d.join("bak"), false).unwrap();
+
+    let open = || Session::load(&d, &order(&["Skyrim.esm", "My.esp"]), ActiveSpec::New { name: "Patch.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+    let mut p = open();
+    let at = |p: &Session, n: &str| p.resolve(n).unwrap();
+    let id = |s: &Session, k: Key| s.file_id(k).to_le_bytes().to_vec();
+    let (den, inn, wild, bar, boss, hero) = (at(&p, "MyDen"), at(&p, "MyInn"), at(&p, "MyWilds"), at(&p, "MyBar"), at(&p, "Boss"), at(&p, "MyHero"));
+    let find = |p: &Session, cell: Key, base: Key| p.children(cell).into_iter().find(|k| p.placed(*k).is_some_and(|x| x.base == Some(base))).unwrap();
+    let man = find(&p, at(&p, "MyHall"), hero);
+    // Сдвинули на шаг — для локации ничего не изменилось.
+    p.move_to(&[(man, spot(10.0, 0.0, 0.0))]).unwrap();
+    p.tend_locations(false).unwrap();
+    assert!(names(&p, den).is_empty());
+    // Постоянная локация другая: из прежней он ушёл и как объект, и как уникальный. Стоит там же, поэтому босс прежний.
+    p.edit(man, &[form("PersistLocation", inn)]).unwrap();
+    p.tend_locations(false).unwrap();
+    assert_eq!(lists(&p, den), [("RCPR".to_string(), id(&p, man)), ("RCUN".into(), id(&p, hero))]);
+    assert_eq!(names(&p, inn), ["ACPR", "ACUN"]);
+    // Вернули — прежняя локация снова ничего не теряет.
+    p.edit(man, &[form("PersistLocation", den)]).unwrap();
+    p.edit(man, &[EOp::Remove("LocationRefType".into())]).unwrap();
+    p.tend_locations(false).unwrap();
+    assert_eq!(lists(&p, den), [("RCSR".to_string(), id(&p, man))]);
+    assert!(names(&p, inn).is_empty());
+    let _ = (bar, boss);
+
+    // Другая локация у ячейки: с ней уходят и объекты, которых сам плагин не касался.
+    let mut p = open();
+    let hall = at(&p, "MyHall");
+    p.edit(hall, &[form("Location", inn)]).unwrap();
+    p.tend_locations(false).unwrap();
+    let (man, stone) = (find(&p, hall, hero), find(&p, hall, at(&p, "Rock")));
+    let row = |p: &Session, k: Key| [id(p, boss), id(p, k), id(p, hall), INSIDE.to_vec()].concat();
+    assert_eq!(lists(&p, inn), [("ACSR".to_string(), [row(&p, man), row(&p, stone)].concat())]);
+    assert_eq!(lists(&p, den), [("ACUN".to_string(), [id(&p, hero), id(&p, man), id(&p, inn)].concat()), ("RCSR".into(), [id(&p, man), id(&p, stone)].concat())], "живёт он по-прежнему здесь, но стоит теперь в чужой локации");
+    // То же снаружи: квадрат, и постоянный объект из общей ячейки.
+    let world = at(&p, "Land");
+    let left = p.grid_cell(world, (-1, 0)).unwrap();
+    p.edit(left, &[form("Location", inn)]).unwrap();
+    p.tend_locations(false).unwrap();
+    assert_eq!(names(&p, wild), ["RCSR", "RCEC"]);
+    assert_eq!(lists(&p, wild)[1].1, [id(&p, world), vec![0, 0, 0xFF, 0xFF]].concat());
+    assert_eq!(names(&p, inn), ["ACSR", "ACEC"]);
+    // Вернули — списки пусты: сама локация объекта важнее того, что было записано.
+    p.edit(left, &[form("Location", wild)]).unwrap();
+    p.edit(hall, &[form("Location", den)]).unwrap();
+    p.tend_locations(false).unwrap();
+    assert_eq!((names(&p, wild), names(&p, inn)), (vec![], vec![]));
+    assert_eq!(p.tend_locations(true).unwrap(), 0);
+}
+
+/// Рядом загружен чужой мод, который этому не мастер. Его локации и правки CK не видит, и мы не тянем его в мастера.
+#[test]
+fn lists_do_not_reach_for_plugins_that_are_not_masters() {
+    let (_t, d) = game();
+    let form = |p: &str, k: Key| EOp::Set(p.into(), EVal::Form(Some(k)));
+    // Чужой мод: своя локация у ячейки игры и свой босс в ней.
+    let mut s = Session::load(&d, &order(&["Skyrim.esm"]), ActiveSpec::New { name: "Other.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+    let (room, rock) = (s.resolve("Room").unwrap(), s.resolve("Rock").unwrap());
+    let (den, boss) = (s.create(*b"LCTN", "OtherDen").unwrap(), s.create(*b"LCRT", "OtherBoss").unwrap());
+    s.edit(room, &[form("Location", den)]).unwrap();
+    let k = s.place(rock, Site::Cell(room), spot(0.0, 0.0, 0.0)).unwrap();
+    s.edit(k, &[form("LocationRefType", boss)]).unwrap();
+    s.save(&d.join("bak"), false).unwrap();
+    // Наш правит ту же ячейку и локацию ей не назначает.
+    let mut s = Session::load(&d, &order(&["Skyrim.esm"]), ActiveSpec::New { name: "My.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+    s.edit(room, &[EOp::Set("EditorID".into(), EVal::Val(Val::Str("Room2".into())))]).unwrap();
+    s.save(&d.join("bak"), false).unwrap();
+    let mut s = Session::load(&d, &order(&["Skyrim.esm", "Other.esp", "My.esp"]), ActiveSpec::Existing("My.esp".into()), "english").unwrap();
+    assert_eq!(s.tend_locations(true).unwrap(), 0);
+    assert!(s.active.records.values().all(|r| r.h.sig != *b"LCTN"));
+}
+
 /// Моды, сделанные в CK: наши правила дают ровно те списки, что записал он.
 #[test]
 fn corpus_location_lists_match_those_of_ck() {

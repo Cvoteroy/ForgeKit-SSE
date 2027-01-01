@@ -1532,6 +1532,9 @@ impl Editor {
         }
         if on(Cmd::Cycle) { return Some(Do::Cycle) }
         if on(Cmd::LocalAxes) { w.local ^= true }
+        if on(Cmd::AllRefs) {
+            if let Some(s) = w.stage.clone() { w.picked = s.things.iter().filter(|t| w.shown(t) && w.pickable(t)).map(|t| t.at.key).collect() }
+        }
         if on(Cmd::Deselect) { w.picked.clear() }
         if on(Cmd::Markers) { w.classes = set_markers(w.classes, !markers(w.classes)) }
         if on(Cmd::Radii) { w.radii ^= true }

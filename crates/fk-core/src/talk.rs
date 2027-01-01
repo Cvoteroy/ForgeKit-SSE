@@ -55,17 +55,7 @@ impl Session {
                 let spots = s.alias_spots(k);
                 let quest = s.quest_of(k);
                 let last = s.ordered_infos(topic).last().copied();
-                let n = if copy { s.clone_as(k, Some((topic, 7)))? } else {
-                    // Кто шёл за ней, идёт теперь за её предыдущей.
-                    let order = s.ordered_infos(from);
-                    let i = order.iter().position(|x| *x == k).context(t!("реплика не из этой темы"))?;
-                    let before = i.checked_sub(1).map(|i| order[i]);
-                    let next: Vec<Key> = order.into_iter().filter(|x| s.prev_of(*x) == Some(Some(k))).collect();
-                    s.set_parent(k, Some((topic, 7)));
-                    for x in next { s.apply_ops(x, &[EOp::Set("PreviousINFO".into(), EVal::Form(before))])? }
-                    s.fix_info_count(from)?;
-                    k
-                };
+                let n = if copy { s.clone_as(k, Some((topic, 7)))? } else { s.leave_topic(k, topic)?; k };
                 s.seat_info(n, last)?;
                 if let (Some(a), Some(b)) = (quest, s.quest_of(topic)) { s.carry_aliases(n, &spots, a, b, &mut all)? }
                 all.records += 1;
@@ -74,6 +64,26 @@ impl Session {
             s.fix_info_count(topic)?;
             Ok((out, all))
         })
+    }
+    /// Реплика уходит в другую тему, очередь прежней смыкается: кто шёл за ней, идёт теперь за её предыдущей.
+    fn leave_topic(&mut self, k: Key, topic: Key) -> Result<()> {
+        let from = self.parent(k).context(t!("у реплики нет темы"))?.0;
+        let order = self.ordered_infos(from);
+        let i = order.iter().position(|x| *x == k).context(t!("реплика не из этой темы"))?;
+        let before = i.checked_sub(1).map(|i| order[i]);
+        let next: Vec<Key> = order.into_iter().filter(|x| self.prev_of(*x) == Some(Some(k))).collect();
+        self.set_parent(k, Some((topic, 7)));
+        for x in next { self.apply_ops(x, &[EOp::Set("PreviousINFO".into(), EVal::Form(before))])? }
+        self.fix_info_count(from)
+    }
+    /// То же внутри квеста: реплика встаёт последней в новой теме.
+    pub(crate) fn rehome(&mut self, k: Key, topic: Key) -> Result<()> {
+        ensure!(key_plugin(k) == self.active.idx, tf!("{}: реплику чужого плагина можно только скопировать", self.describe_nested(k)));
+        self.ensure_active(topic)?;
+        let last = self.ordered_infos(topic).last().copied();
+        self.leave_topic(k, topic)?;
+        self.seat_info(k, last)?;
+        self.fix_info_count(topic)
     }
     /// «Make Shared Info»: ответ уходит в особую тему квеста, а реплика начинает брать его оттуда. После этого тот же ответ, с одной
     /// озвучкой, может дать любая другая реплика.

@@ -49,18 +49,26 @@ pub fn fails(list: &[Said], f: &Forced) -> Option<String> {
 pub struct Speller<'a> {
     s: &'a Session,
     known: FxHashMap<Source, Arc<FxHashMap<i64, String>>>,
+    /// Для текста, который читают обратно: стадия — номером, без слов журнала рядом.
+    pub(crate) plain: bool,
+    /// Имена стадий со схемы: вместо номера пишется «имя».
+    pub(crate) stages: Vec<(i64, String)>,
 }
+/// `PlayerRef` в файлах не записан: этот номер знает сама игра.
+pub(crate) const PLAYER: Key = 0x14;
 impl<'a> Speller<'a> {
     pub fn new(s: &'a Session) -> Speller<'a> {
-        Speller { s, known: Default::default() }
+        Speller { s, known: Default::default(), plain: false, stages: vec![] }
     }
     fn name(&mut self, from: Source, n: i64) -> Option<String> {
+        if self.plain && !matches!(from, Source::Aliases(..) | Source::Members) { return None }
         let s = self.s;
         self.known.entry(from).or_insert_with(|| Arc::new(s.names_from(from).into_iter().collect())).get(&n).cloned()
     }
     fn form(&self, plugin: u16, f: u32) -> String {
         if f == 0 { return "—".into() }
         let Some(k) = self.s.global(plugin, f) else { return format!("{f:08X}") };
+        if k == PLAYER && !self.s.exists(k) { return "PlayerRef".into() }
         self.s.row(k).filter(|r| !r.edid.is_empty()).map_or_else(|| self.s.describe(k), |r| r.edid.to_string())
     }
     /// Условия записи по порядку. У квеста и сцены в один список попадают условия всех их частей.
@@ -77,7 +85,10 @@ impl<'a> Speller<'a> {
         let quest = if raw.is_empty() { None } else { self.s.quest_of(k) };
         raw.into_iter().map(|(d, text)| self.one(k, quest, p, &d, text)).collect()
     }
-    fn one(&mut self, k: Key, quest: Option<Key>, p: u16, d: &[u8], text: [Option<String>; 2]) -> Said {
+    pub(crate) fn session(&self) -> &'a Session {
+        self.s
+    }
+    pub(crate) fn one(&mut self, k: Key, quest: Option<Key>, p: u16, d: &[u8], text: [Option<String>; 2]) -> Said {
         let (op, id) = (d[0], u16at(d, 8));
         let f = schema().func(id);
         let first = matches!(cond_param_ty(1, d), Some(Ty::Form(_))).then(|| self.s.global(p, u32at(d, 12))).flatten();
