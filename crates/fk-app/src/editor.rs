@@ -460,7 +460,7 @@ impl Editor {
             _ => self.current.and_then(|k| self.s.sig_of(k)).filter(|s| no_create(*s).is_none()).unwrap_or(*b"WEAP"),
         };
         let basis = self.current.filter(|k| self.s.sig_of(*k) == Some(*b"RACE")).or_else(|| self.s.resolve("NordRace").ok());
-        self.create = Some(Create { sig, basis, heads: true, edid: String::new(), focus: true, err: None });
+        self.create = Some(Create { sig, type_search: None, basis, heads: true, edid: String::new(), focus: true, err: None });
     }
     fn start_bulk(&mut self) {
         let k = self.selected();
@@ -1756,12 +1756,41 @@ impl Editor {
             crate::windows::window(ctx, t!("Новая запись"), egui::Id::unique("new record"), &mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
                 egui::Grid::new("cr").num_columns(2).show(ui, |ui| {
                     ui.label(t!("Тип:"));
-                    let r = egui::ComboBox::from_id_salt("ct").width(260.0).height(400.0).selected_text(schema().get(c.sig).map_or("", |d| d.label)).show_ui(ui, |ui| {
-                        for d in schema().records.iter().filter(|d| no_create(d.sig).is_none()) {
-                            ui.selectable_value(&mut c.sig, d.sig, format!("{} · {}", d.label, sig_str(d.sig)));
-                        }
+                    let selected = schema().get(c.sig).map_or("", |d| d.label);
+                    let button = named(ui.add_sized([260.0, ui.spacing().interact_size.y],
+                        egui::Button::new(selected).right_text("▼")), t!("Тип"));
+                    // У ComboBox своя прокрутка, которая после фильтрации ограничивает высоту списка.
+                    let popup = egui::Popup::menu(&button).width(button.rect.width())
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                        let first = c.type_search.is_none();
+                        let query = c.type_search.get_or_insert_with(String::new);
+                        let search = named(ui.add(egui::TextEdit::singleline(query).desired_width(240.0)
+                            .hint_text(t!("Название или код типа"))), t!("Поиск типа записи"));
+                        if first { search.request_focus(); }
+                        let words = query.to_lowercase();
+                        const LIST_HEIGHT: f32 = 350.0;
+                        let mut list = egui::ScrollArea::vertical().min_scrolled_height(LIST_HEIGHT).max_height(LIST_HEIGHT);
+                        if search.changed() { list = list.vertical_scroll_offset(0.0); }
+                        list.show(ui, |ui| {
+                            let mut found = false;
+                            for d in schema().records.iter().filter(|d| no_create(d.sig).is_none()) {
+                                let label = format!("{} · {}", d.label, sig_str(d.sig));
+                                if !words.is_empty() {
+                                    let lower = label.to_lowercase();
+                                    if !words.split_whitespace().all(|w| lower.contains(w)) { continue; }
+                                }
+                                found = true;
+                                if ui.selectable_label(c.sig == d.sig, label).clicked() {
+                                    c.sig = d.sig;
+                                    c.focus = true;
+                                    ui.close();
+                                }
+                            }
+                            if !found { ui.weak(t!("Ничего не найдено")); }
+                        });
                     });
-                    named(r.response, t!("Тип"));
+                    if popup.is_none() { c.type_search = None; }
                     ui.end_row();
                     ui.label("EditorID:");
                     let r = ui.add(egui::TextEdit::singleline(&mut c.edid).desired_width(260.0).hint_text(t!("например, MyModSteelSword")));
@@ -1797,7 +1826,7 @@ impl Editor {
                     ui.colored_label(ERR, e);
                 }
                 go |= ui.button(t!("Создать")).clicked();
-                if ui.input(|i| i.key_pressed(K::Escape)) {
+                if c.type_search.is_none() && ui.input(|i| i.key_pressed(K::Escape)) {
                     c.edid.clear();
                     go = false;
                     c.focus = true;

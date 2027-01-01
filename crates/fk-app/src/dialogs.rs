@@ -246,6 +246,7 @@ fn topics_like(s: &Session, v: &[u32], about: Option<Key>, only: [bool; 3]) -> V
 
 pub struct Create {
     pub sig: Sig,
+    pub type_search: Option<String>,
     /// Для расы: чьи скелет, движения и броню взять, и дополнять ли списки причёсок.
     pub basis: Option<Key>,
     pub heads: bool,

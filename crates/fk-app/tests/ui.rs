@@ -21,6 +21,57 @@ fn harness() -> (tempfile::TempDir, Harness<'static, fk_app::App>) {
     let h = Harness::builder().with_size([1500.0, 900.0]).with_accessibility_check(false).build_ui_state(|ui, a: &mut fk_app::App| a.draw(ui), app);
     (t, h)
 }
+#[test]
+fn new_record_type_search() {
+    use eframe::egui::{Key, Modifiers};
+    let (_t, mut h) = harness();
+    steps(&mut h, 4);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    steps(&mut h, 4);
+    h.event(eframe::egui::Event::Text("TestSearchQuest".into()));
+    steps(&mut h, 2);
+    h.query_all_by_label("Тип").last().unwrap().click();
+    steps(&mut h, 4);
+    h.get_by_label("Поиск типа записи").type_text("xyzzy");
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Ничего не найдено").is_some());
+    h.key_press(Key::Escape);
+    steps(&mut h, 3);
+    assert!(h.query_by_label("Поиск типа записи").is_none());
+    for query in ["кВеС", "qUsT", "кве qu"] {
+        h.query_all_by_label("Тип").last().unwrap().click();
+        steps(&mut h, 4);
+        h.event(eframe::egui::Event::Text(query.into()));
+        steps(&mut h, 3);
+        assert!(h.query_by_label("Оружие · WEAP").is_none());
+        click(&mut h, "Квест · QUST");
+        assert!(h.query_by_label("Поиск типа записи").is_none());
+    }
+    click(&mut h, "Создать");
+    assert!(ed(&mut h).s.rows.iter().any(|r| r.sig == *b"QUST" && &*r.edid == "TestSearchQuest"));
+}
+#[test]
+fn new_record_type_search_clear_restores_height() {
+    use eframe::egui::{Event, Key, Modifiers};
+    let (_t, mut h) = harness();
+    steps(&mut h, 4);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    steps(&mut h, 4);
+    h.event(Event::Text("TestSearchLight".into()));
+    steps(&mut h, 2);
+    h.query_all_by_label("Тип").last().unwrap().click();
+    steps(&mut h, 4);
+    h.event(Event::Text("qust".into()));
+    steps(&mut h, 6);
+    assert!(h.query_by_label("Источники света · LIGH").is_none());
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.key_press(Key::Backspace);
+    steps(&mut h, 5);
+    // Двенадцатая строка снова доступна без прокрутки.
+    click(&mut h, "Источники света · LIGH");
+    click(&mut h, "Создать");
+    assert!(ed(&mut h).s.rows.iter().any(|r| r.sig == *b"LIGH" && &*r.edid == "TestSearchLight"));
+}
 fn click(h: &mut Harness<'static, fk_app::App>, label: &str) {
     // Вкладки идут раньше содержимого, где та же подпись может повториться.
     h.query_all_by_label(label).next().unwrap_or_else(|| panic!("нет «{label}»")).click();

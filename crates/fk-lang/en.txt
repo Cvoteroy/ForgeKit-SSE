@@ -185,6 +185,8 @@ FormID изменён, ссылки обновлены	FormID changed, reference
 Скрипт добавлен	Script added
 Свойство добавлено	Property added
 Новая запись	New record
+Название или код типа	Type name or code
+Поиск типа записи	Search record types
 Тип:	Type:
 например, MyModSteelSword	for example, MyModSteelSword
 Первая буква задаёт тип: f — дробное, i — целое, s — текст, b — да/нет	The first letter sets the type: f — float, i — integer, s — string, b — bool
