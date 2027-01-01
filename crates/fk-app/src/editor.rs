@@ -55,7 +55,7 @@ pub mod view;
 pub mod work;
 pub mod world;
 
-use crate::dialogs::{BulkAct, BulkDlg, Create, Picker, ScriptAct, ScriptDlg, Target};
+use crate::dialogs::{engine_settings, BulkAct, BulkDlg, Create, Picker, ScriptAct, ScriptDlg, Target};
 use crate::form::{Act, Form};
 use crate::{named, ACCENT, ERR, OKC};
 use eframe::egui::{self, Key as K, Modifiers, RichText, Ui};
@@ -1832,7 +1832,7 @@ impl Editor {
         if let Some(mut c) = self.create.take() {
             let copy = self.bound().aside(Cmd::Duplicate);
             let mut open = true;
-            let mut go = false;
+            let (mut go, mut known) = (false, None);
             crate::windows::window(ctx, t!("Новая запись"), egui::Id::unique("new record"), &mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
                 egui::Grid::new("cr").num_columns(2).show(ui, |ui| {
                     ui.label(t!("Тип:"));
@@ -1853,6 +1853,7 @@ impl Editor {
                 });
                 if c.sig == *b"GMST" {
                     ui.weak(t!("Первая буква задаёт тип: f — дробное, i — целое, s — текст, b — да/нет"));
+                    known = engine_settings(ui, &mut c.edid);
                 }
                 if c.sig == *b"RACE" {
                     ui.horizontal(|ui| {
@@ -1884,7 +1885,10 @@ impl Editor {
                 }
             });
             let esc = std::mem::take(&mut c.focus);
-            if go {
+            // У выбранной настройки запись бывает и в файлах игры: тогда нужна она, а не вторая с тем же именем.
+            if let Some(k) = known.and_then(|n| self.s.resolve(n).ok()) {
+                self.goto(k);
+            } else if go {
                 let made = match c.basis.filter(|_| c.sig == *b"RACE") {
                     Some(b) => self.s.create_race(c.edid.trim(), b, fk_core::race::RaceWith { heads: c.heads }).map(|(k, n)| (k, if n > 0 { tf!("Раса создана и добавлена в списки частей головы: {n}") } else { t!("Раса создана").into() })),
                     None => self.s.create(c.sig, c.edid.trim()).map(|k| (k, t!("Запись создана").to_string())),

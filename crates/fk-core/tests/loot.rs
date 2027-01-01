@@ -388,14 +388,23 @@ fn spells_follow_the_skill_of_the_school() {
     assert!(s.loot(half, 5, 1).1[0].contains("содержит сам себя"));
 }
 
-/// Число настройки берётся из записи, а без неё — то, что назвал спрашивающий.
+/// Таблица настроек движка: имя находится в любом написании, новая запись начинается со значения движка.
 #[test]
-fn settings_come_from_records() {
+fn engine_settings_are_known() {
+    use fk_core::settings::{all, find};
     let (_t, mut s) = new();
-    assert_eq!(s.settings([("fJumpHeightMin", 64.0)]), [64.0]);
-    let k = s.create(*b"GMST", "fJumpHeightMin").unwrap();
+    assert!(all().len() > 3500 && all().iter().all(|x| find(x.name) == Some(x)), "таблица не по алфавиту");
+    assert!(all().iter().all(|x| x.value.is_none() == x.name.starts_with(['s', 'S'])), "у числа нет значения");
+    // В `Skyrim.esm` у этой настройки 76: там её уже поменяли.
+    for (n, want) in [("fjumpheightmin", Val::F32(64.0)), ("iMaxCharacterLevel", Val::Int(20)), ("bRegenNPCMagickaDuringCast", Val::Int(1)), ("fNobodyKnowsThis", Val::F32(0.0))] {
+        let k = s.create(*b"GMST", n).unwrap();
+        let v = fk_core::tree::find(&s.decode_winner(k).unwrap().1.nodes, "Value").unwrap().val().cloned();
+        assert_eq!(v, Some(want), "{n}");
+    }
+    assert_eq!(s.settings(["fJumpHeightMin", "fMinBuyMult", "fNobodyKnowsThis"]), [64.0, 1.0, 0.0]);
+    let k = s.resolve("fJumpHeightMin").unwrap();
     s.edit(k, &[EOp::Set("Value".into(), EVal::Val(Val::F32(90.0)))]).unwrap();
-    assert_eq!(s.settings([("fjumpheightmin", 64.0)]), [90.0]);
+    assert_eq!(s.settings(["fJumpHeightMin"]), [90.0]);
 }
 
 /// Названия условий — как в CK и в игре: по другим их не найти ни в справке CK, ни в чужих уроках.

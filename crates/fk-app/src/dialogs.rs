@@ -1,5 +1,5 @@
 //! Окна: выбор записи, создание, массовая правка, свойства плагина, подтверждения.
-use crate::{named, ERR, OKC};
+use crate::{named, ACCENT, ERR, OKC};
 use eframe::egui::{self, Ui};
 use egui_extras::{Column, TableBuilder};
 use fk_core::edit::{bulk_value, parse_num, Bulk};
@@ -254,6 +254,28 @@ pub struct Create {
     pub edid: String,
     pub focus: bool,
     pub err: Option<String>,
+}
+
+/// Настройки, которые знает движок, с его значениями: «Game Settings» в CK. Имя отбирает строки, щелчок подставляет имя и возвращает его.
+pub fn engine_settings(ui: &mut egui::Ui, name: &mut String) -> Option<&'static str> {
+    let low = name.trim().to_ascii_lowercase();
+    let v: Vec<_> = fk_core::settings::all().iter().filter(|s| s.name.to_ascii_lowercase().contains(&low)).collect();
+    if v.is_empty() {
+        ui.colored_label(ACCENT, t!("Движок настройки с таким именем не знает"));
+        return None;
+    }
+    ui.weak(tf!("Настройки движка: {}. Справа значение, которое действует без записи", v.len()));
+    let mut picked = None;
+    let row = ui.spacing().interact_size.y;
+    egui::ScrollArea::vertical().id_salt("engine settings").max_height(220.0).auto_shrink([false, true]).show_rows(ui, row, v.len(), |ui, rows| {
+        for s in &v[rows] {
+            let value = egui::RichText::new(s.value.map_or(t!("текст").into(), |x| x.to_string())).monospace().weak();
+            let r = ui.add(egui::Button::selectable(s.name.eq_ignore_ascii_case(name.trim()), s.name).right_text(value).min_size(egui::vec2(ui.available_width(), row)));
+            if r.on_hover_text(t!("Подставить имя; если запись уже есть, откроется она")).clicked() { picked = Some(s.name) }
+        }
+    });
+    if let Some(n) = picked { *name = n.into() }
+    picked
 }
 
 #[derive(PartialEq, Clone, Copy)]
