@@ -37,7 +37,7 @@ pub use crate::navcheck::Flaw;
 use crate::navcheck::Kind;
 
 /// Сведения об одном навмеше в карте.
-fn info(n: &Nav, me: Key, island: bool, local: &mut dyn FnMut(Key) -> Result<u32>) -> Result<Vec<u8>> {
+fn info(n: &Nav, me: Key, island: bool, apart: bool, local: &mut dyn FnMut(Key) -> Result<u32>) -> Result<Vec<u8>> {
     let mut o = local(me)?.to_le_bytes().to_vec();
     o.extend((if island { ISLAND } else { 0 }).to_le_bytes());
     let count = n.verts.len().max(1) as f32;
@@ -68,10 +68,12 @@ fn info(n: &Nav, me: Key, island: bool, local: &mut dyn FnMut(Key) -> Result<u32
     if island {
         // CK кладёт сюда упрощённую сетку. Полная описывает то же место, у части навмешей игры она такая же.
         o.extend(n.min.iter().chain(&n.max).flat_map(|x| x.to_le_bytes()));
-        o.extend((n.tris.len() as u32).to_le_bytes());
-        o.extend(n.tris.iter().flat_map(|t| t.v).flat_map(|v| v.to_le_bytes()));
-        o.extend((n.verts.len() as u32).to_le_bytes());
-        o.extend(n.verts.iter().flatten().flat_map(|x| x.to_le_bytes()));
+        // Навмеши ячейки стоят врозь: чтобы понять, на котором из них точка, хватает габаритов.
+        let (tris, verts) = if apart { (&[][..], &[][..]) } else { (&n.tris[..], &n.verts[..]) };
+        o.extend((tris.len() as u32).to_le_bytes());
+        o.extend(tris.iter().flat_map(|t| t.v).flat_map(|v| v.to_le_bytes()));
+        o.extend((verts.len() as u32).to_le_bytes());
+        o.extend(verts.iter().flatten().flat_map(|x| x.to_le_bytes()));
     }
     o.extend(n.crc.to_le_bytes());
     match n.home {
@@ -773,8 +775,10 @@ impl Session {
             let n = self.nav(k).ok().filter(|_| self.active.records.get(&k).is_some_and(|r| r.h.flags & F_DELETED == 0));
             let b = match n {
                 Some(n) => {
-                    let island = self.parent(k).is_some_and(|p| self.main_nav(p.0, &own) != Some(k));
-                    Some(info(&n, k, island, &mut |g| self.local_or_add(g))?)
+                    let cell = self.parent(k).map(|p| p.0);
+                    let island = cell.is_some_and(|c| self.main_nav(c, &own) != Some(k));
+                    let apart = cell.is_some_and(|c| self.apart(c));
+                    Some(info(&n, k, island, apart, &mut |g| self.local_or_add(g))?)
                 }
                 None => None,
             };
@@ -796,9 +800,18 @@ impl Session {
         self.put(NAVI, Some(r.with_subs(&subs)));
         Ok(())
     }
-    /// Главный навмеш ячейки: остальные игра считает островами. Он в каждой ячейке ровно один, но формулы у выбора нет:
-    /// главный остаётся главным и тогда, когда другой после правок стал больше. Поэтому выбор, уже записанный в карте,
-    /// сохраняется, а самый большой берётся, только когда выбора ещё не было.
+    /// Стоят ли навмеши ячейки врозь: габариты никаких двух не пересекаются, даже с запасом по высоте.
+    fn apart(&self, cell: Key) -> bool {
+        const SPARE: f32 = 180.0;
+        let all: Vec<_> = self.navs_in(cell).into_iter().filter_map(|k| self.nav(k).ok()).map(|n| (n.min, n.max)).collect();
+        let near = |a: &([f32; 3], [f32; 3]), b: &([f32; 3], [f32; 3])| (0..3).all(|i| { let s = if i == 2 { SPARE * 2.0 } else { 0.0 }; a.0[i] <= b.1[i] + s && b.0[i] <= a.1[i] + s });
+        !all.iter().enumerate().any(|(i, a)| all[i + 1..].iter().any(|b| near(a, b)))
+    }
+    /// Главный навмеш ячейки: он один, остальные игра считает островами и хранит их очертания, чтобы понять, на котором из них точка.
+    ///
+    /// Правило из кода CK. Навмеши стоят врозь — главный последний: так у всех 757 таких ячеек `Skyrim.esm`. Иначе — тот, у которого
+    /// после упрощения больше точек; мы берём того, у кого больше треугольников, это то же у 2 483 ячеек из 2 668. Выбор, уже записанный
+    /// в карте, не меняем: игре всё равно, который из них главный, а менять пришлось бы и чужие сведения.
     fn main_nav(&self, cell: Key, own: &FxHashMap<Key, bool>) -> Option<Key> {
         let all = self.navs_in(cell);
         let base = self.base.main_navs();
@@ -806,7 +819,8 @@ impl Session {
         if let Some(k) = set {
             return Some(*k);
         }
-        all.into_iter().filter_map(|k| Some((self.nav(k).ok()?.tris.len(), std::cmp::Reverse(k)))).max().map(|x| x.1 .0)
+        if self.apart(cell) { return all.last().copied() }
+        all.into_iter().filter_map(|k| Some((self.nav(k).ok()?.tris.len(), k))).max().map(|x| x.1)
     }
     /// Начать карту плагина так, как это делает CK: готовые пути игры и сведения о навмешах их указателя.
     fn start_map(&mut self) -> Result<()> {

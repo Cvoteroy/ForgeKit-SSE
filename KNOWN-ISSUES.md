@@ -1,6 +1,6 @@
 # Known issues
 
-State of 0.12.0-alpha.5. The detailed list, with measurements, is kept in Russian in `docs/KNOWN-ISSUES.md`; the comparison with the Creation Kit, command by command, is in `docs/CK-100.md`.
+State of 0.13.0-alpha.5. The detailed list, with measurements, is kept in Russian in `docs/KNOWN-ISSUES.md`; the comparison with the Creation Kit, command by command, is in `docs/CK-100.md`.
 
 ## The most important one
 No version has been systematically tested **in the game**. What has been checked is the files: ForgeKit reads and writes them the way the game's own files are written. Please test your mod on a copy and report what does not work.
@@ -12,11 +12,11 @@ No version has been systematically tested **in the game**. What has been checked
 - Uploading to Creations, Bethesda.net login, version control.
 
 ## Known limits
+- **Story tab** (quests as a graph, conversations as text): not played in the game yet. The game's own conversations were read and shown without losses, but please try a small quest on a copy first. *Wait: player took it* does not fire if the player already had the item. Groups, frames and copying nodes between quests are not there yet.
 - **Voice:** lip files and compression are made by the tools of the Creation Kit. Without them only a `.wav` is written. Recording from a microphone and the result in the game have not been tested yet. For languages with non-Latin letters the text is passed to LipGenerator by sound.
 - **Voices of a line** are worked out from its conditions and match the voice files of the game completely for 31,431 lines of 35,446. Pick the voice by hand where the list is wrong.
 - **Shared lines** (*Make Shared Info*) follow 139 such lines from published mods. The category of their topic is an assumption.
 - **Testing a room** (reverb records) uses our own algorithm: decay time and loudness follow the record, but the game does not sound exactly the same.
-- **Unique NPCs of a location** (`ACUN`) are not listed in the location record: the rule of the Creation Kit is not known. An existing list is kept.
 - **`.achlist`:** the format follows what other tools read; it has not been compared with a file made by the Creation Kit for Skyrim.
 - **Renaming a script** does not change its name inside strings, `.ini` and `.json` files, and leaves the old files on disk.
 - **Papyrus compiler:** default parameter values cannot be read from compiled `.pex` files. For the game's scripts you need the sources from the Creation Kit (`Data\Scripts.zip`).

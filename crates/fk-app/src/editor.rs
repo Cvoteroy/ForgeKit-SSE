@@ -23,8 +23,10 @@ pub mod drive;
 pub mod keys;
 pub mod kinds;
 mod graph;
+mod launcher;
 pub mod layers;
 pub mod pile;
+pub mod plot;
 pub mod hunt;
 mod palette;
 pub mod proctree;
@@ -35,6 +37,7 @@ pub mod screen;
 pub mod skies;
 pub mod stars;
 mod story;
+pub mod story_text;
 pub mod texts;
 pub mod voice;
 pub mod landmode;
@@ -47,11 +50,12 @@ mod flowmode;
 pub mod relief;
 mod options;
 pub mod tools;
+mod typing;
 pub mod view;
 pub mod work;
 pub mod world;
 
-use crate::dialogs::{BulkAct, BulkDlg, Create, Picker, ScriptAct, ScriptDlg, Target};
+use crate::dialogs::{engine_settings, BulkAct, BulkDlg, Create, Picker, ScriptAct, ScriptDlg, Target};
 use crate::form::{Act, Form};
 use crate::{named, ACCENT, ERR, OKC};
 use eframe::egui::{self, Key as K, Modifiers, RichText, Ui};
@@ -167,6 +171,8 @@ enum AskKind {
     Weather,
     /// Новый эффект экрана.
     Screen,
+    /// Другой EditorID этой записи.
+    Rename(Key),
     /// Новый перк в дерево навыка.
     Perk(Key, [f32; 2]),
     Script,
@@ -285,6 +291,8 @@ pub struct Editor {
     pub issues: Option<Vec<Issue>>,
     pub msg: Option<(String, bool, Instant)>,
     focus_search: bool,
+    launcher: Option<launcher::Launcher>,
+    closed: Vec<dock::Closed>,
     last_edit: Instant,
     pub dock: dock::Dock,
     pub preview: view::Preview,
@@ -312,7 +320,7 @@ impl Editor {
             s, query: String::new(), scope: Scope::Cat(CATS[0]), sort: (0, false), view: vec![], view_key: None, folder: None, folders: HashMap::new(), edited: false,
             cells: HashMap::new(), cells_rev: (Scope::All, 0), counts: (u64::MAX, HashMap::new()), sel: HashSet::new(), anchor: 0, current: None,
             back: vec![], fwd: vec![], scroll_to: None, tab: Tab::Fields, show_empty: false, field_filter: String::new(),
-            kinds: kinds::Kinds::load(),
+            kinds: kinds::Kinds::load(), launcher: None, closed: vec![],
             files: Default::default(), cards: Default::default(), clips: vec![], refs: RefState::Building(rx), ref_cache: None, loot: Default::default(), deeds: None, pile: None, checks: Default::default(), keymap: keys::Keys::load(), maps: Default::default(), wide: Default::default(), stars: Default::default(), boughs: Default::default(), basics: Default::default(), screens: Default::default(), skies: Default::default(), general: Default::default(), cmp_cache: None, cmp_diff: true, picker: None, procs: Default::default(), ref_picker: None, names: Default::default(), create: None, bulk: None, renum: None, script: None, manager: Default::default(), alias_uses: None, lib: None, lib_rx: None, mode: Mode::Table, ask: None, qw: Default::default(), code: Default::default(), story: Default::default(), decs: (0, HashMap::new()), nested: None, nested_q: String::new(), meta: None,
             confirm: None, typed_model: None, losing: None, help: false, options: false, copies: Default::default(), pack: Default::default(), faces: Default::default(), lod: Default::default(), voice: Default::default(), texts: Default::default(), audio: None, sounds: Default::default(), issues: None, msg, focus_search: false, last_edit: Instant::now(), quit: false, leave: false, form_width: 0.0,
         };
@@ -488,6 +496,7 @@ impl Editor {
     pub fn ui(&mut self, ui: &mut Ui) -> bool {
         self.general.paint(ui.ctx());
         let ctx = ui.ctx().clone();
+        if (ctx.zoom_factor() - self.general.zoom).abs() > 1e-3 { ctx.set_zoom_factor(self.general.zoom) }
         if let RefState::Building(rx) = &self.refs {
             if let Ok(r) = rx.try_recv() {
                 self.refs = RefState::Ready(Arc::new(r));
@@ -541,7 +550,7 @@ impl Editor {
     }
 
     fn modal(&self) -> bool {
-        self.picker.is_some() || self.ref_picker.is_some() || self.create.is_some() || self.bulk.is_some() || self.script.is_some() || self.renum.is_some() || self.meta.is_some() || self.ask.is_some() || self.confirm.is_some() || self.heavy()
+        self.launcher.is_some() || self.picker.is_some() || self.ref_picker.is_some() || self.create.is_some() || self.bulk.is_some() || self.script.is_some() || self.renum.is_some() || self.meta.is_some() || self.ask.is_some() || self.confirm.is_some() || self.heavy()
     }
 
     fn keys(&mut self, ctx: &egui::Context) {
@@ -552,7 +561,9 @@ impl Editor {
         }
         // У окна мира свои клавиши: он сам решает, что делать с Ctrl+D, Del и F5.
         let world = self.dock.is(dock::Pane::World) || self.dock.is(dock::Pane::Cells);
-        let place = if !world { keys::zone::TABLE } else { match self.world.tool {
+        // Код бывает и в поле фрагмента: клавиши там его, а не таблицы.
+        let in_code = self.mode == Mode::Scripts || ctx.memory(|m| m.focused()).is_some_and(|f| ctx.data(|d| d.get_temp::<bool>(f).is_some()));
+        let place = if !world { if in_code { keys::zone::CODE } else { keys::zone::TABLE } } else { match self.world.tool {
             world::Tool::Objects => keys::zone::WORLD,
             world::Tool::Land => keys::zone::LAND,
             world::Tool::Nav => keys::zone::NAV,
@@ -561,7 +572,6 @@ impl Editor {
         let keys = self.bound();
         let hit = |c: Cmd| if c.def().zones == keys::zone::APP { keys.hit_app(ctx, c, place) } else { keys.hit(ctx, c) };
         // В коде отмена относится к тексту, а не к плагину.
-        let in_code = self.mode == Mode::Scripts || ctx.memory(|m| m.focused()).is_some_and(|f| ctx.data(|d| d.get_temp::<bool>(f).is_some()));
         if !in_code {
             if hit(Cmd::Redo) && !self.maps.step(false) && !(self.flowing() && self.world.flow.step(false)) {
                 self.undo(true);
@@ -570,16 +580,24 @@ impl Editor {
                 self.undo(false);
             }
         }
-        if self.mode != Mode::Scripts && hit(Cmd::Texts) {
+        if hit(Cmd::Texts) {
             self.open_texts(texts::Page::Find);
         }
+        self.app_keys(ctx, &hit, place);
         if hit(Cmd::Save) {
             self.save(false);
         }
         if !world && hit(Cmd::Search) {
             self.focus_search = true;
         }
-        if self.mode != Mode::Scripts && !world {
+        if place == keys::zone::TABLE {
+            if hit(Cmd::Rename) {
+                self.start_rename();
+            }
+            if hit(Cmd::Users) && self.current.is_some() {
+                self.tab = Tab::Refs;
+                self.show_pane(Pane::Record);
+            }
             if hit(Cmd::Duplicate) {
                 self.duplicate();
             }
@@ -607,12 +625,6 @@ impl Editor {
         if hit(Cmd::Help) {
             self.help = !self.help;
         }
-        if hit(Cmd::Back) {
-            self.nav(true);
-        }
-        if hit(Cmd::Forward) {
-            self.nav(false);
-        }
         if ctx.egui_wants_keyboard_input() || self.mode == Mode::Scripts || world {
             return;
         }
@@ -625,17 +637,73 @@ impl Editor {
         if hit(Cmd::SelectAll) {
             self.sel = self.view.iter().map(|&i| self.s.rows[i as usize].key).collect();
         }
-        let hit = |m: Modifiers, k: K| ctx.input_mut(|i| i.consume_key(m, k));
-        let step = if hit(Modifiers::NONE, K::ArrowDown) { 1i64 } else if hit(Modifiers::NONE, K::ArrowUp) { -1 } else { 0 };
-        if step != 0 && !self.view.is_empty() {
-            let at = self.view.iter().position(|&i| Some(self.s.rows[i as usize].key) == self.current).map_or(0, |p| p as i64 + step);
-            let at = at.clamp(0, self.view.len() as i64 - 1) as usize;
-            let k = self.s.rows[self.view[at] as usize].key;
-            self.open(k);
-            self.sel = HashSet::from([k]);
-            self.anchor = at;
-            self.scroll_to = Some(at);
+        // Копирование система присылает своим событием. Из формы и списков справа копируют текст, поэтому только в самой таблице.
+        if self.dock.is(Pane::Table) && !self.sel.is_empty() && ctx.input_mut(|i| { let n = i.events.len(); i.events.retain(|e| !matches!(e, egui::Event::Copy)); i.events.len() < n }) {
+            let v: Vec<&str> = self.view.iter().map(|&i| &self.s.rows[i as usize]).filter(|r| self.sel.contains(&r.key)).map(|r| &*r.edid).collect();
+            ctx.copy_text(v.join("\r\n"));
+            self.say(tf!("Скопировано EditorID: {}", v.len()), false);
         }
+        const PAGE: i64 = 20;
+        const FAR: i64 = i64::MAX / 2;
+        for (k, step) in [(K::ArrowDown, 1), (K::ArrowUp, -1), (K::PageDown, PAGE), (K::PageUp, -PAGE), (K::End, FAR), (K::Home, -FAR)] {
+            for more in [true, false] {
+                if ctx.input_mut(|i| i.consume_key(if more { Modifiers::SHIFT } else { Modifiers::NONE }, k)) { self.walk(step, more) }
+            }
+        }
+    }
+    /// Пройти по таблице на `step` строк; `more` — растянуть выделение от прежнего места.
+    fn walk(&mut self, step: i64, more: bool) {
+        if self.view.is_empty() { return }
+        let key = |e: &Editor, at: usize| e.s.rows[e.view[at] as usize].key;
+        let was = (0..self.view.len()).find(|i| Some(key(self, *i)) == self.current);
+        let last = self.view.len() as i64 - 1;
+        // Без текущей записи стрелка встаёт на первую, а «в конец» — на последнюю.
+        let at = was.map_or(if step > last { last } else { 0 }, |p| p as i64 + step).clamp(0, last) as usize;
+        if !more { self.anchor = at }
+        let from = self.anchor.min(self.view.len() - 1);
+        let k = key(self, at);
+        self.open(k);
+        self.sel = (from.min(at)..=from.max(at)).map(|i| key(self, i)).collect();
+        self.scroll_to = Some(at);
+    }
+    /// Команды всей программы, которых ждут от любого окна.
+    fn app_keys(&mut self, ctx: &egui::Context, hit: &dyn Fn(Cmd) -> bool, place: u8) {
+        // Удержанная клавиша не должна закрыть всё подряд.
+        let held = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, repeat: true, .. })));
+        if hit(Cmd::Launch) { self.open_launcher(ctx, place) }
+        if hit(Cmd::Go) { self.picker = Some(Picker::new(Target::Go, &[])) }
+        if hit(Cmd::CloseTab) && !held { self.close_tab(ctx) }
+        if hit(Cmd::Reopen) { self.reopen() }
+        // Кнопки «назад» и «вперёд» на мыши — та же история, что и Alt+стрелки.
+        for (c, b, back) in [(Cmd::Back, egui::PointerButton::Extra1, true), (Cmd::Forward, egui::PointerButton::Extra2, false)] {
+            if hit(c) || ctx.input(|i| i.pointer.button_pressed(b)) { self.nav(back) }
+        }
+        if hit(Cmd::NextTab) { self.cycle(1) }
+        if hit(Cmd::PrevTab) { self.cycle(-1) }
+        if hit(Cmd::OpenPlugins) { self.ask_leave() }
+        if hit(Cmd::Options) { self.options = true }
+        if hit(Cmd::KeyList) { self.keymap.open = true }
+        if hit(Cmd::Lod) { self.open_lod() }
+        if hit(Cmd::Pack) { self.open_pack() }
+        if hit(Cmd::Copies) { self.copies = copies::Copies::opened() }
+        if hit(Cmd::FullScreen) {
+            let on = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!on));
+        }
+        let z = self.general.zoom;
+        for (c, to) in [(Cmd::Bigger, z + 0.1), (Cmd::Smaller, z - 0.1), (Cmd::Normal, 1.0)] {
+            if !hit(c) { continue }
+            self.general.zoom = ((to * 10.0).round() / 10.0).clamp(0.5, 3.0);
+            if let Err(e) = self.general.save() { self.say(tf!("Настройки действуют, но не записались: {e}"), true) }
+        }
+    }
+    /// Вернуться к выбору плагинов; несохранённое сначала спросит.
+    fn ask_leave(&mut self) {
+        if self.dirty() { self.confirm = Some(Confirm::Back) } else { self.leave = true }
+    }
+    fn start_rename(&mut self) {
+        let Some(k) = self.current else { return };
+        self.ask = Some(Ask::new(AskKind::Rename(k), self.s.row(k).map(|r| r.edid.to_string()).unwrap_or_default()));
     }
 
     fn nav(&mut self, back: bool) {
@@ -674,18 +742,18 @@ impl Editor {
                 if item(ui, true, t!("Тексты и выгрузки…"), &keys.text(Cmd::Texts)) {
                     self.open_texts(texts::Page::Find);
                 }
-                if item(ui, true, t!("Дальняя земля (LOD)…"), "") {
+                if item(ui, true, t!("Дальняя земля (LOD)…"), &keys.text(Cmd::Lod)) {
                     self.open_lod();
                 }
-                if item(ui, true, t!("Упаковать мод в архив…"), "") {
+                if item(ui, true, t!("Упаковать мод в архив…"), &keys.text(Cmd::Pack)) {
                     self.open_pack();
                 }
-                if item(ui, true, t!("Резервные копии…"), "") {
+                if item(ui, true, t!("Резервные копии…"), &keys.text(Cmd::Copies)) {
                     self.copies = copies::Copies::opened();
                 }
                 ui.separator();
-                if item(ui, true, t!("Открыть другие плагины…"), "") {
-                    if self.dirty() { self.confirm = Some(Confirm::Back) } else { self.leave = true }
+                if item(ui, true, t!("Открыть другие плагины…"), &keys.text(Cmd::OpenPlugins)) {
+                    self.ask_leave();
                 }
                 if item(ui, true, t!("Выход"), "") {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -704,16 +772,19 @@ impl Editor {
                     self.start_bulk();
                 }
                 ui.separator();
-                if item(ui, true, t!("Настройки…"), "") {
+                if item(ui, true, t!("Настройки…"), &keys.text(Cmd::Options)) {
                     self.options = true;
                 }
-                if item(ui, true, t!("Клавиши…"), "") {
+                if item(ui, true, t!("Клавиши…"), &keys.text(Cmd::KeyList)) {
                     self.keymap.open = true;
                 }
             });
             ui.menu_button(t!("Запись"), |ui| {
                 if item(ui, true, t!("Создать…"), &keys.text(Cmd::Create)) {
                     self.start_create();
+                }
+                if item(ui, self.current.is_some(), t!("Переименовать…"), &keys.text(Cmd::Rename)) {
+                    self.start_rename();
                 }
                 if item(ui, any, t!("Дублировать"), &keys.text(Cmd::Duplicate)) {
                     self.duplicate();
@@ -1540,6 +1611,7 @@ impl Editor {
             AskKind::Bough(s, ..) if s == *b"IDLE" => t!("Новая анимация"),
             AskKind::Bough(..) => t!("Новый путь камеры"),
             AskKind::Script => t!("Новый скрипт"),
+            AskKind::Rename(_) => t!("Переименовать запись"),
         };
         let script = matches!(a.kind, AskKind::Script);
         let (mut open, mut go) = (true, false);
@@ -1561,7 +1633,7 @@ impl Editor {
             if let Some(e) = &a.err {
                 ui.colored_label(ERR, e);
             }
-            go |= ui.button(t!("Создать")).clicked();
+            go |= ui.button(if matches!(a.kind, AskKind::Rename(_)) { t!("Переименовать") } else { t!("Создать") }).clicked();
         });
         if !open || ctx.input(|i| i.key_pressed(K::Escape)) {
             return;
@@ -1574,7 +1646,9 @@ impl Editor {
         // Что открыть после создания.
         let r: anyhow::Result<Option<Key>> = match a.kind {
             AskKind::Quest => self.s.create(*b"QUST", &name).map(|k| {
-                self.qw = quest::QuestWin { key: Some(k), ..Default::default() };
+                // Расположение и имена стадий прежних квестов ещё не записаны: их нельзя терять.
+                self.other_quest(Some(k));
+                self.qw.tab = quest::QTab::Plot;
                 Some(k)
             }),
             AskKind::Branch(q) => self.s.new_branch(q, &name).map(|(_, t)| {
@@ -1606,6 +1680,13 @@ impl Editor {
                 Some(k)
             }),
             AskKind::Script => self.new_script(&name, &a.ext).map(|_| None),
+            AskKind::Rename(k) => {
+                let old = self.s.row(k).map(|r| r.edid.to_string()).unwrap_or_default();
+                let mut ops = vec![EOp::Set("EditorID".into(), EVal::Val(tree::Val::Str(name.clone())))];
+                if old.is_empty() { ops.insert(0, EOp::Add("EditorID".into())) }
+                // Имя прежнее — чужую запись незачем копировать к себе.
+                if old == name { Ok(Some(k)) } else { self.s.edit(k, &ops).map(|_| Some(k)) }
+            }
         };
         self.last_edit = Instant::now();
         match r {
@@ -1679,6 +1760,7 @@ impl Editor {
             self.pick_ref(t, None);
         }
         self.ref_picker_ui(ctx);
+        self.mould_window(ctx);
         self.palette_ui(ctx);
         self.ask_ui(ctx);
         if let Some(t) = self.work.heavy_label() {
@@ -1752,7 +1834,7 @@ impl Editor {
         if let Some(mut c) = self.create.take() {
             let copy = self.bound().aside(Cmd::Duplicate);
             let mut open = true;
-            let mut go = false;
+            let (mut go, mut known) = (false, None);
             crate::windows::window(ctx, t!("Новая запись"), egui::Id::unique("new record"), &mut open).collapsible(false).resizable(false).pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
                 egui::Grid::new("cr").num_columns(2).show(ui, |ui| {
                     ui.label(t!("Тип:"));
@@ -1802,6 +1884,7 @@ impl Editor {
                 });
                 if c.sig == *b"GMST" {
                     ui.weak(t!("Первая буква задаёт тип: f — дробное, i — целое, s — текст, b — да/нет"));
+                    known = engine_settings(ui, &mut c.edid);
                 }
                 if c.sig == *b"RACE" {
                     ui.horizontal(|ui| {
@@ -1833,7 +1916,10 @@ impl Editor {
                 }
             });
             let esc = std::mem::take(&mut c.focus);
-            if go {
+            // У выбранной настройки запись бывает и в файлах игры: тогда нужна она, а не вторая с тем же именем.
+            if let Some(k) = known.and_then(|n| self.s.resolve(n).ok()) {
+                self.goto(k);
+            } else if go {
                 let made = match c.basis.filter(|_| c.sig == *b"RACE") {
                     Some(b) => self.s.create_race(c.edid.trim(), b, fk_core::race::RaceWith { heads: c.heads }).map(|(k, n)| (k, if n > 0 { tf!("Раса создана и добавлена в списки частей головы: {n}") } else { t!("Раса создана").into() })),
                     None => self.s.create(c.sig, c.edid.trim()).map(|k| (k, t!("Запись создана").to_string())),
@@ -1997,16 +2083,18 @@ impl Editor {
         self.manager_window(ctx);
         self.faces_window(ctx);
         self.lod_window(ctx);
+        self.launcher_ui(ctx);
         if self.help {
             let own = self.keymap.changed(self.world.handling.keys);
-            crate::windows::window(ctx, t!("Справка"), egui::Id::unique("help"), &mut self.help).default_pos(below_menu(ctx)).collapsible(false).default_width(560.0).show(ctx, |ui| {
+            crate::windows::window(ctx, t!("Справка"), egui::Id::unique("help"), &mut self.help).default_pos(below_menu(ctx)).collapsible(false).default_width(560.0).show(ctx, |ui| egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 120.0).show(ui, |ui| {
                 for (h, t) in [
                     (t!("Как это работает"), t!("Исходные файлы не меняются: правка любой записи создаёт её копию в активном плагине. Нужные мастер-файлы добавляются сами. Перед каждым сохранением прежняя версия плагина копируется в папку backups.")),
                     (t!("Цвета"), t!("Зелёный — новая запись активного плагина, жёлтый — изменённая чужая.")),
                     (t!("Поиск"), t!("iron sword · damage>=10 вес<5 · kw:silver · mod:dawnguard · is:edited · -unique")),
-                    (t!("Клавиши"), t!("Ctrl+S сохранить · Ctrl+Z / Ctrl+Y отмена и повтор · Ctrl+F поиск\nCtrl+N создать · Ctrl+D дублировать · Ctrl+F4 лица NPC · Ctrl+B массовая правка · Del удалить\nCtrl/Shift+щелчок, Ctrl+A — выделение · ↑ ↓ по таблице · Alt+← → история · F5 проверка\nCtrl+1…6 таблица, квест, скрипты, менеджер сюжетов, мир, озвучка · F7 собрать скрипт\nCtrl+H тексты и выгрузки\nВ коде: подсказки сами или по Ctrl+Space · ↑ ↓ выбрать, Tab или Enter вставить, Esc закрыть")),
+                    (t!("Клавиши"), t!("Ctrl+Shift+P все команды по названию · Ctrl+P найти запись и перейти к ней\nCtrl+S сохранить · Ctrl+Z / Ctrl+Y отмена и повтор · Ctrl+F поиск · Ctrl+H или Ctrl+Shift+F тексты всего мода\nCtrl+N создать · F2 переименовать · Ctrl+D дублировать · Del удалить · Ctrl+C скопировать EditorID · Ctrl+B массовая правка · Ctrl+F4 лица NPC · Shift+F12 где используется · F5 проверка\n↑ ↓, PgUp, PgDn, Home, End по таблице, с Shift — выделить; Ctrl/Shift+щелчок, Ctrl+A\nCtrl+1…6 таблица, квест, скрипты, менеджер сюжетов, мир, озвучка · Ctrl+Tab следующая вкладка, Ctrl+W закрыть, Ctrl+Shift+T вернуть · Alt+← → или кнопки мыши — история\nCtrl+O другие плагины · Ctrl+, настройки · Ctrl и +, −, 0 — размер · F11 во весь экран")),
+                    (t!("Скрипты и код"), t!("F7 собрать · Ctrl+F найти, F3 и Shift+F3 дальше и назад, Ctrl+H заменить · Ctrl+G к строке · F12 к объявлению\nCtrl+/ комментарий · Alt+↑ ↓ сдвинуть строки, Ctrl+D повторить, Ctrl+Shift+K удалить · Tab и Shift+Tab — отступ выделенного\nCtrl+PgUp, PgDn другой открытый скрипт · подсказки сами или по Ctrl+Space: ↑ ↓ выбрать, Tab или Enter вставить, Esc закрыть")),
                     (t!("Окно мира: камера"), if self.world.handling.modern() { t!("правая кнопка + мышь — смотреть вокруг · правая + WASD — лететь, Q и E вниз и вверх, Shift быстрее, Ctrl медленнее, колесо — скорость · Alt+левая — облёт выбранного или точки под курсором · средняя кнопка или пробел — сдвиг · колесо — к точке под курсором · F или Shift+F к выбранному · T сверху · C следующий вид · 0 без перспективы\nУправление как в CK: «Правка → Настройки»") } else { t!("Shift+мышь облёт · пробел или средняя кнопка — сдвиг · колесо или V+мышь — ближе · Shift+F к выбранному · T сверху · C следующий вид · 0 без перспективы") }),
-                    (t!("Окно мира: правка"), if self.world.handling.keys == drive::Style::Modern { t!("щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, S+мышь — размер · W, E, R ручки сдвига, поворота, размера · Z, X, C держат ось Z, X, Y · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · End на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить") } else { t!("щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, правой кнопкой — поворот, S+мышь — размер · Z, X, C держат ось Z, X, Y · E, W, 2 ручки сдвига, поворота, размера · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · F на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить") }),
+                    (t!("Окно мира: правка"), if self.world.handling.keys == drive::Style::Modern { t!("щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, S+мышь — размер · W, E, R ручки сдвига, поворота, размера · Z, X, C держат ось Z, X, Y · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · End на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить · Ctrl+A выбрать всё") } else { t!("щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, правой кнопкой — поворот, S+мышь — размер · Z, X, C держат ось Z, X, Y · E, W, 2 ручки сдвига, поворота, размера · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · F на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить · Ctrl+A выбрать всё") }),
                     (t!("Навмеш (Ctrl+E)"), t!("ошибки обведены красным, список — Ctrl+F · V точки, G стороны, T треугольники · правая кнопка — новая точка или треугольник от стороны · A создать, Q слить, S повернуть сторону, X разрезать, F на пол или всё связанное, I остальное · P предпочтительный или переход, Shift+P спрыгивание, O вода · R удалить, D снять выбор · W вид, H спрятать, N только средняя ячейка · Ctrl+1 связать границы и двери, Ctrl+2 найти укрытия, Ctrl+F проверка\n«Построить»: навмеш ячейки по столкновениям, вырезать по предмету, упростить · «Проверить путь»: выберите треугольник и нажмите «Начало здесь», потом «Конец здесь»")),
                     (t!("Выпуск мода"), t!("Ctrl+F4 — лица выбранных NPC (FaceGen) · «Файл → Дальняя земля (LOD)» — плитки для дальнего вида · «Файл → Упаковать мод в архив» — нужные файлы, чего не хватает, запись BSA")),
                     (t!("Земля (H)"), t!("левая кнопка — выбранное действие, правая (в современном управлении Shift+левая) — текстура · [ и ] радиус · I взять текстуру под указателем · Esc во время мазка — отменить его")),
@@ -2021,7 +2109,7 @@ impl Editor {
                 }
                 ui.weak(tf!("Настройки, копии и автосохранения: {}", env::config_dir().display()));
                 ui.weak(t!("Журнал программы — forgekit.log в той же папке."));
-            });
+            }));
         }
     }
 }

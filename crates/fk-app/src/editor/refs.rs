@@ -209,9 +209,12 @@ impl Editor {
             Target::Deed => if let Some(d) = &mut self.deeds { d.to = Some(f) },
             Target::DeedWord => if let Some(d) = &mut self.deeds { d.word = Some(f) },
             Target::Quest => {
-                self.qw = quest::QuestWin { key: Some(f), tab: self.qw.tab, ..Default::default() };
+                self.other_quest(Some(f));
             }
+            Target::Go => self.goto(f),
             Target::Speaker => self.voice.npc = Some(f),
+            Target::Plot(w) => self.plot_picked(w, f),
+            Target::Actor(sc) => { let r = self.s.add_actor(sc, f); self.done(r, |_| None); }
             Target::Talker => self.qw.graph.who = Some(f),
             Target::Template(k) => {
                 let r = self.s.apply_template(k, f);

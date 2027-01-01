@@ -48,6 +48,10 @@ pub fn end(ctx: &Context) {
     let busy = ctx.egui_wants_keyboard_input() || Popup::is_any_open(ctx);
     stack(ctx, |s| s.busy = busy);
 }
+/// Закрыть окно, которое впереди; `false` — окон нет или последний щелчок был мимо них.
+pub fn shut(ctx: &Context) -> bool {
+    stack(ctx, |s| { s.kill = s.front; s.front.is_some() })
+}
 /// Окно с крестиком и Esc. Остальное — размеры, место — настраивается, как у обычного окна egui.
 pub fn window<'a>(ctx: &Context, title: impl Into<WidgetText>, id: Id, open: &'a mut bool) -> Window<'a> {
     stack(ctx, |s| {

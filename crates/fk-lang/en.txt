@@ -233,11 +233,11 @@ FormID изменён, ссылки обновлены	FormID changed, reference
 Поиск	Search
 iron sword · damage>=10 вес<5 · kw:silver · mod:dawnguard · is:edited · -unique	iron sword · damage>=10 weight<5 · kw:silver · mod:dawnguard · is:edited · -unique
 Клавиши	Keys
-Ctrl+S сохранить · Ctrl+Z / Ctrl+Y отмена и повтор · Ctrl+F поиск\nCtrl+N создать · Ctrl+D дублировать · Ctrl+F4 лица NPC · Ctrl+B массовая правка · Del удалить\nCtrl/Shift+щелчок, Ctrl+A — выделение · ↑ ↓ по таблице · Alt+← → история · F5 проверка\nCtrl+1…6 таблица, квест, скрипты, менеджер сюжетов, мир, озвучка · F7 собрать скрипт\nCtrl+H тексты и выгрузки\nВ коде: подсказки сами или по Ctrl+Space · ↑ ↓ выбрать, Tab или Enter вставить, Esc закрыть	Ctrl+S save · Ctrl+Z / Ctrl+Y undo and redo · Ctrl+F search\nCtrl+N create · Ctrl+D duplicate · Ctrl+F4 NPC faces · Ctrl+B batch edit · Del delete\nCtrl/Shift+click, Ctrl+A select · ↑ ↓ move in the table · Alt+← → history · F5 check\nCtrl+1…6 table, quest, scripts, story manager, world, voice · F7 compile script\nCtrl+H texts and exports\nIn code: suggestions appear by themselves or with Ctrl+Space · ↑ ↓ choose, Tab or Enter insert, Esc close
+Ctrl+Shift+P все команды по названию · Ctrl+P найти запись и перейти к ней\nCtrl+S сохранить · Ctrl+Z / Ctrl+Y отмена и повтор · Ctrl+F поиск · Ctrl+H или Ctrl+Shift+F тексты всего мода\nCtrl+N создать · F2 переименовать · Ctrl+D дублировать · Del удалить · Ctrl+C скопировать EditorID · Ctrl+B массовая правка · Ctrl+F4 лица NPC · Shift+F12 где используется · F5 проверка\n↑ ↓, PgUp, PgDn, Home, End по таблице, с Shift — выделить; Ctrl/Shift+щелчок, Ctrl+A\nCtrl+1…6 таблица, квест, скрипты, менеджер сюжетов, мир, озвучка · Ctrl+Tab следующая вкладка, Ctrl+W закрыть, Ctrl+Shift+T вернуть · Alt+← → или кнопки мыши — история\nCtrl+O другие плагины · Ctrl+, настройки · Ctrl и +, −, 0 — размер · F11 во весь экран	Ctrl+Shift+P all commands by name · Ctrl+P find a record and go to it\nCtrl+S save · Ctrl+Z / Ctrl+Y undo and redo · Ctrl+F search · Ctrl+H or Ctrl+Shift+F texts of the whole mod\nCtrl+N create · F2 rename · Ctrl+D duplicate · Del delete · Ctrl+C copy EditorIDs · Ctrl+B bulk edit · Ctrl+F4 NPC faces · Shift+F12 where it is used · F5 check\n↑ ↓, PgUp, PgDn, Home, End move in the table, with Shift they select; Ctrl/Shift+click, Ctrl+A\nCtrl+1…6 table, quest, scripts, story manager, world, voice · Ctrl+Tab next tab, Ctrl+W close, Ctrl+Shift+T bring back · Alt+← → or the mouse buttons: history\nCtrl+O other plugins · Ctrl+, settings · Ctrl with +, −, 0: size · F11 full screen
 Окно мира: камера	World window: camera
 Shift+мышь облёт · пробел или средняя кнопка — сдвиг · колесо или V+мышь — ближе · Shift+F к выбранному · T сверху · C следующий вид · 0 без перспективы	Shift+mouse orbit · Space or middle button pan · wheel or V+mouse zoom · Shift+F to selection · T top · C next view · 0 no perspective
 Окно мира: правка	World window: editing
-щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, правой кнопкой — поворот, S+мышь — размер · Z, X, C держат ось Z, X, Y · E, W, 2 ручки сдвига, поворота, размера · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · F на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить	click to select, Ctrl+click to add, drag over empty space for a box · drag the selection to move, right button to rotate, S+mouse to scale · Z, X, C lock to the Z, X, Y axis · E, W, 2 move, rotate and scale gizmos · G local axes · Q grid snap, Ctrl+Q angle snap, Shift+Q grid from an object · F drop to surface · arrows, PgUp, PgDn nudge · D deselect\nCtrl+C, X, V copy, cut, paste; Ctrl+Shift+V paste in place · Ctrl+M move here · Ctrl+D duplicate · Del delete
+щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, правой кнопкой — поворот, S+мышь — размер · Z, X, C держат ось Z, X, Y · E, W, 2 ручки сдвига, поворота, размера · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · F на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить · Ctrl+A выбрать всё	click to select, Ctrl+click to add, drag over empty space for a box · drag the selection to move, right button to rotate, S+mouse to scale · Z, X, C lock to the Z, X, Y axis · E, W, 2 move, rotate and scale gizmos · G local axes · Q grid snap, Ctrl+Q angle snap, Shift+Q grid from an object · F drop to surface · arrows, PgUp, PgDn nudge · D deselect\nCtrl+C, X, V copy, cut, paste; Ctrl+Shift+V paste in place · Ctrl+M move here · Ctrl+D duplicate · Del delete · Ctrl+A select all
 Навмеш (Ctrl+E)	Navmesh (Ctrl+E)
 ошибки обведены красным, список — Ctrl+F · V точки, G стороны, T треугольники · правая кнопка — новая точка или треугольник от стороны · A создать, Q слить, S повернуть сторону, X разрезать, F на пол или всё связанное, I остальное · P предпочтительный или переход, Shift+P спрыгивание, O вода · R удалить, D снять выбор · W вид, H спрятать, N только средняя ячейка · Ctrl+1 связать границы и двери, Ctrl+2 найти укрытия, Ctrl+F проверка\n«Построить»: навмеш ячейки по столкновениям, вырезать по предмету, упростить · «Проверить путь»: выберите треугольник и нажмите «Начало здесь», потом «Конец здесь»	errors are outlined in red, the list is on Ctrl+F · V vertices, G edges, T triangles · right button — new vertex, or a triangle from an edge · A create, Q merge, S flip edge, X split, F drop to floor or select all connected, I invert · P preferred or portal, Shift+P drop-down, O water · R delete, D deselect · W view, H hide, N middle cell only · Ctrl+1 finalize borders and doors, Ctrl+2 find cover, Ctrl+F check\n“Generate”: navmesh of a cell from collision, cut around an object, simplify · “Test path”: select a triangle and press “Start here”, then “End here”
 Выпуск мода	Releasing a mod
@@ -3517,7 +3517,7 @@ CSMD (служебное)	CSMD (internal)
 объектов: {n}	objects: {n}
 левая кнопка — выбранное действие, правая (в современном управлении Shift+левая) — текстура · [ и ] радиус · I взять текстуру под указателем · Esc во время мазка — отменить его	left button — the chosen action, right button (Shift+left with modern controls) — texture · [ and ] radius · I pick the texture under the cursor · Esc during a stroke cancels it
 Красит правая кнопка мыши, в современном управлении — Shift+левая. Взять текстуру под указателем{key}	Paint with the right mouse button, or Shift+left with modern controls. Pick the texture under the cursor{key}
-щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, S+мышь — размер · W, E, R ручки сдвига, поворота, размера · Z, X, C держат ось Z, X, Y · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · End на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить	click to select, Ctrl+click to add, drag over empty space for a box · drag the selection to move, S+mouse to scale · W, E, R move, rotate and scale gizmos · Z, X, C lock to the Z, X, Y axis · G local axes · Q grid snap, Ctrl+Q angle snap, Shift+Q grid from an object · End drop to surface · arrows, PgUp, PgDn nudge · D deselect\nCtrl+C, X, V copy, cut, paste; Ctrl+Shift+V paste in place · Ctrl+M move here · Ctrl+D duplicate · Del delete
+щелчок выбрать, Ctrl+щелчок добавить, протянуть по пустому месту — рамка · тянуть выбранное — сдвиг, S+мышь — размер · W, E, R ручки сдвига, поворота, размера · Z, X, C держат ось Z, X, Y · G свои оси · Q сетка, Ctrl+Q угол, Shift+Q сетка от объекта · End на поверхность · стрелки, PgUp, PgDn — шаг · D снять выбор\nCtrl+C, X, V копировать, вырезать, вставить; Ctrl+Shift+V на прежнее место · Ctrl+M перенести · Ctrl+D дублировать · Del удалить · Ctrl+A выбрать всё	click to select, Ctrl+click to add, drag over empty space for a box · drag the selection to move, S+mouse to scale · W, E, R move, rotate and scale gizmos · Z, X, C lock to the Z, X, Y axis · G local axes · Q grid snap, Ctrl+Q angle snap, Shift+Q grid from an object · End drop to surface · arrows, PgUp, PgDn nudge · D deselect\nCtrl+C, X, V copy, cut, paste; Ctrl+Shift+V paste in place · Ctrl+M move here · Ctrl+D duplicate · Del delete · Ctrl+A select all
 правая кнопка + мышь — смотреть вокруг · правая + WASD — лететь, Q и E вниз и вверх, Shift быстрее, Ctrl медленнее, колесо — скорость · Alt+левая — облёт выбранного или точки под курсором · средняя кнопка или пробел — сдвиг · колесо — к точке под курсором · F или Shift+F к выбранному · T сверху · C следующий вид · 0 без перспективы\nУправление как в CK: «Правка → Настройки»	right button + mouse to look around · right + WASD to fly, Q and E down and up, Shift faster, Ctrl slower, wheel changes the speed · Alt+left to orbit the selection or the point under the cursor · middle button or Space to pan · wheel to zoom to the point under the cursor · F or Shift+F to the selection · T top view · C next view · 0 no perspective\nCreation Kit controls: Edit → Settings
 скорость ×{} · колесо меняет · Shift быстрее · Ctrl медленнее	speed ×{} · wheel changes it · Shift faster · Ctrl slower
 щелчок — выбрать · Shift+мышь — облёт · пробел+мышь — сдвиг камеры · колесо — ближе	click to select · Shift+mouse to orbit · Space+mouse to pan · wheel to zoom
@@ -5429,3 +5429,437 @@ Initially Disabled: навмеш выбранного треугольника �
 Сравнение с {}	Compared with {}
 Несколько вариантов встречаются одинаково часто	Several configurations are equally common
 Ещё {}	{} more
+и	and
+или	or
+стадия	stage
+стадия {sign} {v}	stage {sign} {v}
+пройдено {b}	done {b}
+не пройдено {b}	not done {b}
+пройдено 	done 
+не пройдено 	not done 
+у игрока нет {}	player lacks {}
+у игрока есть {}	player has {}
+у игрока есть {v} {}	player has {v} {}
+у игрока {} {sign} {v}	player {} {sign} {v}
+игрок во фракции {}	player in faction {}
+игрок не во фракции {}	player not in faction {}
+у игрока нет 	player lacks 
+у игрока есть 	player has 
+у игрока 	player 
+игрок во фракции 	player in faction 
+игрок не во фракции 	player not in faction 
+«{x}» — не номер стадии	"{x}" is not a stage number
+«{t}»: нет сравнения. Например: пройдено 20, у игрока есть Gold001, GetStage(MyQuest) ≥ 20	"{t}": no comparison. For example: done 20, player has Gold001, GetStage(MyQuest) ≥ 20
+«{right}» — не число и не глобальная переменная	"{right}" is neither a number nor a global variable
+«{t}»: ожидалась функция со скобками, например GetDead()	"{t}": expected a function with brackets, such as GetDead()
+«{t}»: скобка не закрыта	"{t}": the bracket is not closed
+функции условия «{name}» нет	there is no condition function "{name}"
+{}: параметров нужно {}, а дано {}	{}: {} parameters needed, {} given
+«{x}» — не число	"{x}" is not a number
+{}: значения «{x}» нет	{}: there is no value "{x}"
+условия реплики не читаются	the conditions of this line cannot be read
+после «или» нет условия	there is no condition after "or"
+исходник {name}.psc не найден. Без него код этого места не изменить: положите исходник в Source\\Scripts	the source {name}.psc was not found. The code here cannot be changed without it: put the source into Source\\Scripts
+исходник {script}.psc не найден. Без него код этого места не изменить: положите исходник в Source\\Scripts	the source {script}.psc was not found. The code here cannot be changed without it: put the source into Source\\Scripts
+в скрипте нет пометок фрагмента {}	the script has no marks of the fragment {}
+  → стадия {n}	  → stage {n}
+NPC с именем «{name}» несколько: напишите EditorID	There are several NPCs named "{name}": write the EditorID
+{}: реплику чужого плагина из разговора не убрать	{}: a line of another plugin cannot be removed from the conversation
+«{n}» — не номер стадии	"{n}" is not a stage number
+Алиас {a}	Alias {a}
+Любой	Anyone
+Разговор {}	Conversation {}
+говорящего «{name}» нет. Подойдёт алиас квеста, имя NPC или его EditorID	there is no speaker "{name}". Use a quest alias, the name of an NPC or its EditorID
+грусть	sad
+если 	if 
+если {}	if {}
+злость	anger
+код	code
+кто это говорит? Начните строку с «Имя:»	who says this? Start the line with "Name:"
+куда ведёт стрелка? Например: → стадия 20, → назад, → конец	where does the arrow lead? For example: → stage 20, → back, → end
+метка «#{l}» стоит дважды	the label "#{l}" is used twice
+метки «#{l}» нет: поставьте её в конце фразы игрока или укажите EditorID темы	there is no label "#{l}": put it at the end of a player line or use the EditorID of a topic
+на одну фразу отвечает кто-то один: {a} или {b}. Начните новый вариант со «*»	one line is answered by one speaker: {a} or {b}. Start a new variant with "*"
+назад	back
+назад идти некуда: это начало разговора	there is nowhere to go back to: this is the start of the conversation
+недоумение	puzzled
+номера стадий кончились	there are no stage numbers left
+общая	shared
+один раз	once
+отвращение	disgust
+пометка «[{tag}]» не распознана. Бывают: если …, фраза: …, один раз, случайно	the tag "[{tag}]" is not known. Use: if …, prompt: …, once, random
+пометки в скобках ставятся в первой строке ответа	tags in brackets go into the first line of the answer
+радость	happy
+разговор пуст. Чтобы убрать его совсем, удалите ветку	the conversation is empty. To remove it altogether, delete the branch
+скобка «[» не закрыта	the bracket "[" is not closed
+случайно	random
+спокойно	neutral
+стадия 	stage 
+страх	fear
+строка {}	line {}
+строка {}: этот ответ общий для нескольких реплик, правьте его в записи общей реплики	line {}: this answer is shared by several lines, edit it in the record of the shared line
+строка ни к чему не относится: сдвиньте её вправо, под фразу игрока	this line belongs to nothing: move it right, under a player line
+тема не найдена	the topic was not found
+у разговора одно начало. Сдвиньте строку вправо, под ответ NPC, или создайте для неё новый разговор	a conversation has one start. Move the line right, under an answer, or create a new conversation for it
+удивление	surprise
+фраза:	prompt:
+фраза: {}	prompt: {}
+эта строка стоит после вариантов ответа. Поставьте её выше или начните новый вариант со «*»	this line comes after the choices. Move it up or start a new variant with "*"
+условие соседней реплики не списалось: повторите правку	the condition of the neighbouring line was not copied: repeat the edit
+{}: действия стадии {n}	{}: actions of stage {n}
+{}: журнал стадии {n}	{}: journal of stage {n}
+{}: закрыть после стадии {stage}	{}: close after stage {stage}
+{}: конец квеста	{}: end of the quest
+{}: новая цель	{}: new objective
+{}: новый алиас	{}: new alias
+{}: новый разговор	{}: new conversation
+{}: новый узел	{}: new node
+{}: нужен размещённый объект или NPC	{}: a placed object or an NPC is needed
+{}: соединить узлы	{}: connect nodes
+{}: убрать связь	{}: remove a link
+{}: убрать узел	{}: remove a node
+{}: чего ждать	{}: what to wait for
+Алиас {id}	Alias {id}
+Вернуться: {boss}	Return to {boss}
+Вступил в бой с игроком	Fights the player
+Выбор с двумя концовками	A choice with two endings
+Дело сделано, награда получена.	The job is done and I have been paid.
+Игрок взял	Player took it
+Игрок вошёл в триггер	Player entered the trigger
+Игрок использовал	Player used it
+Игрок надел	Player equipped it
+Игрок отдал или выложил	Player gave it away or put it down
+Игрок прочёл	Player read it
+Игрок ударил	Player hit it
+Квест по заготовке: {name}	Quest from a template: {name}
+Найти: {what_name}	Find {what_name}
+Открыто	Opened
+Поговори и вернись	Talk and return
+Поговорить: {what_name}	Talk to {what_name}
+Принеси предмет	Fetch an item
+Убей и вернись	Kill and return
+Убит	Killed
+Убить: {what_name}	Kill {what_name}
+Упал на колено	Knocked down
+Я взялся за это поручение.	I have taken on this errand.
+Я поступил по-своему.	I did it my own way.
+Ячейка загружена	Cell is loaded
+алиас «{}» пуст: выберите, кто или что это	the alias "{}" is empty: choose who or what it is
+в разговоре нет ни одного ответа	the conversation has no answers
+ведёт на стадию {x}, которой в квесте нет	leads to stage {x}, which the quest does not have
+выберите, где лежит предмет: сундук, NPC или место	choose where the item is: a chest, an NPC or a place
+выберите, кто даёт задание	choose who gives the quest
+выберите, о ком или о чём задание	choose who or what the quest is about
+да: {t}	yes: {t}
+дальше ничего не происходит: потяните верёвочку к следующему узлу	nothing happens next: drag a link to the next node
+игрок отдал: {x} × {n}	player gave: {x} × {n}
+игрок получил: {x} × {n}	player received: {x} × {n}
+иначе	otherwise
+квест провален	quest failed
+квест пройден	quest completed
+найдено	found
+начало убрать нельзя	the start cannot be removed
+не пройдено {}	not done {}
+не указано, что случится потом	it is not set what happens next
+новая цель: {}	new objective: {}
+отказ	refused
+поговорили	talked
+пройдено {}	done {}
+разговор из чужого плагина не удалить	a conversation of another plugin cannot be deleted
+разговор останется и после исхода «{}»	the conversation stays available after the outcome "{}"
+согласен	agreed
+стадии {n} в квесте нет	the quest has no stage {n}
+сцену из чужого плагина не удалить	a scene of another plugin cannot be deleted
+сюда ничто не ведёт	nothing leads here
+так соединить нельзя. Из любого узла верёвочка идёт в стадию, а из начала и стадии — ещё в разговор, ожидание и сцену	these cannot be connected. From any node a link goes to a stage; from the start and from a stage it can also go to a conversation, a wait or a scene
+у квеста нет алиаса с номером {id}	the quest has no alias with number {id}
+у квеста нет конца: добавьте узел «Конец»	the quest has no end: add an "End" node
+у развилки не подключён выход	an exit of the fork is not connected
+убит	killed
+узел не ведёт сам в себя	a node does not lead to itself
+успех	success
+цели {g} в квесте нет	the quest has no objective {g}
+цель {g} показана, но нигде не отмечается выполненной	objective {g} is shown but never completed
+цель выполнена: {}	objective completed: {}
+эта связь записана в чужом скрипте: её меняют в самом скрипте	this link is written in a custom script: change it in the script itself
+этот алиас уже чего-то ждёт. Возьмите другой алиас или поменяйте событие у готового узла	this alias is already waiting for something. Use another alias or change the event of the existing node
+этот скрипт ждёт только своего события	this script only waits for its own event
+этот узел доступен с самого начала. Подключите его к стадии — связь с началом исчезнет сама	this node is available from the start. Connect it to a stage and the link to the start goes away by itself
+этот узел живёт в другой записи: откройте её и правьте там	this node lives in another record: open it and edit it there
+> Чем могу помочь?\n    {boss}: Есть одно дело. Возьмёшься?\n    > Возьмусь.\n        {boss}: Спасибо! Буду ждать.  → {}\n    > Не сейчас.\n        {boss}: Как знаешь.  → конец	> Can I help you?\n    {boss}: There is something. Will you do it?\n    > I will.\n        {boss}: Thank you! I will be waiting.  → {}\n    > Not now.\n        {boss}: Suit yourself.  → end
+> Всё сделано.\n    {boss}: Вот это дело! Держи награду.  → {ok}  → конец	> It is done.\n    {boss}: Well done! Here is your reward.  → {ok}  → end
+> Меня прислали поговорить.\n    {n}: Хорошо, что ты здесь. Передай, что я всё понял.  → {}  → конец	> I was sent to talk to you.\n    {n}: Good that you are here. Tell them I understand.  → {}  → end
+> Мне нужно с тобой поговорить.\n    {n}: Знаю, зачем ты здесь. И что ты решишь?\n    > Сделаю, как просили.\n        {n}: Что ж, твоё право.  → {}  → конец\n    > Я на твоей стороне.\n        {n}: Спасибо. Этого я не забуду.  → {}  → конец	> I need to talk to you.\n    {n}: I know why you are here. What will you do?\n    > I will do as I was asked.\n        {n}: Well, that is your right.  → {}  → end\n    > I am on your side.\n        {n}: Thank you. I will not forget this.  → {}  → end
+{}: кто за алиасом	{}: who is behind the alias
+{}: кто говорит	{}: who speaks
+{}: проверка развилки	{}: test of the fork
+проверка — одна строка Papyrus	the test is one line of Papyrus
+предмету нужно место: сначала выберите, у кого или в чём он лежит	an item needs a place: first choose who has it or what it lies in
+так соединить нельзя: в начало ничто не ведёт, а чужой скрипт правят в нём самом	these cannot be connected: nothing leads to the start, and a custom script is edited in the script itself
+(начало)	(start)
+* Вариант	* Variant
++ Узел	+ Node
+> Игрок	> Player
+Enter — дальше, Tab — вариант игрока, @ — подсказка по записям	Enter: next line, Tab: player choice, @: look up records
+{t}: объект мира	{t}: world object
+{words}  [если {}]	{words}  [if {}]
+Вариантов больше нет: игра вернётся к списку тем	No more choices: the game goes back to the list of topics
+Взял поручение и решил, на чьей ты стороне: два конца.	Take the job and decide whose side you are on: two endings.
+Взял поручение, нашёл предмет, принёс, получил награду.	Take the job, find the item, bring it back, get paid.
+Взял поручение, поговорил с другим NPC, вернулся.	Take the job, talk to another NPC, come back.
+Взял поручение, убил врага, вернулся за наградой.	Take the job, kill the enemy, come back for the reward.
+Включить объект мира…	Enable a world object…
+Выбирать ответы, как игрок	Pick answers as the player would
+Выключить объект мира…	Disable a world object…
+Где лежит	Where it is
+Говорит:	Speaker:
+Готовый квест: принеси предмет, убей, поговори, выбор с двумя концовками	A ready quest: fetch an item, kill, talk, a choice with two endings
+Дальше идти некуда: схема здесь обрывается или её продолжает чужой скрипт	There is nowhere to go: the graph breaks off here or a custom script continues it
+Дать игроку предмет…	Give the player an item…
+Действия, фазы и реплики сцены правятся в её редакторе.	Actions, phases and lines of a scene are edited in the scene editor.
+Деревом	As a tree
+Добавить первым репликам условие: после этого исхода разговор больше не предлагать	Add a condition to the first lines: do not offer the conversation after this outcome
+Другой ответ на ту же фразу. Игра берёт первый, у которого выполнены условия	Another answer to the same line. The game takes the first one whose conditions are met
+Есть незаписанное. Записывается само, когда вы уходите с листа	There are unsaved changes. They are written when you leave the sheet
+Ещё одна реплика того же NPC	One more line of the same NPC
+Ждать	Wait
+Ждать: {}	Wait: {}
+Ждёт готовый скрипт игры {sc}: своего кода мод не получает. Событие считается, только если предыдущая стадия уже пройдена.	The game's own script {sc} does the waiting: the mod gets no code of its own. The event counts only if the previous stage is already done.
+Забрать у игрока предмет…	Take an item from the player…
+Забыть сдвинутое руками и расставить узлы слева направо	Forget manual positions and lay the nodes out from left to right
+Заготовка…	Template…
+Закончить	Finish
+Закрывать	Close it
+Записать	Apply
+Запись в журнале	Journal entry
+Игрок во фракции	Player is in a faction
+Как есть	As is
+Карта схемы	Map of the graph
+Квест {edid} создан	Quest {edid} created
+Квест ждёт: его начнёт другой квест, событие менеджера сюжетов или скрипт.	The quest waits: another quest, a story manager event or a script will start it.
+Квест здесь:	The quest here:
+Квест по заготовке	Quest from a template
+Квест провален	Quest failed
+Квест пройден	Quest completed
+Кого убить	Who to kill
+Код {n}.psc меняли и после этого шага: он остался как есть, проверьте его	The code of {n}.psc was changed after this step too: it was left as it is, check it
+Код без исходника: виден, но здесь не меняется	Code without a source: it is shown but cannot be changed here
+Конец разговора	End of the conversation
+Конец: провал	End: failure
+Конец: успех	End: success
+Кто даёт задание	Who gives the quest
+Кто или что: алиас «{}»	Who or what: alias "{}"
+Лежит внутри	Lies inside
+Мой квест	My quest
+Навык игрока	Player skill
+Навык не меньше 50	Skill is at least 50
+Награда, золото	Reward, gold
+Назад к вариантам	Back to the choices
+Название в журнале	Name in the journal
+Найти узел	Find a node
+Напасть на игрока	Attack the player
+Начать другой квест…	Start another quest…
+Начинается вместе с игрой	Starts with the game
+Новая стадия: допишите имя	New stage: type its name
+Новая цель	New objective
+Новая цель: что сделать игроку	New objective: what the player has to do
+Новый предмет…	New item…
+Остановить другой квест…	Stop another quest…
+Остановить этот квест	Stop this quest
+Открыть запись: озвучка, анимации и всё, чего нет в тексте	Open the record: voice, animations and everything the text does not show
+Открыть на старой вкладке, где видны все поля записи	Open in the classic tab that shows all fields of the record
+Открыть сцену	Open the scene
+Подробно	Details
+Показать узел	Show the node
+Показывать номера стадий. Программа ставит их сама	Show stage numbers. The program assigns them itself
+Полотно	Canvas
+Поставленный в игре предмет, сундук, триггер или персонаж	An item, chest, trigger or character placed in the game
+Потяните к другому узлу или в пустое место: там откроется выбор нового узла	Drag to another node, or to an empty place to choose a new node
+Правый щелчок — новый узел. Можно потянуть верёвочку от «Начала» и выбрать, что будет первым.	Right-click for a new node. You can also drag a link from "Start" and choose what comes first.
+Предмет появится в начале квеста внутри другого алиаса: сундука или NPC	The item appears when the quest starts, inside another alias: a chest or an NPC
+Приветствия, реплики сцен и боя: они на вкладке «Диалоги»	Greetings, scene and combat lines: see the "Dialogue" tab
+Провал	Failure
+Проверка на Papyrus	Papyrus test
+Прогон	Run through
+Пройти	Walk through
+Пройти квест по схеме: что откроется, что запишется в журнал и чем кончится. Бой и чужие скрипты проверяет только игра	Walk the quest on the graph: what opens, what the journal says and how it ends. Combat and custom scripts can only be tested in the game
+Развилка	Fork
+Разговор	Conversation
+Разговор не записан, строка {}: {}	The conversation was not applied, line {}: {}
+Разговор окончен	The conversation is over
+Расположение узлов не записалось: {e:#}	Node positions were not saved: {e:#}
+С кем говорить	Who to talk to
+Свой код	Custom code
+Сказать один раз	Say once
+Сколько	How many
+Скрипт {sc}	Script {sc}
+Слова и узлы потом поменяете на схеме. Всё это — одна отмена	You can change the words and nodes on the graph later. All of it is one undo
+Случайно, один раз из двух	At random, one time in two
+Случайно, один раз из трёх	At random, one time in three
+Случайный из вариантов	Random variant
+Сменить говорящего во всём разговоре	Change the speaker of the whole conversation
+Создать квест	Create the quest
+Стадия не пройдена	Stage is not done
+Стадия пройдена	Stage is done
+Сюжет	Story
+Текст разговора	Conversation text
+Текст цели	Objective text
+То же — правый щелчок по полотну. Или потяните верёвочку в пустое место	Same as right-clicking the canvas. Or drag a link to an empty place
+Тот же разговор узлами: вкладка «Диалоги»	The same conversation as nodes: the "Dialogue" tab
+У игрока есть предмет	Player has an item
+У игрока есть предмет…	Player has an item…
+У игрока нет предмета	Player has no such item
+Убрать действие {}	Remove action {}
+Удалить узел	Delete the node
+Узел: {title}	Node: {title}
+Уникальный NPC из списка	A unique NPC from the list
+Уровень игрока не меньше 10	Player level is at least 10
+Успех	Success
+Файл Seq программа обновит сама при сохранении.	The Seq file is updated on save.
+Фраза, которую выбирает игрок	A line the player chooses
+Цель выполнена	Objective completed
+Цель появится на этой стадии. Маркер встанет на того, кого ждёт следующий узел	The objective appears at this stage. The marker points to whoever the next node waits for
+Цель провалена	Objective failed
+Чего ждать	What to wait for
+Что ответит проверка?	What will the test answer?
+Что принести	What to bring
+Что проверить	What to test
+Что сделает игрок?	What will the player do?
+Шаг	Step
+Шаг: журнал, цели, действия	Step: journal, objectives, actions
+Этот узел меняет стадии квеста, но живёт в другом месте: в скрипте, пакете ИИ или предмете мира. Он показан как есть.	This node changes the quest stages but lives elsewhere: in a script, an AI package or a world object. It is shown as is.
+включить: {}	enable: {}
+вместе с игрой	with the game
+вне схемы тем: {}	topics off the graph: {}
+все цели	all objectives
+все цели выполнены	all objectives completed
+выключить: {}	disable: {}
+выполнено: {}	completed: {}
+выход развилки	exit of the fork
+дальше: {}	next: {}
+дать: {p}	give: {p}
+дать: {} × {n}	give: {} × {n}
+другим квестом, событием или скриптом	by another quest, an event or a script
+если {c}	if {c}
+ещё {more}	{more} more
+забрать: {p}	take: {p}
+забрать: {} × {n}	take: {} × {n}
+игрок во фракции @	player in faction @
+как назвать на схеме и в разговоре	its name on the graph and in conversations
+код без исходника	code without a source
+код сцены или пакета ставит стадию	the code of the scene or package sets the stage
+код:	code:
+код: {}	code: {}
+напасть на игрока: {}	attacks the player: {}
+начать: {x}	start: {x}
+начинает сцену	starts the scene
+не выбрано	not chosen
+не пройдено {n}	not done {n}
+ожидание включается после этой стадии	the wait is on after this stage
+остановить квест	stop the quest
+остановить: {x}	stop: {x}
+ответ ставит стадию	the answer sets the stage
+переместить: {} → {}	move: {} → {}
+переход сразу: SetStage в коде стадии	goes at once: SetStage in the code of the stage
+провален	failed
+провалено: {}	failed: {}
+проверка:	test:
+продолжается	goes on
+пройден	completed
+пройдено {n}	done {n}
+разговор открыт, когда стадия пройдена	the conversation is open when the stage is done
+с этой стадии квест начинается	the quest starts with this stage
+своего события	its own event
+событие ставит стадию	the event sets the stage
+у игрока есть @	player has @
+у игрока нет @	player lacks @
+у игрока {s} ≥ 50	player {s} ≥ 50
+у стадий ещё нет имён	the stages have no names yet
+цель:	objective:
+цель: {}	objective: {}
+числа можно поправить прямо в строке	you can change the numbers right in the line
+→ стадия {n}	→ stage {n}
+«{x}» — не номер и не имя стадии	"{x}" is neither the number nor the name of a stage
+пройдено «{x}»	done «{x}»
+не пройдено «{x}»	not done «{x}»
+ForgeKit: расположение узлов и имена стадий на схемах квестов	ForgeKit: node positions and stage names of quest graphs
+{}: кого или чего ждать	{}: who or what to wait for
+{}: маркер цели	{}: objective marker
+{}: новый участник	{}: new participant
+{}: таких в игре может быть много. Выберите одного из них в мире	{}: there can be many of these in the game. Choose one of them in the world
+«{}» уже ждёт другой узел, а двух таких ожиданий игра не различит. Соедините верёвочки с тем узлом или выберите другое событие	another node already waits for "{}", and the game cannot tell two such waits apart. Connect the links to that node or choose another event
+говорящего «{name}» нет. Напишите имя NPC или его EditorID	there is no speaker "{name}". Write the name of an NPC or its EditorID
+выберите, кто или что это	choose who or what this is
+у сцены нет квеста	the scene has no quest
+это чужой скрипт: кого он ждёт, меняют в нём самом	this is a custom script: whom it waits for is changed in the script itself
+этот узел ждёт только своего события. Для другого поставьте новый узел «Ждать»	this node only waits for its own event. For another one add a new "Wait" node
+этот узел ничего не ждёт	this node does not wait for anything
+этот участник в сцене уже есть	this participant is already in the scene
+NPC, который в игре один	An NPC there is only one of in the game
+Без маркера	No marker
+В сундуке или месте…	In a chest or a place…
+В сундуке предмет будет внутри, у метки или двери — рядом	The item goes inside a chest, and next to a marker or a door
+Выбрать в мире…	Choose in the world…
+Где лежит «{n}» в начале квеста?	Where is "{n}" when the quest starts?
+Другое	Other
+Другой персонаж…	Another character…
+Ждёт готовый скрипт игры {sc}: своего кода мод не получает	The game's own script {sc} does the waiting: the mod gets no code of its own
+Из квеста	From the quest
+Квест сам создаст предмет и положит, куда скажете	The quest creates the item and puts it where you say
+Кто или что:	Who or what:
+Куда ведёт маркер на компасе. Встаёт сам, когда цель соединена со следующим узлом	Where the compass marker leads. It is set by itself once the objective is linked to the next node
+Лежит у:	Kept by:
+Маркер: {name}	Marker: {name}
+Персонаж…	Character…
+Предмет…	Item…
+Считается, только если предыдущий шаг уже пройден.	It counts only if the previous step is already done.
+У персонажа…	On a character…
+уже в квесте	already in the quest
+Квест начинает событие менеджера сюжетов: вместе с игрой он не запускается	A Story Manager event starts this quest: it does not start with the game
+Скрипты и код	Scripts and code
+F7 собрать · Ctrl+F найти, F3 и Shift+F3 дальше и назад, Ctrl+H заменить · Ctrl+G к строке · F12 к объявлению\nCtrl+/ комментарий · Alt+↑ ↓ сдвинуть строки, Ctrl+D повторить, Ctrl+Shift+K удалить · Tab и Shift+Tab — отступ выделенного\nCtrl+PgUp, PgDn другой открытый скрипт · подсказки сами или по Ctrl+Space: ↑ ↓ выбрать, Tab или Enter вставить, Esc закрыть	F7 compile · Ctrl+F find, F3 and Shift+F3 next and previous, Ctrl+H replace · Ctrl+G go to line · F12 go to definition\nCtrl+/ comment · Alt+↑ ↓ move lines, Ctrl+D repeat them, Ctrl+Shift+K delete them · Tab and Shift+Tab indent the selection\nCtrl+PgUp, PgDn another open script · hints appear by themselves or with Ctrl+Space: ↑ ↓ choose, Tab or Enter insert, Esc close
+Список команд	Commands
+Список команд…	Commands…
+Что сделать	What to do
+Такой команды здесь нет	There is no such command here
+Найти запись и перейти к ней	Find a record and go to it
+Найти запись и перейти…	Go to a record…
+Закрыть вкладку или окно	Close the tab or window
+Вернуть закрытую вкладку	Bring back the closed tab
+Следующая вкладка	Next tab
+Предыдущая вкладка	Previous tab
+Открыть другие плагины	Open other plugins
+Упаковать мод в архив	Pack the mod into an archive
+Крупнее	Larger
+Мельче	Smaller
+Обычный размер	Normal size
+Обычный размер (сейчас {}%)	Normal size (now {}%)
+Во весь экран	Full screen
+Переименовать запись	Rename the record
+Где используется запись	Where the record is used
+Следующее совпадение	Next match
+Предыдущее совпадение	Previous match
+Заменить в скрипте	Replace in the script
+Перейти к строке	Go to line
+К объявлению	Go to definition
+Закомментировать строки или вернуть	Comment the lines or undo that
+Строки выше	Move lines up
+Строки ниже	Move lines down
+Повторить строки	Repeat lines
+Удалить строки	Delete lines
+Следующий скрипт	Next script
+Предыдущий скрипт	Previous script
+Выбрать все видимые объекты	Select all visible objects
+Скопировано EditorID: {}	EditorIDs copied: {}
+Где объявлено «{word}», не найдено	Where “{word}” is defined was not found
+Заменить найденное и перейти к следующему	Replace the match and go to the next one
+Заменить всё	Replace all
+Замен: {n}	Replaced: {n}
+Раньше	Previous
+{}: нет школы магии, из списка игра такое не берёт	{}: no school of magic, the game does not take it from a list
+Движок настройки с таким именем не знает	The engine has no setting with this name
+Настройки движка: {}. Справа значение, которое действует без записи	Engine settings: {}. On the right is the value in force without a record
+Подставить имя; если запись уже есть, откроется она	Use this name; if a record already exists, it opens
+Навык магии у NPC	NPC magic skill
+Особая добыча: уровень игра берёт случайный, обычно чуть выше уровня игрока	Special loot: the game takes a random level, usually slightly above the player's
+текст	text

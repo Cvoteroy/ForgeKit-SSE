@@ -30,11 +30,17 @@ fn percent(x: f64) -> String {
 impl Editor {
     pub(super) fn loot_card(&mut self, ui: &mut Ui, k: Key) {
         let mut open = None;
+        let sig = self.s.sig_of(k).unwrap_or_default();
+        // Списки заклинаний игра сверяет с навыком NPC, а не с уровнем.
+        let by = if sig == *b"LVSP" { t!("Навык магии у NPC") } else { t!("Уровень игрока") };
         egui::CollapsingHeader::new(t!("Что выпадет")).id_salt("loot").show(ui, |ui| {
+            if sig == *b"LVLI" && self.s.int_at(k, "Flags").is_some_and(|f| f & 8 != 0) {
+                ui.weak(t!("Особая добыча: уровень игра берёт случайный, обычно чуть выше уровня игрока"));
+            }
             let w = &mut self.loot;
             ui.horizontal(|ui| {
-                ui.label(t!("Уровень игрока"));
-                named(ui.add(egui::DragValue::new(&mut w.level).range(1..=255)), t!("Уровень игрока"));
+                ui.label(by);
+                named(ui.add(egui::DragValue::new(&mut w.level).range(1..=255)), by);
                 if ui.button(t!("Бросить")).on_hover_text(t!("Другой случайный результат, как «Preview Calculated Result» в CK")).clicked() { w.seed = w.seed.wrapping_add(0x9E37_79B9_7F4A_7C15) }
             });
             let key = (k, self.s.revision, w.level, w.seed);
@@ -45,7 +51,7 @@ impl Editor {
             }
             let Some((_, v, notes, sums)) = &w.made else { return };
             // Сколько вещей вмещает сундук: «Encumbrance 115/200» в его окне.
-            let room = (self.s.sig_of(k) == Some(*b"CONT")).then(|| self.s.f32_at(k, "Data.Weight")).flatten().filter(|x| *x > 0.0);
+            let room = (sig == *b"CONT").then(|| self.s.f32_at(k, "Data.Weight")).flatten().filter(|x| *x > 0.0);
             // «Export» в окне «Preview Calculated Result»: вся таблица, а не только видимая часть.
             if v.iter().any(|l| !l.shares.is_empty()) && ui.button(t!("Копировать таблицу")).on_hover_text(t!("С табуляцией: вставляется в Excel")).clicked() {
                 let mut t = format!("{}\t{}\t{}\t{}\n", t!("Список"), t!("Запись"), t!("Шанс, %"), t!("В среднем"));

@@ -66,56 +66,67 @@ fn lay(f: &mut Face, e: usize, high: u16, sides: u16) -> bool {
     true
 }
 
-/// Что считать укрытием. Размеры подобраны по 40 980 треугольникам игры, как и сами правила: стена меряется в трёх
-/// местах у середины стороны; потолок ниже 240 единиц заменяет стену; обрыв виден лучом, наклонённым вниз; а выглянуть
-/// можно там, где сам край навмеша огибает угол.
+/// Что считать укрытием. Размеры и порядок замера — из кода CK («Find Cover Edges»), сверены с укрытиями игры.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rules {
     /// Стена не дальше этого от края навмеша.
     pub reach: f32,
-    /// Стороны короче не проверяются.
-    pub short: f32,
     /// Насколько отступить от края внутрь: навмеш местами заходит за стену.
     pub back: f32,
-    /// Как далеко от середины стороны мерить.
-    pub spread: f32,
+    /// Стороны короче не проверяются.
+    pub short: f32,
+    /// Сторона меряется по частям не длиннее этой. Столько же места у края полной стены, из-за которого выглядывают.
+    pub part: f32,
     /// На сколько градусов край должен повернуть вокруг стены, чтобы из-за неё можно было выглянуть.
     pub corner: f32,
+    /// Резать сторону там, где высота стены меняется, и отделять у полной стены места, откуда выглядывают.
+    pub cut: bool,
 }
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { reach: 96.0, short: 48.0, back: 16.0, spread: 40.0, corner: 50.0 }
+        Rules { reach: 96.0, back: 48.0, short: 48.0, part: 128.0, corner: 50.0, cut: true }
     }
 }
 /// Луч: откуда, куда и не дальше чего. Возвращает расстояние до преграды.
 pub type Probe<'a> = dyn Fn(V3, V3, f32) -> Option<f32> + Sync + 'a;
 
-/// Что вдоль стороны от `a` к `b`, когда навмеш слева от неё: высота стены от 4 до 15, [`LEDGE`] или 0.
-pub fn measure(p: &Probe, a: V3, b: V3, r: &Rules) -> u16 {
-    let long = (b[0] - a[0]).hypot(b[1] - a[1]);
-    if long < r.short {
-        return 0;
-    }
-    let out = [(b[1] - a[1]) / long, -(b[0] - a[0]) / long, 0.0];
-    let side = (1.0f32 / 3.0).min(r.spread / long);
-    let spots = [0.5 - side, 0.5, 0.5 + side];
-    // Точка над стороной: доля её длины, отступ внутрь, высота.
-    let at = |k: f32, back: f32, z: f32| -> V3 { [a[0] + (b[0] - a[0]) * k - out[0] * back, a[1] + (b[1] - a[1]) * k - out[1] * back, a[2] + (b[2] - a[2]) * k + z] };
-    let wall = |k: f32, z: f32| p(at(k, r.back, z), out, r.reach + r.back).is_some();
-    let high = |k: f32| {
-        // Стена до потолка закрывает целиком, какой бы низкой ни была: выше него луч ушёл бы в пустоту за моделью.
-        const KNEE: f32 = 24.0;
-        let roof = p(at(k, r.back, KNEE), [0.0, 0.0, 1.0], 240.0).map_or(f32::MAX, |x| x + KNEE);
-        // Стена должна стоять сплошь от пояса вниз: из-под столешницы не отстреливаются.
-        (2..=15).take_while(|h| { let z = *h as f32 * 16.0 + 0.5; z > roof || wall(k, z) }).last().unwrap_or(0)
+/// Что вдоль стороны от `a` к `b`, когда навмеш слева от неё, по равным частям: высота стены от 4 до 15, [`LEDGE`] или 0.
+/// Короткая сторона частей не имеет.
+pub fn measure(p: &Probe, a: V3, b: V3, r: &Rules) -> Vec<u16> {
+    let way: V3 = std::array::from_fn(|i| b[i] - a[i]);
+    let (long, flat) = (way.iter().map(|x| x * x).sum::<f32>().sqrt(), way[0].hypot(way[1]));
+    if long < r.short || flat < 1e-3 { return vec![] }
+    let out = [way[1] / flat, -way[0] / flat];
+    let n = (long / r.part).ceil().max(1.0) as usize;
+    let hits = |from: V3, to: V3| {
+        let d: V3 = std::array::from_fn(|i| to[i] - from[i]);
+        let far = d.iter().map(|x| x * x).sum::<f32>().sqrt();
+        p(from, d.map(|x| x / far), far)
     };
-    let low = spots.map(high).into_iter().min().unwrap_or(0);
-    if low >= LEAST {
-        return low;
+    // Три места на каждую часть; в каждом стена меряется снизу вверх через 8 единиц, начиная с 24.
+    let look = |k: f32| -> u16 {
+        let at = |side: f32, z: f32| -> V3 { [a[0] + way[0] * k + out[0] * side, a[1] + way[1] * k + out[1] * side, a[2] + way[2] * k + z] };
+        // Выше потолка мерить нечего: луч ушёл бы в пустоту за моделью.
+        let roof = hits(at(-r.back, 16.0), at(-r.back, 256.0)).map_or(15, |x| (((x + 16.0) / 16.0) as u16).min(15));
+        let wall = |z: f32| hits(at(-r.back, z), at(r.reach, z)).is_some();
+        let mut h = 1;
+        while h < roof && wall(8.0 + 16.0 * h as f32) && wall(16.0 + 16.0 * h as f32) { h += 1 }
+        // Стена до потолка закрывает целиком, какой бы низкой ни была.
+        if h == roof && roof > 8 { return 15 }
+        if h >= LEAST { return h }
+        // Обрыв: вперёд на 512 и вниз на 384 нет ни земли, ни стен.
+        if h < 2 && hits(at(-r.back, 96.0), at(512.0 - r.back, 96.0 - 384.0)).is_none() { LEDGE } else { 0 }
+    };
+    let mut parts: Vec<(u16, u16)> = (0..n).map(|i| {
+        let v = [1.0, 3.0, 5.0].map(|j| look((i as f32 + j / 6.0) / n as f32));
+        (*v.iter().min().unwrap(), *v.iter().max().unwrap())
+    }).collect();
+    // Часть пониже дотягивается до соседней, если хоть в одном её месте стена такая же высокая.
+    for i in 1..n {
+        let (x, y) = (parts[i - 1], parts[i]);
+        if x.0 < y.0 { parts[i - 1].0 = x.1.min(y.0) } else if y.0 < x.0 { parts[i].0 = y.1.min(x.0) }
     }
-    // Обрыв: с высоты 64 вперёд и вниз (4 к 3) на 576 единиц нет ни земли, ни стен.
-    let drop = |k: f32| !wall(k, 32.5) && p(at(k, 0.0, 64.0), [out[0] * 0.8, out[1] * 0.8, -0.6], 576.0).is_none();
-    if spots.into_iter().all(drop) { LEDGE } else { 0 }
+    parts.into_iter().map(|x| x.0).collect()
 }
 /// За какие концы стороны можно выглянуть, судя по тому, куда поворачивает край навмеша: «Compute Side Cover».
 /// `None` — сторона не на краю.
@@ -148,44 +159,67 @@ pub fn put_all(f: &mut Face, all: &[(u16, u16, u16, u16)], found: bool) {
 }
 /// Найти укрытия и обрывы по всему краю навмеша. Прежние найденные заменяются, поставленные руками остаются. Возвращает, сколько сторон стало тем и другим.
 pub fn find(d: &mut Draft, p: &Probe, r: &Rules) -> (usize, usize) {
-    let mut rim: Vec<Vec<usize>> = vec![vec![]; d.faces.len()];
+    let mut rim: Vec<(usize, u16, u16)> = vec![];
     // Какая сторона края приходит в точку и какая уходит из неё.
     let (mut from, mut to) = (FxHashMap::default(), FxHashMap::default());
     for (f, e) in d.rim().into_iter().filter(|(f, e)| d.faces[*f].out[*e].is_none()) {
-        rim[f].push(e);
         let v = &d.faces[f].v;
         let (a, b) = (v[e], v[(e + 1) % 3]);
+        rim.push((f, a, b));
         from.insert(a, b);
         to.insert(b, a);
     }
     let way = |a: u16, b: u16| { let (p, q) = (d.verts[a as usize], d.verts[b as usize]); [q[0] - p[0], q[1] - p[1]] };
-    let mut all = vec![];
-    for (f, edges) in rim.iter().enumerate().filter(|x| !x.1.is_empty()) {
-        let c = d.corners(f);
-        let v = d.faces[f].v;
-        let mut got: Vec<(bool, f32, u16, u16, u16, u16)> = edges.iter().filter_map(|&e| {
-            let (a, b) = (e, (e + 1) % 3);
-            let high = measure(p, c[a], c[b], r);
-            if high == 0 { return None }
-            let here = way(v[a], v[b]);
-            let end = from.get(&v[b]).is_some_and(|n| around(here, way(v[b], *n), r));
-            let start = to.get(&v[a]).is_some_and(|n| around(way(*n, v[a]), here, r));
-            Some((high == LEDGE, here[0].hypot(here[1]), v[a], v[b], high, if end { PAST_END } else { 0 } | if start { PAST_START } else { 0 }))
-        }).collect();
-        // Места два: сначала стены, потом обрывы, и те и другие — от длинных к коротким.
-        got.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
-        all.push((f, got));
-    }
-    let mut n = (0, 0);
-    for (f, got) in all {
-        let x = &mut d.faces[f];
-        if by_hand(x) { continue }
-        rim[f].iter().filter(|e| **e < 2).for_each(|e| put(x, *e, 0, 0));
-        for (ledge, _, a, b, high, sides) in got.into_iter().take(2) {
-            // После поворота треугольника номер стороны другой.
-            let e = (0..3).find(|e| (x.v[*e], x.v[(e + 1) % 3]) == (a, b)).unwrap();
-            if lay(x, e, high, sides) { if ledge { n.1 += 1 } else { n.0 += 1 } }
+    // Сторона, её длина и части: где кончается, высота, бока.
+    let mut all: Vec<(u16, u16, f32, Vec<(f32, u16, u16)>)> = vec![];
+    for &(_, a, b) in rim.iter().filter(|x| !by_hand(&d.faces[x.0])) {
+        let (p0, p1) = (d.verts[a as usize], d.verts[b as usize]);
+        let long = (0..3).map(|i| (p1[i] - p0[i]).powi(2)).sum::<f32>().sqrt();
+        let v = measure(p, p0, p1, r);
+        let n = v.len();
+        let mut parts: Vec<(f32, u16, u16)> = vec![];
+        for (i, h) in v.iter().copied().enumerate() {
+            match parts.last_mut() { Some(x) if x.1 == h => x.0 = (i + 1) as f32 / n as f32, _ => parts.push(((i + 1) as f32 / n as f32, h, 0)) }
         }
+        if parts.is_empty() { continue }
+        if !r.cut { parts = vec![(1.0, v.iter().copied().min().unwrap(), 0)] }
+        let here = way(a, b);
+        let start = to.get(&a).is_some_and(|n| around(way(*n, a), here, r));
+        let end = from.get(&b).is_some_and(|n| around(here, way(b, *n), r));
+        // Полная стена закрывает везде, а выглядывают только у её края: это место отделяется.
+        if r.cut && parts.len() == 1 && parts[0].1 == 15 && long > r.part * (start as u8 + end as u8) as f32 + 32.0 {
+            let k = r.part / long;
+            parts = [start.then_some(k), end.then_some(1.0 - k), Some(1.0)].into_iter().flatten().map(|x| (x, 15, 0)).collect();
+        }
+        if start { parts[0].2 |= PAST_START }
+        if end { parts.last_mut().unwrap().2 |= PAST_END }
+        all.push((a, b, long, parts));
+    }
+    // Места два: сначала стены, потом обрывы, и те и другие — от длинных к коротким.
+    let mut got: Vec<(bool, f32, u16, u16, u16, u16)> = vec![];
+    for (a, b, long, parts) in all {
+        let (mut last, mut done) = (a, 0.0);
+        let n = parts.len();
+        for (i, (k, high, sides)) in parts.into_iter().enumerate() {
+            let next = if i + 1 == n { b } else { match d.split_at(last, b, (k - done) / (1.0 - done)) { Ok(v) => v, Err(_) => break } };
+            got.push((high == LEDGE, long * (k - done), last, next, high, sides));
+            (last, done) = (next, k);
+        }
+    }
+    got.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+    let spot: FxHashMap<(u16, u16), usize> = d.rim().into_iter().map(|(f, e)| { let v = &d.faces[f].v; ((v[e], v[(e + 1) % 3]), f) }).collect();
+    let side = |x: &Face, a: u16, b: u16| (0..3).find(|e| (x.v[*e], x.v[(e + 1) % 3]) == (a, b));
+    for (f, a, b) in rim {
+        let x = &mut d.faces[spot.get(&(a, b)).copied().unwrap_or(f)];
+        if !by_hand(x) { if let Some(e) = side(x, a, b).filter(|e| *e < 2) { put(x, e, 0, 0) } }
+    }
+    for (_, _, a, b, ..) in &got { if let Some(x) = spot.get(&(*a, *b)).map(|f| &mut d.faces[*f]) { if let Some(e) = side(x, *a, *b).filter(|e| *e < 2) { put(x, e, 0, 0) } } }
+    let mut n = (0, 0);
+    for (ledge, _, a, b, high, sides) in got.into_iter().filter(|x| x.4 > 0) {
+        let Some(x) = spot.get(&(a, b)).map(|f| &mut d.faces[*f]) else { continue };
+        // После поворота треугольника номер стороны другой.
+        let Some(e) = side(x, a, b) else { continue };
+        if lay(x, e, high, sides) { if ledge { n.1 += 1 } else { n.0 += 1 } }
         if x.cover != 0 { x.cover |= FOUND }
     }
     n
@@ -223,8 +257,15 @@ mod tests {
         }
         let mut d = square();
         find(&mut d, &wall(900.0, -500.0, 500.0), &Rules::default());
-        assert_eq!(find(&mut d, &wall(900.0, 80.0, 500.0), &Rules::default()), (0, 0), "стена не вдоль всей середины");
-        assert_eq!(d.faces[0].cover, 0, "прежнее укрытие убрано");
+        // Стена стоит только у второй половины стороны: сторона режется там, где стена начинается, как в CK.
+        assert_eq!(find(&mut d, &wall(900.0, 100.0, 500.0), &Rules::default()), (1, 0));
+        assert_eq!((d.faces.len(), d.verts.len(), d.verts[4]), (3, 5, [200.0, 100.0, 0.0]));
+        let high = |d: &Draft, a: u16, b: u16| d.faces.iter().find_map(|f| (0..3).find(|e| (f.v[*e], f.v[(e + 1) % 3]) == (a, b)).map(|e| get(f, e).0)).unwrap();
+        assert_eq!((high(&d, 1, 4), high(&d, 4, 2)), (0, 15), "прежнее укрытие у первой половины убрано");
+        // Стена торчит на треть части: такая часть укрытием не считается, но дотягивается до соседней полной.
+        let mut d = square();
+        assert_eq!(find(&mut d, &wall(900.0, 60.0, 500.0), &Rules::default()), (1, 0));
+        assert_eq!((d.faces.len(), high(&d, 1, 2)), (2, 15));
         // Стена кончается у потолка: выше него мерить нечего, укрытие полное.
         let low = wall(170.0, -500.0, 500.0);
         let roof = |o: V3, v: V3, far: f32| if v[2] > 0.9 { Some(170.0 - o[2]).filter(|x| *x > 0.0 && *x < far) } else { low(o, v, far) };
@@ -239,9 +280,11 @@ mod tests {
         for f in [[0, 1, 2], [0, 2, 3], [2, 5, 3], [2, 4, 5]] { d.add_face(f).unwrap(); }
         // Стена x = 210 вдоль стороны 1–2 и стена y = 190 вдоль стороны 2–4.
         let hit = |o: V3, v: V3, far: f32| if v[2] != 0.0 { (v[2] < 0.0).then_some(1.0) } else if o[1] < 190.0 && v[0] > 0.9 { Some(210.0 - o[0]).filter(|x| *x > 0.0 && *x < far) } else if o[0] > 210.0 && v[1] < -0.9 { Some(o[1] - 190.0).filter(|x| *x > 0.0 && *x < far) } else { None };
-        assert_eq!(find(&mut d, &hit, &Rules::default()), (2, 0));
+        // У полной стены выглядывают только с края: место у угла, 128 единиц, отделено от остальной стороны.
+        assert_eq!(find(&mut d, &hit, &Rules::default()), (4, 0));
         let side = |a: u16, b: u16| d.faces.iter().find_map(|f| (0..3).find(|e| (f.v[*e], f.v[(e + 1) % 3]) == (a, b)).map(|e| get(f, e))).unwrap();
-        assert_eq!((side(1, 2), side(2, 4)), ((15, PAST_END), (15, PAST_START)));
+        assert_eq!((d.verts[6], d.verts[7]), ([200.0, 72.0, 0.0], [328.0, 200.0, 0.0]));
+        assert_eq!((side(1, 6), side(6, 2), side(2, 7), side(7, 4)), ((15, 0), (15, PAST_END), (15, PAST_START), (15, 0)));
     }
     #[test]
     fn a_ledge_is_a_side_with_nothing_below() {

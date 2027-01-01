@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub enum QTab {
+    Plot,
     Data,
     Stages,
     Objectives,
@@ -28,6 +29,7 @@ pub struct QuestWin {
     pub(super) empty: bool,
     pub(super) parts: Option<(Key, u64, bool, Parts)>,
     pub graph: Graph,
+    pub plot: super::plot::PlotWin,
     pub(super) scene: Option<Key>,
     /// Выбранное в сцене: действие или фаза.
     pub(super) pick: ScenePick,
@@ -86,7 +88,7 @@ impl QuestWin {
 }
 impl Default for QuestWin {
     fn default() -> QuestWin {
-        QuestWin { key: None, tab: QTab::Stages, sel: 0, empty: true, parts: None, graph: Graph::default(), scene: None, pick: ScenePick::None, taken: None, drag: None, code: CodeList::default(), flat_aliases: false, alias_group: None, alias_open: Default::default(), alias_diffs: None, alias_dlg: None }
+        QuestWin { key: None, tab: QTab::Plot, sel: 0, empty: true, parts: None, graph: Graph::default(), plot: Default::default(), scene: None, pick: ScenePick::None, taken: None, drag: None, code: CodeList::default(), flat_aliases: false, alias_group: None, alias_open: Default::default(), alias_diffs: None, alias_dlg: None }
     }
 }
 
@@ -131,7 +133,7 @@ impl Editor {
     pub fn open_quest(&mut self, k: Key) {
         let Some(q) = self.s.quest_of(k) else { return self.say(t!("У записи не указан квест"), true) };
         if self.qw.key != Some(q) {
-            self.qw = QuestWin { key: Some(q), tab: self.qw.tab, ..Default::default() };
+            self.other_quest(Some(q));
         }
         match self.s.sig_of(k) {
             Some(s) if matches!(&s, b"DIAL" | b"INFO" | b"DLBR") => {
@@ -147,6 +149,12 @@ impl Editor {
         }
         self.go(Mode::Quest);
     }
+    /// Показать другой квест. Набранный разговор сначала записывается, расположение узлов остаётся.
+    pub(super) fn other_quest(&mut self, q: Option<Key>) {
+        self.flush_talk();
+        let old = std::mem::take(&mut self.qw);
+        self.qw = QuestWin { key: q, tab: old.tab, plot: old.plot.other(), ..Default::default() };
+    }
     pub(super) fn parts(&mut self, q: Key) -> Parts {
         let ready = matches!(self.refs, RefState::Ready(_));
         if self.qw.parts.as_ref().is_none_or(|p| (p.0, p.1) != (q, self.s.revision)) {
@@ -159,7 +167,7 @@ impl Editor {
 
     pub(super) fn quest_ui(&mut self, ui: &mut Ui) {
         if self.qw.key.is_some_and(|k| !self.s.exists(k)) {
-            self.qw = QuestWin::default();
+            self.other_quest(None);
         }
         if self.qw.key.is_none() {
             self.qw.key = self.current.and_then(|k| self.s.quest_of(k));
@@ -172,6 +180,7 @@ impl Editor {
             if ui.button(t!("+ Квест")).clicked() {
                 self.ask = Some(Ask::new(AskKind::Quest, String::new()));
             }
+            if ui.button(t!("Заготовка…")).on_hover_text(t!("Готовый квест: принеси предмет, убей, поговори, выбор с двумя концовками")).clicked() { self.ask_mould() }
             if let Some(q) = self.qw.key {
                 if ui.button(t!("Запись")).on_hover_text(t!("Показать запись квеста справа")).clicked() {
                     self.open(q);
@@ -196,7 +205,7 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             let tab = self.qw.tab;
             for (t, n) in [
-                (QTab::Data, t!("Данные").to_string()), (QTab::Stages, t!("Стадии").into()), (QTab::Objectives, t!("Цели").into()), (QTab::Aliases, t!("Алиасы").into()), (QTab::Dialog, tf!("Диалоги ({})", parts.topics.len())),
+                (QTab::Plot, t!("Сюжет").to_string()), (QTab::Data, t!("Данные").into()), (QTab::Stages, t!("Стадии").into()), (QTab::Objectives, t!("Цели").into()), (QTab::Aliases, t!("Алиасы").into()), (QTab::Dialog, tf!("Диалоги ({})", parts.topics.len())),
                 (QTab::Scenes, tf!("Сцены ({})", parts.scenes.len())), (QTab::Packages, tf!("Пакеты ({})", parts.packages.len())), (QTab::Scripts, t!("Скрипты квеста").into()),
             ] {
                 ui.selectable_value(&mut self.qw.tab, t, n);
@@ -205,10 +214,12 @@ impl Editor {
                 self.qw.sel = 0;
                 self.qw.alias_group = None;
                 self.qw.alias_dlg = None;
+                self.flush_talk();
             }
         });
         ui.separator();
         match self.qw.tab {
+            QTab::Plot => self.plot_ui(ui, q),
             QTab::Data => { self.quest_tools(ui, q, &parts); self.quest_data(ui, q) }
             QTab::Stages => self.quest_list(ui, q, "Stages"),
             QTab::Objectives => self.quest_list(ui, q, "Objectives"),
@@ -241,9 +252,9 @@ impl Editor {
         let on = self.s.int_at(q, "General.Flags").unwrap_or(0) & fk_core::quest::START_ENABLED != 0;
         let mut x = on;
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut x, "Start Game Enabled").on_hover_text(t!("Квест запускается вместе с игрой")).changed() {
-                let v = self.s.int_at(q, "General.Flags").unwrap_or(0) ^ fk_core::quest::START_ENABLED;
-                let r = self.s.edit(q, &[set("General.Flags".into(), v)]);
+            let free = on || !self.s.by_event(q);
+            if ui.add_enabled(free, egui::Checkbox::new(&mut x, "Start Game Enabled")).on_hover_text(t!("Квест запускается вместе с игрой")).on_disabled_hover_text(t!("Квест начинает событие менеджера сюжетов: вместе с игрой он не запускается")).changed() {
+                let r = self.s.set_starts(q, x);
                 self.done(r, |_| None);
             }
             if on {

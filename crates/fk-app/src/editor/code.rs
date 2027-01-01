@@ -2,6 +2,7 @@
 use super::*;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{Color32, FontId};
+use fk_core::deeds::Shelf;
 use fk_core::fragments::{self, Entry, Slot};
 use fk_core::papyrus::{self, Env};
 use fk_core::papyrus_ast::Diag;
@@ -17,8 +18,19 @@ pub struct Doc {
     changed: Instant,
     job: (String, LayoutJob),
     jump: Option<(u32, u32)>,
+    /// Что выделить и вернуть ли внимание в код.
+    select: Option<((usize, usize), bool)>,
+    /// Найденное, пока внимание в поле поиска: само поле кода без внимания выделения не держит.
+    found: Option<(usize, usize)>,
 }
 impl Doc {
+    fn field(&self) -> egui::Id {
+        egui::Id::unique(("codetext", &self.name))
+    }
+    /// Где стоим: найденное или выделенное.
+    fn here(&self, ctx: &egui::Context) -> Option<(usize, usize)> {
+        self.found.or_else(|| typing::selection(ctx, self.field()))
+    }
     fn dirty(&self) -> bool {
         self.saved.as_ref() != Some(&self.text)
     }
@@ -58,13 +70,20 @@ struct Linked {
 #[derive(Default)]
 pub struct Code {
     linked: HashMap<u64, Linked>,
+    /// Исходники, изменённые схемой и листом разговора: по шагу отмены — имя, что было, что стало.
+    woven: HashMap<u64, Vec<(String, Option<String>, String)>>,
     pub docs: Vec<Doc>,
     cur: usize,
     env: Option<Env>,
     names: Vec<String>,
     q: String,
     find: String,
-    find_from: usize,
+    /// Поле поиска ждёт ввода.
+    asks: bool,
+    /// На что заменить; `None` — замену не показываем.
+    swap: Option<String>,
+    /// К какой строке перейти.
+    line: Option<String>,
     /// Полный вывод компилятора CK.
     out: String,
     ext: Option<(String, Receiver<Result<(bool, Vec<Diag>, String), String>>)>,
@@ -94,7 +113,7 @@ impl Code {
     /// Открыть скрипт из файла восстановления. Сохранённым считается то, что лежит на диске.
     pub fn restore(&mut self, s: fk_core::recovery::Script) {
         let saved = std::fs::read(&s.path).ok().map(|b| unix(papyrus::decode_source(&b)));
-        self.docs.push(Doc { name: s.name, path: s.path, saved, text: s.text, diags: vec![], checked: "\0".into(), changed: Instant::now(), job: Default::default(), jump: None });
+        self.docs.push(Doc { name: s.name, path: s.path, saved, text: s.text, diags: vec![], checked: "\0".into(), changed: Instant::now(), select: None, found: None, job: Default::default(), jump: None });
     }
     /// Имя скрипта, открытого в редакторе.
     pub fn current(&self) -> Option<String> {
@@ -266,14 +285,14 @@ impl Editor {
         let text = unix(self.env().text(name)?);
         let on_disk = self.env().source(name).map(|p| p.to_path_buf());
         let path = on_disk.unwrap_or_else(|| self.new_path(name));
-        self.code.docs.push(Doc { name: name.into(), path, saved: Some(text.clone()), text, diags: vec![], checked: "\0".into(), changed: Instant::now(), job: Default::default(), jump: None });
+        self.code.docs.push(Doc { name: name.into(), path, saved: Some(text.clone()), text, diags: vec![], checked: "\0".into(), changed: Instant::now(), select: None, found: None, job: Default::default(), jump: None });
         Some(self.code.docs.len() - 1)
     }
     fn new_path(&self, name: &str) -> PathBuf {
         env::source_dirs(&self.data())[0].join(format!("{name}.psc"))
     }
     fn new_doc(&mut self, name: &str, text: String) -> usize {
-        self.code.docs.push(Doc { name: name.into(), path: self.new_path(name), saved: None, text: unix(text), diags: vec![], checked: "\0".into(), changed: Instant::now(), job: Default::default(), jump: None });
+        self.code.docs.push(Doc { name: name.into(), path: self.new_path(name), saved: None, text: unix(text), diags: vec![], checked: "\0".into(), changed: Instant::now(), select: None, found: None, job: Default::default(), jump: None });
         self.code.docs.len() - 1
     }
     /// Есть ли уже скрипт с таким именем: открытый, исходник или собранный.
@@ -490,19 +509,18 @@ impl Editor {
                 }
             }
         });
-        if let Some(i) = close {
-            if self.code.docs[i].dirty() {
-                self.confirm = Some(Confirm::CloseDoc(self.code.docs[i].name.clone()));
-            } else {
-                self.code.docs.remove(i);
-                return;
-            }
+        if close.is_some() {
+            self.shut_script();
+            if self.code.docs.is_empty() { return }
+            self.code.cur = self.code.cur.min(self.code.docs.len() - 1);
         }
         let i = self.code.cur;
         let ctx = ui.ctx().clone();
-        let mut next = false;
+        // Куда искать и осталось ли внимание в поле поиска.
+        let (mut next, mut field) = (0, false);
         let keys = self.bound();
-        ui.horizontal(|ui| {
+        // В узкой панели кнопки поиска переходят на следующую строку, а не за край.
+        ui.horizontal_wrapped(|ui| {
             let f7 = !self.modal() && keys.hit(&ctx, Cmd::Compile);
             if ui.button(t!("Собрать")).on_hover_text(tf!("Сохранить исходник и записать .pex ({})", keys.text(Cmd::Compile))).clicked() || f7 {
                 match self.save_doc(i, true) {
@@ -531,26 +549,34 @@ impl Editor {
                 }
             }
             ui.separator();
-            let r = ui.add(egui::TextEdit::singleline(&mut self.code.find).id(egui::Id::unique("codefind")).hint_text(t!("Найти в тексте")).desired_width(180.0));
+            let id = egui::Id::unique("codefind");
             if std::mem::take(&mut self.focus_search) {
-                r.request_focus();
+                // Выделенное слово и ищут чаще всего.
+                let d = &mut self.code.docs[i];
+                let sel = d.here(&ctx).map(|(a, b)| ((a, b), d.text.chars().skip(a).take(b - a).collect::<String>()));
+                if let Some((at, t)) = sel.filter(|x| !x.1.is_empty() && !x.1.contains('\n')) { (d.found, self.code.find) = (Some(at), t) }
+                (self.code.asks, field) = (true, true);
             }
-            next = r.lost_focus() && ui.input(|x| x.key_pressed(K::Enter)) || ui.button(t!("Далее")).clicked();
+            let r = ui.add(egui::TextEdit::singleline(&mut self.code.find).id(id).hint_text(t!("Найти в тексте")).desired_width(180.0));
+            if std::mem::take(&mut self.code.asks) { begin(ui, &r, &self.code.find) }
+            if r.lost_focus() && ui.input(|x| x.key_pressed(K::Enter)) {
+                (next, field) = (if ui.input(|x| x.modifiers.shift) { -1 } else { 1 }, true);
+            }
+            if ui.button(t!("Раньше")).on_hover_text(keys.tip(t!("Предыдущее совпадение"), Cmd::CodeBack)).clicked() { next = -1 }
+            if ui.button(t!("Далее")).on_hover_text(keys.tip(t!("Следующее совпадение"), Cmd::CodeNext)).clicked() { next = 1 }
             ui.weak(self.code.docs[i].path.display().to_string());
         });
-        if next && !self.code.find.is_empty() {
-            let (t, q) = (self.code.docs[i].text.to_lowercase(), self.code.find.to_lowercase());
-            let from = self.code.find_from.min(t.len());
-            let from = (from..=t.len()).find(|x| t.is_char_boundary(*x)).unwrap();
-            match t[from..].find(&q).map(|x| x + from).or_else(|| t.find(&q)) {
-                Some(at) => {
-                    self.code.find_from = at + q.len();
-                    let line = t[..at].matches('\n').count() as u32 + 1;
-                    let col = t[t[..at].rfind('\n').map_or(0, |x| x + 1)..at].chars().count() as u32 + 1;
-                    self.code.docs[i].jump = Some((line, col));
-                }
+        self.code_keys(&ctx, i, &keys, &mut next);
+        self.swap_ui(ui, i, &keys, &mut next);
+        if next != 0 && !self.code.find.is_empty() {
+            let d = &mut self.code.docs[i];
+            let (from, to) = d.here(&ctx).unwrap_or_default();
+            match typing::find(&d.text, &self.code.find, if next < 0 { from } else { to }, next < 0) {
+                Some(at) => d.select = Some(((at, at + self.code.find.chars().count()), !field)),
                 None => self.say(t!("Не найдено"), true),
             }
+            // Enter в поле поиска ищет дальше, а не правит найденное.
+            if field { ctx.memory_mut(|m| m.request_focus(egui::Id::unique("codefind"))) }
         }
         self.check_doc(i, &ctx);
         if !self.code.docs[i].diags.is_empty() || !self.code.out.is_empty() {
@@ -575,16 +601,16 @@ impl Editor {
         if self.code.env.is_none() { self.env(); }
         let keys = self.bound();
         let mut help = std::mem::take(&mut self.code.assist);
-        let (docs, env) = (&mut self.code.docs, self.code.env.as_ref());
+        let (docs, env, find) = (&mut self.code.docs, self.code.env.as_ref(), &self.code.find);
         let d = &mut docs[i];
         egui::ScrollArea::both().id_salt(("code", &d.name)).auto_shrink(false).show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 let lines = d.text.matches('\n').count() + 1;
                 let gw = 14.0 + 8.0 * lines.to_string().len() as f32;
                 let (gutter, _) = ui.allocate_exact_size(egui::vec2(gw, 10.0), egui::Sense::hover());
-                let id = egui::Id::unique(("codetext", &d.name));
+                let id = d.field();
                 let before = d.text.len();
-                let put = matches!(help.before(ui, id, &mut d.text, &keys), super::assist::Before::Put);
+                let put = matches!(help.before(ui, id, &mut d.text, &keys), super::assist::Before::Put) | typing::edit(ui, id, &mut d.text, &keys);
                 let o = code_field(ui, id, &mut d.text, &mut d.job, 30);
                 let typed = o.response.response.changed();
                 if typed || d.text.len() != before {
@@ -605,6 +631,19 @@ impl Editor {
                     if m.is_some() {
                         p.hline(rect.x_range(), rect.bottom(), egui::Stroke::new(1.0, c));
                     }
+                }
+                let place = |n: usize| o.galley.pos_from_cursor(CCursor::new(n)).translate(o.galley_pos.to_vec2());
+                // Пока печатают в поле поиска, найденное видно и без внимания к коду.
+                if ui.memory(|m| m.has_focus(id)) || put || find.is_empty() { d.found = None }
+                if let Some((a, b)) = d.found {
+                    let (x, y) = (place(a), place(b));
+                    if x.top() == y.top() { p.rect_filled(egui::Rect::from_min_max(x.left_top(), y.right_bottom()), 0.0, ACCENT.linear_multiply(0.35)); }
+                }
+                if let Some((sel, focus)) = d.select.take() {
+                    typing::select(ui.ctx(), id, sel);
+                    d.found = (!focus).then_some(sel);
+                    if focus { ui.ctx().memory_mut(|m| m.request_focus(id)) }
+                    ui.scroll_to_rect(place(sel.0).expand2(egui::vec2(40.0, 80.0)), Some(egui::Align::Center));
                 }
                 if let Some((l, c)) = d.jump.take() {
                     let start: usize = d.text.split('\n').take(l as usize - 1).map(|x| x.chars().count() + 1).sum();
@@ -694,7 +733,7 @@ impl Editor {
             let keys = self.bound();
             let mut help = std::mem::take(&mut self.code.assist);
             let field = id.with("t");
-            let mut put = matches!(help.before(ui, field, &mut buf, &keys), super::assist::Before::Put);
+            let mut put = matches!(help.before(ui, field, &mut buf, &keys), super::assist::Before::Put) | typing::edit(ui, field, &mut buf, &keys);
             let o = code_field(ui, field, &mut buf, &mut job, 4);
             let typed = o.response.response.changed();
             if let Some(at) = help.wants(ui.ctx(), field, &buf, typed || put) {
@@ -753,8 +792,49 @@ impl Editor {
         self.code.linked.insert(self.s.position(), Linked { script: name, sig, func: f, added: true, code: String::new(), without, with: d.text.clone() });
         Ok(())
     }
+    /// Правка, которая меняет записи вместе с исходниками. Отменяется она тоже вместе.
+    pub(super) fn woven<T>(&mut self, f: impl FnOnce(&mut Session, &mut Shelf) -> anyhow::Result<T>) -> anyhow::Result<T> {
+        self.env();
+        let open: HashMap<String, String> = self.code.docs.iter().map(|d| (d.name.to_lowercase(), d.text.clone())).collect();
+        let (env, lib) = (self.code.env.as_ref().unwrap(), self.lib.clone());
+        let load = |n: &str| open.get(&n.to_lowercase()).cloned().or_else(|| env.text(n));
+        let mut shelf = Shelf::new(&load, lib.as_deref());
+        let r = f(&mut self.s, &mut shelf)?;
+        let out = std::mem::take(&mut shelf.out);
+        if !out.is_empty() {
+            for (n, _, t) in &out { self.put_source(n, Some(t)) }
+            self.code.woven.insert(self.s.position(), out);
+        }
+        Ok(r)
+    }
+    /// Прочитать что-то из записей вместе с исходниками, ничего не меняя.
+    pub(super) fn reading<T>(&mut self, f: impl FnOnce(&Session, &Shelf) -> T) -> T {
+        self.env();
+        let open: HashMap<String, String> = self.code.docs.iter().map(|d| (d.name.to_lowercase(), d.text.clone())).collect();
+        let (env, lib) = (self.code.env.as_ref().unwrap(), self.lib.clone());
+        let load = |n: &str| open.get(&n.to_lowercase()).cloned().or_else(|| env.text(n));
+        f(&self.s, &Shelf::new(&load, lib.as_deref()))
+    }
+    fn put_source(&mut self, name: &str, text: Option<&str>) {
+        match (self.load_doc(name), text) {
+            (Some(i), Some(t)) => { let d = &mut self.code.docs[i]; if d.text != t { (d.text, d.changed) = (t.into(), Instant::now()) } }
+            (None, Some(t)) => { self.new_doc(name, t.into()); }
+            // Скрипт появился только ради отменённой правки. Записанный на диск не трогаем: без записей он безвреден.
+            (Some(i), None) => if self.code.docs[i].saved.is_none() { self.code.docs.remove(i); },
+            (None, None) => {}
+        }
+    }
     /// Отмена или повтор шага `id` в тексте скрипта.
     pub(super) fn replay_fragment(&mut self, id: u64, redo: bool) {
+        if let Some(v) = self.code.woven.remove(&id) {
+            for (n, was, now) in &v {
+                let (from, to) = if redo { (was.as_deref(), Some(now.as_str())) } else { (Some(now.as_str()), was.as_deref()) };
+                let cur = self.load_doc(n).map(|i| self.code.docs[i].text.clone());
+                if cur.is_none() || from.is_none() || cur.as_deref() == from { self.put_source(n, to) }
+                else { self.say(tf!("Код {n}.psc меняли и после этого шага: он остался как есть, проверьте его"), true) }
+            }
+            self.code.woven.insert(id, v);
+        }
         let Some(mut l) = self.code.linked.remove(&id) else { return };
         let put = l.added == redo;
         let i = match self.load_doc(&l.script) {
@@ -782,8 +862,106 @@ impl Editor {
         }
         self.code.linked.insert(id, l);
     }
+    /// Закрыть открытый скрипт; несохранённый сначала спросит.
+    pub(super) fn shut_script(&mut self) {
+        let Some(d) = self.code.docs.get(self.code.cur) else { return };
+        let name = d.name.clone();
+        if d.dirty() { self.confirm = Some(Confirm::CloseDoc(name)) } else { self.close_doc(&name) }
+    }
+    /// Клавиши редактора скриптов, которым не нужен курсор в тексте.
+    fn code_keys(&mut self, ctx: &egui::Context, i: usize, keys: &super::keys::Bound, next: &mut i32) {
+        // Скрипт бывает виден и рядом с тем окном, где работают: тогда клавиши не его.
+        if self.modal() || !self.dock.is(dock::Pane::Scripts) { return }
+        let on = |c: Cmd| keys.hit(ctx, c);
+        if on(Cmd::CodeNext) { *next = 1 }
+        if on(Cmd::CodeBack) { *next = -1 }
+        if on(Cmd::CodeSwap) {
+            self.code.swap.get_or_insert_default();
+            self.focus_search = true;
+        }
+        if on(Cmd::CodeLine) { self.code.line = Some(String::new()) }
+        let n = self.code.docs.len();
+        if on(Cmd::NextDoc) { self.code.cur = (i + 1) % n }
+        if on(Cmd::PrevDoc) { self.code.cur = (i + n - 1) % n }
+        if on(Cmd::Define) { self.go_define(ctx, i) }
+    }
+    /// К тому, что названо под курсором: скрипту, функции, свойству — в этом скрипте или в тех, от кого он произошёл.
+    fn go_define(&mut self, ctx: &egui::Context, i: usize) {
+        let d = &self.code.docs[i];
+        let Some((owner, word)) = typing::selection(ctx, d.field()).and_then(|s| typing::word_at(&d.text, s.0)) else { return };
+        let (mut name, mut text) = (d.name.clone(), Some(d.text.clone()));
+        let known = |e: &Editor, n: &str| e.code.names.iter().find(|x| x.eq_ignore_ascii_case(n)).cloned();
+        if let Some(o) = owner.and_then(|o| known(self, &o)) {
+            text = self.env().text(&o);
+            name = o;
+        } else if let Some(n) = known(self, &word) {
+            return self.open_script(&n, None);
+        }
+        // Родителей у скриптов игры немного, но по кругу ходить нельзя.
+        for _ in 0..16 {
+            let Some(t) = text.take() else { break };
+            if let Some(l) = typing::defined(&t, &word) { return self.open_script(&name, Some(l)) }
+            let up = t.lines().find(|l| !l.trim().is_empty() && !l.trim_start().starts_with(';')).and_then(|l| {
+                let v: Vec<&str> = l.split_whitespace().collect();
+                v.iter().position(|w| w.eq_ignore_ascii_case("extends")).and_then(|i| v.get(i + 1)).map(|w| w.to_string())
+            });
+            let Some(up) = up else { break };
+            text = self.env().text(&up);
+            name = up;
+        }
+        self.say(tf!("Где объявлено «{word}», не найдено"), true);
+    }
+    /// Вторая строка: замена и переход к строке. Появляется по клавише.
+    fn swap_ui(&mut self, ui: &mut Ui, i: usize, keys: &super::keys::Bound, next: &mut i32) {
+        if let Some(mut to) = self.code.swap.take() {
+            let (mut one, mut all, mut shut) = (false, false, false);
+            ui.horizontal(|ui| {
+                ui.label(t!("Заменить на"));
+                named(ui.add(egui::TextEdit::singleline(&mut to).desired_width(180.0)), t!("Заменить на"));
+                one = ui.button(t!("Заменить")).on_hover_text(t!("Заменить найденное и перейти к следующему")).clicked();
+                all = ui.button(t!("Заменить всё")).clicked();
+                shut = ui.small_button("✕").on_hover_text(t!("Закрыть")).clicked();
+            });
+            let q = self.code.find.clone();
+            let d = &mut self.code.docs[i];
+            if one && !q.is_empty() {
+                if let Some((a, b)) = d.here(ui.ctx()) {
+                    let v: Vec<char> = d.text.chars().collect();
+                    let was: String = v[a.min(v.len())..b.min(v.len())].iter().collect();
+                    if was.to_lowercase() == q.to_lowercase() {
+                        d.text = v[..a].iter().collect::<String>() + &to + &v[b..].iter().collect::<String>();
+                        d.changed = Instant::now();
+                        let at = a + to.chars().count();
+                        typing::select(ui.ctx(), d.field(), (at, at));
+                        d.found = Some((at, at));
+                    }
+                }
+                *next = 1;
+            }
+            if all && !q.is_empty() {
+                let (t, n) = typing::swap_all(&d.text, &q, &to);
+                if n > 0 { (d.text, d.changed, d.found) = (t, Instant::now(), None) }
+                self.say(tf!("Замен: {n}"), n == 0);
+            }
+            self.code.swap = (!shut).then_some(to);
+        }
+        if let Some(mut n) = self.code.line.take() {
+            let (mut go, mut shut) = (false, false);
+            ui.horizontal(|ui| {
+                ui.label(t!("Строка"));
+                let r = named(ui.add(egui::TextEdit::singleline(&mut n).id(egui::Id::unique("codeline")).desired_width(80.0)), t!("Строка"));
+                if n.is_empty() && !r.lost_focus() { r.request_focus() }
+                go = r.lost_focus() && ui.input(|i| i.key_pressed(K::Enter)) || ui.button(t!("Перейти")).on_hover_text(keys.text(Cmd::CodeLine)).clicked();
+                shut = r.lost_focus();
+            });
+            let d = &mut self.code.docs[i];
+            if let Some(l) = n.trim().parse::<u32>().ok().filter(|_| go) { d.jump = Some((l.clamp(1, d.text.matches('\n').count() as u32 + 1), 1)) }
+            if !go && !shut { self.code.line = Some(n) }
+        }
+    }
     pub(super) fn close_doc(&mut self, name: &str) {
         if let Some(i) = self.code.at(name) {
+            self.closed.push(dock::Closed::Script(self.code.docs[i].name.clone()));
             self.code.docs.remove(i);
             // Собранные раньше сведения относились к закрытому тексту.
             self.code.env = None;

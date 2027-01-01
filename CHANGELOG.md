@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.13.0-alpha.5 — quests as a graph, conversations as text, keyboard shortcuts
+
+A new first tab of the quest window: *Story*. The classic tabs are still there. The result is an ordinary Skyrim quest that does not depend on ForgeKit. Quests made in the Story tab have not been opened in the Creation Kit or played in the game yet: try a small one on a copy first.
+
+**New: the Story tab**
+- *The quest as a graph*: start, conversation, wait, step, fork, scene, end. Drag a link from a node to another one, or to an empty place to choose a new node. Stages, conditions, properties and code are written for you; every action is one undo.
+- *No aliases to learn*: you choose people, items and places, and aliases are created, reused, moved and removed for you. The *Aliases* tab is still there for fine tuning.
+- *Wait* for a character, an item or something in the world: taken, given away, read, used, killed, a trigger entered and six more events, with the game's own script. For a new item it asks where it is: on a character, in a chest or next to a marker.
+- *Conversations as text*: player lines, answers, variants, conditions in words, jumps and moods on one sheet. An edit changes only the lines you touched: the other lines keep their FormIDs and voice files.
+- *Walk through* a conversation and *Run through* a whole quest inside the editor.
+- *Templates*: fetch an item, kill and return, talk and return, a choice with two endings.
+- Objective markers are set by themselves. Dead ends, unreachable nodes and objectives that are never completed are listed while you work.
+- Any quest opens as a graph, including those of the game. What is not recognised is shown as is and is not changed.
+
+**New: keyboard**
+- *Commands* (Ctrl+Shift+P): find any action by its name and run it. *Go to a record* (Ctrl+P): find a record of any type and open it.
+- Tabs: Ctrl+Tab and Ctrl+Shift+Tab switch them, Ctrl+W closes a window, a script or a panel, Ctrl+Shift+T brings it back.
+- Table: F2 renames, Ctrl+C copies EditorIDs, Page Up/Down, Home and End move, with Shift they select. Shift+F12 shows where a record is used.
+- Scripts: F3 and Shift+F3 next and previous match, Ctrl+H replace, Ctrl+G go to line, F12 go to definition, Ctrl+/ comment, Alt+↑↓ move lines, Ctrl+D repeat, Ctrl+Shift+K delete, Tab and Shift+Tab indent.
+- World window: Ctrl+A selects everything visible. Ctrl with +, − and 0 changes the size of the whole window. F11 full screen, Ctrl+O other plugins, Ctrl+, settings, mouse side buttons back and forward.
+- All of them can be changed in *Edit → Keys*.
+
+**New and changed: rules of the Creation Kit and the game**
+- Unique NPCs of a location are listed in its record, as the Creation Kit does, including what a mod takes out of a location of another plugin.
+- *Find cover* follows the rules of the Creation Kit: long edges are measured in parts and cut where the wall changes.
+- *What drops* matches the game. *Special loot* lists show the better items they can give above the level of the player.
+- Spells an NPC takes from leveled lists depend on its skill in each school of magic, not on its level.
+- A new *Game Setting* record lists the 3,510 settings the game knows, with their built-in values.
+- Replies of a topic are shown in the order in which the game puts them.
+- *Start Game Enabled* cannot be switched on for a quest started by a Story Manager event: the game clears it.
+
+**Fixed**
+- Editing a reply of the game moved it to the end of its conversation in the game. Plugins saved by earlier versions: such a reply is shown last, move it back to its place.
+- A reply of another plugin moved down could end up one place lower in the game.
+- Location lists: `PersistAll` no longer gets lists it must not have, disabled and dependent references are listed completely, and untouched references of another plugin's cell follow it to its new location.
+- Five condition functions had wrong names (GetIsLockBroken, GetActivationHeight, EPModSkillUsage_IsAdvanceSkill, GetKnockStateEnum, IsFlyingMountPatrolQueued); the faction of CanPayCrimeGold was not shown.
+- Ctrl+D and Ctrl+N in a code field of a quest stage acted on the record in the table.
+- Scripts: Tab on several selected lines replaced them with a tab; Enter in the search field moved the cursor into the code, so the next Enter changed the script.
+
 ## 0.12.0-alpha.5 — quests, right-click menus and the remaining windows
 
 The windows for quests, dialogue, scenes and the story manager, all the right-click menus and the keys of the *View* menu were compared with the Creation Kit; what was missing was added. There was no game in this check either.

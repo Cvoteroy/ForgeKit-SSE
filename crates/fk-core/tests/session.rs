@@ -970,12 +970,20 @@ fn seq_file_follows_start_enabled() {
     s.edit(q, &[set("General.Flags", Val::Int(0))]).unwrap();
     s.save(&d.join("bak"), false).unwrap();
     let seq = || walkdir(&d).into_iter().find(|p| p.extension().is_some_and(|e| e == "seq")).map(|p| std::fs::read(p).unwrap());
-    s.edit(q, &[set("General.Flags", Val::Int(0x11))]).unwrap();
+    // Флага два, и CK пишет оба.
+    s.set_starts(q, true).unwrap();
+    assert_eq!(s.int_at(q, "General.Flags"), Some(0x11));
     let want: Vec<u8> = s.seq_quests().iter().flat_map(|k| s.active.records[k].h.form_id.to_le_bytes()).collect();
     assert!(s.seq_quests().contains(&q));
     s.save(&d.join("bak"), false).unwrap();
     assert_eq!(seq().unwrap(), want);
-    s.edit(q, &[set("General.Flags", Val::Int(0x10))]).unwrap();
+    // У квеста с событием запуск вместе с игрой не действует: движок флаг снимает.
+    s.edit(q, &[EOp::Add("Event".into()), set("Event", Val::Int(u32::from_le_bytes(*b"KILL") as i64))]).unwrap();
+    assert!(!s.seq_quests().contains(&q));
+    s.undo().unwrap();
+    assert!(s.seq_quests().contains(&q));
+    s.set_starts(q, false).unwrap();
+    assert_eq!(s.int_at(q, "General.Flags"), Some(0));
     let done = s.snapshot().save(&d.join("bak"), false).unwrap();
     s.saved(&done);
     assert_eq!(seq().unwrap().len(), want.len() - 4);
@@ -1109,7 +1117,7 @@ fn reply_order_follows_the_file_when_there_is_no_link() {
     std::fs::create_dir(&d).unwrap();
     // Как в Skyrim.esm: PNAM нет, порядок задаёт файл.
     std::fs::write(d.join("Skyrim.esm"), plugin(F_ESM, &[], &[topic_group(Some(0x900), 0x900, &[(0x950, None), (0x910, None), (0x930, None), (0x920, None)])])).unwrap();
-    // Как в дополнениях: чужая реплика переставлена, своя вставлена между чужими, ещё одна первая, одна без указаний.
+    // Как в дополнениях: чужая реплика переставлена, своя вставлена между чужими, ещё одна первая, одна без указаний: движок ставит её в конец.
     std::fs::write(d.join("Dlc.esm"), plugin(F_ESM, &["Skyrim.esm"], &[topic_group(None, 0x900, &[(0x0100_0803, Some(0)), (0x920, Some(0x950)), (0x0100_0801, Some(0x910)), (0x0100_0802, None)])])).unwrap();
     let load = |order: &[&str], a: ActiveSpec| Session::load(&d, &order.iter().map(|s| s.to_string()).collect::<Vec<_>>(), a, "english").unwrap();
     let new = || ActiveSpec::New { name: "Mod.esp".into(), light: false, version: 1.7 };
@@ -1118,19 +1126,90 @@ fn reply_order_follows_the_file_when_there_is_no_link() {
     let ids = |s: &Session| s.ordered_infos(topic).iter().map(|k| (key_plugin(*k), key_id(*k))).collect::<Vec<_>>();
     assert_eq!(ids(&s), [(0, 0x950), (0, 0x910), (0, 0x930), (0, 0x920)]);
     let mut s = load(&["Skyrim.esm", "Dlc.esm"], new());
-    let base = [(1, 0x803), (0, 0x950), (0, 0x920), (0, 0x910), (1, 0x801), (1, 0x802), (0, 0x930)];
+    let base = [(1, 0x803), (0, 0x950), (0, 0x920), (0, 0x910), (1, 0x801), (0, 0x930), (1, 0x802)];
     assert_eq!(ids(&s), base);
 
     // Новая реплика — последняя и ссылается на прежнюю последнюю; чужие записи не тронуты.
     let n = s.create_info(topic).unwrap();
     assert_eq!((*s.ordered_infos(topic).last().unwrap(), info_ids(&s, &s.ordered_infos(topic)).len()), (n, 8));
     assert_eq!(s.active.records.values().filter(|r| r.h.sig == *b"INFO").count(), 1);
-    // Перестановка меняет только тех, у кого сменился сосед.
+    // Чужие вокруг неё расступаются сами: переписывать их незачем.
     s.move_info(topic, n, 1).unwrap();
     assert_eq!(s.ordered_infos(topic)[..3], [key(1, 0x803), n, key(0, 0x950)]);
-    assert_eq!(s.active.records.values().filter(|r| r.h.sig == *b"INFO").count(), 2);
+    assert_eq!(s.active.records.values().filter(|r| r.h.sig == *b"INFO").count(), 1);
     s.remove(&[n]).unwrap();
     assert_eq!(ids(&s), base);
+}
+
+/// Порядок реплик — тот, что получится в игре. Правила прочитаны в коде игры и CK: чужая реплика сначала вынимается из темы,
+/// потом ставится заново.
+#[test]
+fn replies_stand_where_the_engine_puts_them() {
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("Data");
+    std::fs::create_dir(&d).unwrap();
+    let five = [0x910, 0x920, 0x930, 0x940, 0x950].map(|i| (i, None));
+    std::fs::write(d.join("Skyrim.esm"), plugin(F_ESM, &[], &[topic_group(Some(0x900), 0x900, &five)])).unwrap();
+    let file = |name: &str, v: &[(u32, Option<u32>)]| std::fs::write(d.join(name), plugin(0, &["Skyrim.esm"], &[topic_group(None, 0x900, v)])).unwrap();
+    // Ссылка вперёд по файлу: предыдущей в теме ещё нет, и реплика встаёт первой. То же с пропавшей.
+    file("Ahead.esp", &[(0x0100_0801, Some(0x0100_0802)), (0x0100_0802, Some(0x920)), (0x0100_0803, Some(0x999))]);
+    // Чужую сдвинули вниз, за третью: там она и встаёт. Без указания — уходит в конец.
+    file("Down.esp", &[(0x910, Some(0x930))]);
+    file("Plain.esp", &[(0x920, None)]);
+    // Чужая первая, за ней ещё одна: так в HearthFires.
+    file("First.esp", &[(0x930, Some(0)), (0x910, Some(0x930))]);
+    let load = |n: &str| Session::load(&d, &["Skyrim.esm".into(), n.into()], ActiveSpec::Existing(n.into()), "english").unwrap();
+    let ids = |s: &Session| s.ordered_infos(key(0, 0x900)).iter().map(|k| key_id(*k)).collect::<Vec<_>>();
+    assert_eq!(ids(&load("Ahead.esp")), [0x803, 0x801, 0x910, 0x920, 0x802, 0x930, 0x940, 0x950]);
+    assert_eq!(ids(&load("Down.esp")), [0x920, 0x930, 0x910, 0x940, 0x950]);
+    assert_eq!(ids(&load("Plain.esp")), [0x910, 0x930, 0x940, 0x950, 0x920]);
+    assert_eq!(ids(&load("First.esp")), [0x930, 0x910, 0x920, 0x940, 0x950]);
+
+    // Правка чужих реплик порядок не меняет: каждой записано, за кем она стояла. Иначе в игре они ушли бы в конец разговора.
+    for order in [[0x930, 0x910, 0x950], [0x950, 0x930, 0x910], [0x920, 0x930, 0x940]] {
+        let _ = std::fs::remove_file(d.join("My.esp"));
+        let mut s = Session::load(&d, &["Skyrim.esm".into()], ActiveSpec::New { name: "My.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+        for i in order {
+            s.edit(key(0, i), &[set("FavorLevel", Val::Int(1))]).unwrap();
+            assert_eq!(ids(&s), [0x910, 0x920, 0x930, 0x940, 0x950], "{order:X?}, {i:X}");
+        }
+        s.save(&d.join("bak"), false).unwrap();
+        assert_eq!(ids(&load("My.esp")), [0x910, 0x920, 0x930, 0x940, 0x950], "{order:X?}");
+    }
+    // Сосед из плагина, который нам не мастер, лишним мастером не становится: берётся ближайшая выше из доступных.
+    file("Other.esp", &[(0x0100_0801, Some(0x910))]);
+    let _ = std::fs::remove_file(d.join("My.esp"));
+    let mut s = Session::load(&d, &["Skyrim.esm".into(), "Other.esp".into()], ActiveSpec::New { name: "My.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+    s.edit(key(0, 0x920), &[set("FavorLevel", Val::Int(1))]).unwrap();
+    assert_eq!(ids(&s), [0x910, 0x920, 0x801, 0x930, 0x940, 0x950]);
+    s.save(&d.join("bak"), false).unwrap();
+    assert!(!String::from_utf8_lossy(&std::fs::read(d.join("My.esp")).unwrap()).contains("Other.esp"));
+
+    // Порядок держится и после записи, куда бы реплику ни ставили. Сами мы вниз никого не сдвигаем: поднимаются соседи.
+    for (from, to) in [(0, 2), (0, 4), (4, 0), (1, 3), (3, 1), (2, 3)] {
+        let _ = std::fs::remove_file(d.join("My.esp"));
+        let mut s = Session::load(&d, &["Skyrim.esm".into()], ActiveSpec::New { name: "My.esp".into(), light: false, version: 1.7 }, "english").unwrap();
+        let topic = key(0, 0x900);
+        let own = s.create_info(topic).unwrap();
+        let mut want = s.ordered_infos(topic);
+        let k = want.remove(from);
+        want.insert(to, k);
+        s.move_info(topic, k, to).unwrap();
+        assert_eq!(s.ordered_infos(topic), want);
+        s.save(&d.join("bak"), false).unwrap();
+        let mut s = load("My.esp");
+        assert_eq!(s.ordered_infos(topic), want, "{from} → {to}");
+        // Чужие переписаны только те, что поднялись.
+        let was = |k: Key| five.iter().position(|x| x.0 == key_id(k));
+        for r in s.active.records.keys().filter(|k| key_plugin(**k) == 0 && s.sig_of(**k) == Some(*b"INFO")) {
+            let i = want.iter().position(|x| x == r).unwrap();
+            assert!(i <= was(*r).unwrap(), "{from} → {to}: {r:X} сдвинута вниз");
+        }
+        // И второй раз, уже в сохранённом: своя — в середину, и обратно.
+        s.move_info(topic, own, 2).unwrap();
+        s.move_info(topic, own, 5).unwrap();
+        assert_eq!(s.ordered_infos(topic), want);
+    }
 }
 
 #[test]

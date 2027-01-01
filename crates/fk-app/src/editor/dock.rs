@@ -1,5 +1,6 @@
 //! Стыкуемые панели: каждую можно перетащить, поставить рядом с другой или вынести в отдельное окно.
 use super::*;
+use egui_dock::tab_viewer::OnCloseResponse;
 use egui_dock::{DockArea, DockState, NodeIndex, OverlayStyle, Style, TabViewer, Translations};
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +66,12 @@ pub struct Dock {
     focused: Option<Pane>,
     /// Последнее записанное расположение; `None` — на диск не пишем.
     saved: Option<String>,
+}
+
+/// Что закрыли последним: это можно вернуть.
+pub enum Closed {
+    Pane(Pane),
+    Script(String),
 }
 
 /// Отступ содержимого от края окна.
@@ -160,6 +167,10 @@ impl TabViewer for View<'_> {
     fn is_closeable(&self, p: &Pane) -> bool {
         *p != Pane::Table
     }
+    fn on_close(&mut self, p: &mut Pane) -> OnCloseResponse {
+        self.0.closed.push(Closed::Pane(*p));
+        OnCloseResponse::Close
+    }
     // Таблицы и формы прокручиваются сами.
     fn scroll_bars(&self, _: &Pane) -> [bool; 2] {
         [false, false]
@@ -186,6 +197,37 @@ impl Editor {
             self.apply_want();
         }
         self.go(Mode::World);
+    }
+    /// Следующая или предыдущая панель по кругу, в порядке их вкладок.
+    pub(super) fn cycle(&mut self, step: i64) {
+        let all: Vec<Pane> = self.dock.state.iter_all_tabs().map(|x| *x.1).collect();
+        let at = self.dock.focused.and_then(|p| all.iter().position(|x| *x == p)).or_else(|| all.iter().position(|x| *x == self.mode.into())).unwrap_or(0) as i64;
+        if let Some(p) = all.get((at + step).rem_euclid(all.len().max(1) as i64) as usize) { self.focus_pane(*p) }
+    }
+    fn focus_pane(&mut self, p: Pane) {
+        if let Some(m) = p.mode() { self.mode = m }
+        self.dock.want = Some(p);
+    }
+    /// Закрыть то, с чем работают: окно впереди, открытый скрипт, панель. Таблица остаётся всегда.
+    pub(super) fn close_tab(&mut self, ctx: &egui::Context) {
+        if crate::windows::shut(ctx) { return }
+        match self.dock.focused {
+            Some(Pane::Scripts) if self.code.current().is_some() => self.shut_script(),
+            Some(p) if p != Pane::Table => {
+                if let Some(t) = self.dock.state.find_tab(&p) { self.dock.state.remove_tab(t); }
+                self.closed.push(Closed::Pane(p));
+                self.go(Mode::Table);
+                self.save_layout();
+            }
+            _ => {}
+        }
+    }
+    pub(super) fn reopen(&mut self) {
+        match self.closed.pop() {
+            Some(Closed::Pane(p)) => self.focus_pane(p),
+            Some(Closed::Script(n)) => self.open_script(&n, None),
+            None => {}
+        }
     }
     pub fn show_pane(&mut self, p: Pane) {
         self.dock.want = Some(p);
@@ -251,12 +293,24 @@ impl Editor {
         }
     }
     pub(super) fn view_menu(&mut self, ui: &mut Ui) {
+        // Пункты зовут те же команды, что и клавиши.
+        let keys = self.bound();
+        let ctx = ui.ctx().clone();
+        let item = |ui: &mut Ui, t: &str, c: Cmd| if ui.add(egui::Button::new(t).shortcut_text(keys.text(c))).clicked() { super::keys::call(&ctx, c) };
+        item(ui, t!("Список команд…"), Cmd::Launch);
+        item(ui, t!("Найти запись и перейти…"), Cmd::Go);
+        ui.separator();
+        item(ui, t!("Крупнее"), Cmd::Bigger);
+        item(ui, t!("Мельче"), Cmd::Smaller);
+        item(ui, &tf!("Обычный размер (сейчас {}%)", (self.general.zoom * 100.0).round()), Cmd::Normal);
+        item(ui, t!("Во весь экран"), Cmd::FullScreen);
+        ui.separator();
         for p in PANES {
             let at = self.dock.state.find_tab(&p);
             let mut on = at.is_some();
             if ui.add_enabled(p != Pane::Table, egui::Checkbox::new(&mut on, p.title())).changed() {
                 match at {
-                    Some(t) => drop(self.dock.state.remove_tab(t)),
+                    Some(t) => { self.dock.state.remove_tab(t); self.closed.push(Closed::Pane(p)) }
                     None => self.dock.want = Some(p),
                 }
                 self.save_layout();

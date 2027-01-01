@@ -83,6 +83,8 @@ impl Editor {
         if self.work.saving.is_some() {
             return self.say(t!("Сохранение уже идёт"), false);
         }
+        self.flush_talk();
+        self.save_places();
         let scripts = match self.save_scripts() {
             Ok(t) => Scripts { text: t.map(|t| format!(" · {t}")).unwrap_or_default(), ok: true },
             Err(e) => Scripts { text: format!(" · {e}"), ok: false },

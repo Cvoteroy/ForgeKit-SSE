@@ -46,10 +46,12 @@ pub struct General {
     /// Цвета редактора скриптов: буквы и фон.
     pub ink: [u8; 3],
     pub paper: [u8; 3],
+    /// Размер всего окна.
+    pub zoom: f32,
 }
 impl Default for General {
     fn default() -> General {
-        General { unhide: true, follow: false, copy: 15, ink: [215; 3], paper: [10; 3] }
+        General { unhide: true, follow: false, copy: 15, ink: [215; 3], paper: [10; 3], zoom: 1.0 }
     }
 }
 impl General {
@@ -59,9 +61,10 @@ impl General {
     pub(super) fn load() -> General {
         let mut g: General = std::fs::read_to_string(General::file()).ok().and_then(|t| ron::from_str(&t).ok()).unwrap_or_default();
         g.copy = g.copy.clamp(5, 3600);
+        g.zoom = if g.zoom.is_finite() { g.zoom.clamp(0.5, 3.0) } else { 1.0 };
         g
     }
-    fn save(&self) -> std::io::Result<()> {
+    pub(super) fn save(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(env::config_dir())?;
         std::fs::write(General::file(), ron::to_string(self).unwrap())
     }

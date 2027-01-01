@@ -10,6 +10,8 @@ const HEALTH: i64 = 5;
 const LESSONS: i64 = 8;
 const SKILL_START: i64 = 15;
 pub const SKILLS: [&str; 18] = ["OneHanded", "TwoHanded", "Marksman", "Block", "Smithing", "HeavyArmor", "LightArmor", "Pickpocket", "Lockpicking", "Sneak", "Alchemy", "Speechcraft", "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration", "Enchanting"];
+/// С какого места в [`SKILLS`] идут пять школ магии: изменение, колдовство, разрушение, иллюзия, восстановление.
+pub const SCHOOLS: usize = 12;
 
 /// Цена эффекта. Величина меньше единицы считается за единицу, нулевая длительность — за десять секунд.
 pub fn effect(base: f64, magnitude: f64, duration: f64) -> f64 {
@@ -83,6 +85,14 @@ impl Rec {
         if let Some(Val::Form(f)) = find(&self.nodes, p)?.val() { Rec::new(s, s.global(self.plugin, *f)?) } else { None }
     }
 }
+/// Навыки на этом уровне: основа, прибавка расы и уроки по весам класса.
+fn lessons(class: &Rec, race: &Rec, level: i64) -> [i64; 18] {
+    let boosts: Vec<(i64, i64)> = find(&race.nodes, "DATA.SkillBoosts").map_or(vec![], |n| n.children.iter().map(|c| (num(&c.children, "Skill") as i64, num(&c.children, "Boost") as i64)).collect());
+    // Навыки идут подряд с шестого номера.
+    let base: [i64; 18] = std::array::from_fn(|i| SKILL_START + boosts.iter().filter(|b| b.0 == i as i64 + 6).map(|b| b.1).sum::<i64>());
+    let up = share((level - 1) * LESSONS, &SKILLS.map(|n| class.int(&format!("Data.{n}"))), &base.map(|b| 100 - b));
+    std::array::from_fn(|i| (base[i] + up[i]).clamp(0, 100))
+}
 fn num(n: &[Node], p: &str) -> f64 {
     match find(n, p).and_then(|n| n.val()) { Some(Val::Int(i)) => *i as f64, Some(Val::F32(f)) => *f as f64, _ => 0.0 }
 }
@@ -90,15 +100,35 @@ fn num(n: &[Node], p: &str) -> f64 {
 impl Session {
     /// Цена всех эффектов записи: каждая округлена вниз.
     pub fn magic_cost(&self, k: Key) -> i64 {
-        let Some(r) = Rec::new(self, k) else { return 0 };
+        self.priced(k).into_iter().map(|e| e.0.floor() as i64).sum()
+    }
+    /// Какая по счёту школа магии у заклинания: её задаёт самый дорогой эффект. У сил и криков школы нет, даже если эффект её называет.
+    pub fn school(&self, k: Key) -> Option<usize> {
+        if matches!(Rec::new(self, k)?.int("Data.Type"), 2 | 3 | 11) { return None }
+        let top = self.priced(k).into_iter().reduce(|a, b| if b.0 > a.0 { b } else { a })?.1;
+        usize::try_from(top - SCHOOLS as i64 - 6).ok().filter(|i| *i < 5)
+    }
+    /// Цена каждого эффекта и его навык.
+    fn priced(&self, k: Key) -> Vec<(f64, i64)> {
+        let Some(r) = Rec::new(self, k) else { return vec![] };
         let stream = matches!(&self.sig_of(k).unwrap_or_default(), b"SPEL" | b"SCRL" | b"ENCH") && r.int("Data.CastType") == 2;
         find(&r.nodes, "Effects").into_iter().flat_map(|n| &n.children).filter_map(|c| {
             let Some(Val::Form(f)) = find(&c.children, "Effect")?.val() else { return None };
             let m = Rec::new(self, self.global(r.plugin, *f)?)?;
             // Непрерывное применение: цена за секунду, длительность не участвует.
             let time = if stream { 0.0 } else { num(&c.children, "Data.Duration") };
-            Some(effect(m.num("Data.BaseCost"), num(&c.children, "Data.Magnitude"), time).floor() as i64)
-        }).sum()
+            Some((effect(m.num("Data.BaseCost"), num(&c.children, "Data.Magnitude"), time), m.int("Data.Skill")))
+        }).collect()
+    }
+    /// Навыки NPC, когда у игрока этот уровень. Движок берёт записанные, а без авторасчёта прибавляет к ним смещения.
+    /// **[П]** Кто растёт с игроком, у того записанное посчитано для наименьшего уровня: его навыки раздаются заново по той же формуле.
+    pub fn npc_skills(&self, k: Key, player: i64) -> Option<[i64; 18]> {
+        let r = Rec::new(self, k)?;
+        let (auto, grows) = (r.int("Config.Flags") & 16 != 0, r.int("Config.Flags") & 128 != 0);
+        if let (true, Some(c), Some(q)) = (auto && grows, r.form(self, "Class"), r.form(self, "Race")) {
+            return Some(lessons(&c, &q, self.levels_of(k, player, 0).0.max(1)));
+        }
+        Some(SKILLS.map(|n| r.int(&format!("Stats.Skills.{n}")) + if auto { 0 } else { r.int(&format!("Stats.Offsets.{n}")) }))
     }
     /// Что в записи считается само и чему оно должно равняться. Пусто — авторасчёт выключен или его здесь не бывает.
     pub fn auto(&self, k: Key) -> Vec<Sum> {
@@ -128,11 +158,7 @@ impl Session {
             let want = race.int(&format!("DATA.Starting{n}")) + r.int(&format!("Config.{n}Offset")) + up[i] + if i == 0 { (level - 1) * HEALTH } else { 0 };
             Sum { title: r.title(&format!("Stats.{n}")), path: format!("Stats.{n}"), have: r.int(&format!("Stats.{n}")), want: want.clamp(0, u16::MAX as i64) }
         }).collect();
-        let boosts: Vec<(i64, i64)> = find(&race.nodes, "DATA.SkillBoosts").map_or(vec![], |n| n.children.iter().map(|c| (num(&c.children, "Skill") as i64, num(&c.children, "Boost") as i64)).collect());
-        // Навыки идут подряд с шестого номера.
-        let base: [i64; 18] = std::array::from_fn(|i| SKILL_START + boosts.iter().filter(|b| b.0 == i as i64 + 6).map(|b| b.1).sum::<i64>());
-        let up = share((level - 1) * LESSONS, &SKILLS.map(|n| class.int(&format!("Data.{n}"))), &base.map(|b| 100 - b));
-        v.extend(SKILLS.iter().enumerate().map(|(i, n)| Sum { title: r.title(&format!("Stats.Skills.{n}")), path: format!("Stats.Skills.{n}"), have: r.int(&format!("Stats.Skills.{n}")), want: (base[i] + up[i]).clamp(0, 100) }));
+        v.extend(SKILLS.iter().zip(lessons(&class, &race, level)).map(|(n, want)| Sum { title: r.title(&format!("Stats.Skills.{n}")), path: format!("Stats.Skills.{n}"), have: r.int(&format!("Stats.Skills.{n}")), want }));
         Some(v)
     }
     /// Записать посчитанное в эти записи одной отменой. Что совпадает, не трогается. Возвращает, сколько записей изменилось.

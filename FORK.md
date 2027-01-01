@@ -2,7 +2,7 @@
 
 ## English
 
-This fork adds the following features to upstream `main` at `fa61d97`.
+This fork adds the following features to upstream `main` at `1136136`.
 
 | Feature | Where to find it | Implementation commit |
 | --- | --- | --- |
@@ -66,9 +66,15 @@ The warning count on the right shows how many members differ from the most commo
 | Increase the count | Copy fields and scripts from the lowest-numbered member into new aliases with their own IDs. Resizing also renumbers names from `00`. |
 | Decrease the count | Review the highest-numbered members proposed for removal. ForgeKit blocks deletion if it finds references to them. |
 
+#### Groups in the Story graph
+
+Each member is a separate role. Moving or removing a wait node leaves the numbered alias in its group. Renaming the group keeps existing script properties bound to the same alias IDs.
+
+When you grow a group, check the lowest-numbered member first. If `Slot00` has a wait script, each new member gets its own wait node too. Undo the resize to remove those copies.
+
 ## Русский
 
-Возможности форка по сравнению с веткой `main` исходного проекта на коммите `fa61d97`.
+Возможности форка по сравнению с веткой `main` исходного проекта на коммите `1136136`.
 
 | Возможность | Где найти | Коммит реализации |
 | --- | --- | --- |
@@ -131,3 +137,9 @@ The warning count on the right shows how many members differ from the most commo
 | **«Упорядочить»** | Нумерация в именах пойдёт подряд с `00`, без изменения AliasID. |
 | Увеличить количество | Новые алиасы получат собственные AliasID, а поля и скрипты скопируются от участника с наименьшим номером. При изменении размера группы имена также нумеруются заново с `00`. |
 | Уменьшить количество | Перед подтверждением редактор покажет, какие алиасы с наибольшими номерами будут удалены. Если на них найдутся ссылки, редактор заблокирует удаление. |
+
+#### Группы на вкладке «Сюжет»
+
+Каждый участник группы выступает в графе как отдельная роль. При переносе или удалении узла «Ждать» алиас остаётся в группе. При переименовании группы существующие свойства скрипта сохраняют привязку к тем же AliasID.
+
+Перед увеличением группы проверьте участника с наименьшим номером. Если у `Slot00` есть скрипт ожидания, каждый новый участник получит и свой узел «Ждать». Отмена изменения размера уберёт эти копии.

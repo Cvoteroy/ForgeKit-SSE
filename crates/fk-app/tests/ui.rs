@@ -284,6 +284,8 @@ fn quest_window_builds_a_quest_with_dialog_code_and_scene() {
     steps(&mut h, 3);
     let q = ed(&mut h).s.resolve("UiQuest").unwrap();
     assert_eq!(ed(&mut h).qw.key, Some(q));
+    // Новый квест открывается схемой, прежние вкладки рядом.
+    click(&mut h, "Стадии");
     click(&mut h, "+ Стадия");
     click(&mut h, "+ Код");
     let e = ed(&mut h);
@@ -291,6 +293,16 @@ fn quest_window_builds_a_quest_with_dialog_code_and_scene() {
     let name = e.s.fragments(q).unwrap()[0].script.clone();
     let d = &mut e.code.docs[0];
     d.text = fk_core::fragments::set_code(&d.text, "Fragment_0", "SetStage(\"x\")").unwrap().replace("\r\n", "\n");
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    steps(&mut h, 3);
+    // Клавиши в коде стадии относятся к коду, а не к записи таблицы.
+    let (n, was) = (ed(&mut h).s.active.records.len(), ed(&mut h).code.docs[0].text.clone());
+    h.get_by_label("Код Papyrus").focus();
+    steps(&mut h, 2);
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::D);
+    steps(&mut h, 3);
+    assert_eq!((ed(&mut h).s.active.records.len(), ed(&mut h).code.docs[0].text.matches("SetStage(\"x\")").count()), (n, 2));
+    ed(&mut h).code.docs[0].text = was;
     std::thread::sleep(std::time::Duration::from_millis(450));
     steps(&mut h, 3);
     // Ошибка видна прямо под кодом стадии.
@@ -1723,6 +1735,53 @@ fn a_chest_shows_what_drops_from_it() {
         for (n, t) in ["Пример: AlphaSword ×2", "Пример: BetaSword ×2", "Пример: ничего"].iter().enumerate() { seen[n] |= h.query_by_label(t).is_some(); }
     }
     assert_eq!(seen, [true; 3]);
+}
+
+/// Настройку движка можно найти, даже если записи для неё ещё нет: в таблице её не видно.
+#[test]
+fn engine_settings_are_found_when_creating_one() {
+    use eframe::egui::{Event, Key as K, Modifiers};
+    let (_t, mut h) = harness();
+    let have = ed(&mut h).s.create(*b"GMST", "fJumpHeightMin").unwrap();
+    ed(&mut h).open(have);
+    steps(&mut h, 3);
+    let ask = |h: &mut Harness<'static, fk_app::App>, t: &str| {
+        h.key_press_modifiers(Modifiers::COMMAND, K::N);
+        steps(h, 3);
+        h.event(Event::Text(t.into()));
+        steps(h, 3);
+    };
+    ask(&mut h, "LootWeight");
+    assert!(h.query_by_label_contains("Настройки движка: 1.").is_some());
+    h.get_by_label_contains("fSpecialLootWeighting").click();
+    steps(&mut h, 3);
+    click(&mut h, "Создать");
+    let k = ed(&mut h).s.resolve("fSpecialLootWeighting").unwrap();
+    assert_eq!((ed(&mut h).current, ed(&mut h).s.f32_at(k, "Value")), (Some(k), Some(4.0)));
+    // Запись уже есть — открывается она.
+    ask(&mut h, "JumpHeightMin");
+    h.get_by_label("fJumpHeightMin 64").click();
+    steps(&mut h, 3);
+    assert!(ed(&mut h).current == Some(have) && h.query_by_label("Создать").is_none());
+    ask(&mut h, "fNobodyKnowsThis");
+    assert!(h.query_by_label("Движок настройки с таким именем не знает").is_some());
+}
+
+#[test]
+fn spell_lists_ask_for_a_skill() {
+    let (_t, mut h) = harness();
+    let int = |p: &str, v: i64| EOp::Set(p.into(), EVal::Val(Val::Int(v)));
+    let s = &mut ed(&mut h).s;
+    let (spells, loot) = (s.create(*b"LVSP", "UiSpells").unwrap(), s.create(*b"LVLI", "UiSpecial").unwrap());
+    s.edit(loot, &[int("Flags", 8)]).unwrap();
+    ed(&mut h).open(spells);
+    steps(&mut h, 3);
+    click(&mut h, "Что выпадет");
+    steps(&mut h, 10);
+    assert!(h.query_by_label("Уровень игрока").is_none() && h.query_all_by_label("Навык магии у NPC").count() > 0);
+    ed(&mut h).open(loot);
+    steps(&mut h, 10);
+    assert!(h.query_all_by_label("Уровень игрока").count() > 0 && h.query_by_label_contains("Особая добыча: уровень игра берёт случайный").is_some());
 }
 
 #[test]
@@ -3255,4 +3314,190 @@ fn alias_group_created_and_deleted_in_tree() {
     assert!(ed(&mut h).s.aliases(q).is_empty());
     ed(&mut h).s.undo().unwrap();
     assert_eq!(ed(&mut h).s.aliases(q)[0].1, "Guard00");
+}
+
+/// NPC, который в игре один: других квест в роли не берёт.
+fn person(s: &mut Session, name: &str) -> Key {
+    let k = s.create(*b"NPC_", name).unwrap();
+    let f = s.int_at(k, "Config.Flags").unwrap();
+    s.edit(k, &[EOp::Set("Config.Flags".into(), EVal::Val(Val::Int(f | 0x20)))]).unwrap();
+    k
+}
+/// Выбрать запись в общем окне выбора.
+fn take(h: &mut Harness<'static, fk_app::App>, name: &str) {
+    steps(h, 2);
+    h.event(eframe::egui::Event::Text(name.into()));
+    steps(h, 2);
+    h.key_press(eframe::egui::Key::Enter);
+    steps(h, 3);
+}
+/// Квест «принеси» целиком через окно: заготовка, правка разговора, узел от верёвочки, прогон, отмена и сохранение.
+#[test]
+fn story_tab_builds_a_quest_from_a_template() {
+    use eframe::egui::{Event, Key as K, Modifiers};
+    use fk_core::plot::{Kind, Spot};
+    let (t, mut h) = harness();
+    let src = t.path().join("Source/Scripts");
+    std::fs::create_dir_all(&src).unwrap();
+    for (n, x) in [
+        ("Form", "ScriptName Form Hidden\n"), ("Quest", "ScriptName Quest extends Form Hidden\nBool Function SetStage(Int a) native\nFunction CompleteAllObjectives() native\nFunction SetObjectiveDisplayed(Int a, Bool b = true, Bool c = false) native\nFunction SetObjectiveCompleted(Int a, Bool b = true) native\n"),
+        ("Alias", "ScriptName Alias Hidden\nQuest Function GetOwningQuest() native\n"), ("ReferenceAlias", "ScriptName ReferenceAlias extends Alias Hidden\nObjectReference Function GetReference() native\n"), ("LocationAlias", "ScriptName LocationAlias extends Alias Hidden\n"),
+        ("TopicInfo", "ScriptName TopicInfo extends Form Hidden\nQuest Function GetOwningQuest() native\n"), ("ObjectReference", "ScriptName ObjectReference extends Form Hidden\nFunction AddItem(Form a, Int b = 1, Bool c = false) native\nFunction RemoveItem(Form a, Int b = 1, Bool c = false, ObjectReference d = None) native\n"),
+        ("Actor", "ScriptName Actor extends ObjectReference Hidden\n"), ("Game", "ScriptName Game Hidden\nActor Function GetPlayer() global native\n"),
+    ] { std::fs::write(src.join(format!("{n}.psc")), x).unwrap(); }
+    steps(&mut h, 2);
+    let (smith, chest) = { let s = &mut ed(&mut h).s; let v = (person(s, "SmithNpc"), person(s, "ThiefNpc")); s.edit(v.0, &[EOp::Set("Name".into(), EVal::Val(Val::Str("Кузнец".into())))]).unwrap(); v };
+    let sword = ed(&mut h).s.resolve("AlphaSword").unwrap();
+    click(&mut h, "Скрипты");
+    click(&mut h, "Обновить");
+    settle(&mut h);
+    click(&mut h, "Квест");
+    click(&mut h, "Заготовка…");
+    // Запись выбирают в общем окне выбора.
+    for (what, name) in [("Кто даёт задание", "SmithNpc"), ("Что принести", "AlphaSword"), ("Где лежит", "ThiefNpc")] {
+        h.query_all_by_label(what).last().unwrap().click();
+        steps(&mut h, 2);
+        h.event(Event::Text(name.into()));
+        steps(&mut h, 2);
+        h.key_press(K::Enter);
+        steps(&mut h, 3);
+    }
+    click(&mut h, "Создать квест");
+    assert!(!failed(&mut h), "{:?}", ed(&mut h).msg.as_ref().map(|m| &m.0));
+    let q = ed(&mut h).s.resolve("MyQuest01").unwrap();
+    assert_eq!(ed(&mut h).qw.key, Some(q));
+    let look = |h: &mut Harness<'static, fk_app::App>| { let t = std::time::Instant::now(); loop { steps(h, 2); let d = ed(h).drawing(q); if ed(h).plot_ready() { if let Some(d) = d { return d } } assert!(t.elapsed().as_secs() < 20, "схема не построилась"); std::thread::sleep(std::time::Duration::from_millis(5)); } };
+    let d = look(&mut h);
+    assert!(d.troubles.is_empty(), "{:?}", d.troubles);
+    let count = |d: &fk_app::plot::Drawing, k: Kind| d.plot.nodes.iter().filter(|n| n.kind() == k).count();
+    assert_eq!([Kind::Talk, Kind::Wait, Kind::Step, Kind::End].map(|k| count(&d, k)), [2, 1, 2, 1]);
+    let _ = (smith, chest, sword);
+    // Разговор: слова меняются, запись остаётся.
+    look(&mut h);
+    h.query_all_by_label("Узел: Кузнец").next().or_else(|| h.query_all_by_label("Узел: SmithNpc").next()).expect("узел разговора").click();
+    steps(&mut h, 3);
+    let Some(Spot::Talk(root)) = ed(&mut h).qw.plot.sel.clone() else { panic!("{:?}", ed(&mut h).qw.plot.sel) };
+    let before = ed(&mut h).s.talk_infos(root);
+    {
+        let t = ed(&mut h).qw.plot.talk.as_mut().unwrap();
+        assert!(t.text.contains("согласен"), "{}", t.text);
+        t.text = t.text.replace("Возьмёшься?", "Поможешь мне?").replace("  → конец", "  → подумает  → конец");
+        t.focus = true;
+    }
+    steps(&mut h, 2);
+    h.key_press_modifiers(Modifiers::COMMAND, K::Enter);
+    steps(&mut h, 3);
+    assert!(!failed(&mut h), "{:?}", ed(&mut h).msg.as_ref().map(|m| &m.0));
+    assert_eq!(ed(&mut h).s.talk_infos(root), before);
+    assert!(before.iter().any(|(_, i)| ed(&mut h).s.lines(*i)[0].text.ends_with("Поможешь мне?")));
+    // Имя, которого не было, стало стадией, и лист показывает его же.
+    let d = look(&mut h);
+    let new = d.plot.nodes.iter().find(|n| n.title == "подумает").expect("новая стадия").spot().clone();
+    assert!(ed(&mut h).qw.plot.talk.as_ref().unwrap().text.contains("→ подумает"));
+    assert!(d.troubles.iter().any(|t| t.spot == new));
+    // Ошибка в листе ничего не портит и ждёт исправления.
+    let step = ed(&mut h).s.position();
+    ed(&mut h).qw.plot.talk.as_mut().unwrap().text += "\n    > Ещё\n        Никто: Эй";
+    steps(&mut h, 2);
+    assert!(h.query_all_by_label_contains("говорящего «Никто» нет").count() > 0);
+    click(&mut h, "Записать");
+    assert!(failed(&mut h) && ed(&mut h).s.position() == step);
+    let t0 = ed(&mut h).qw.plot.talk.as_mut().unwrap();
+    t0.text = t0.text.replace("\n    > Ещё\n        Никто: Эй", "");
+    // Узел, который вырос из верёвочки, отменяется вместе с ней.
+    ed(&mut h).add_node(q, fk_core::plot::New::End(false), eframe::egui::pos2(900.0, 300.0), Some((new.clone(), None, 0)));
+    let d = look(&mut h);
+    assert_eq!(count(&d, Kind::End), 2);
+    assert!(d.troubles.iter().all(|t| t.spot != new), "{:?}", d.troubles);
+    h.key_press_modifiers(Modifiers::COMMAND, K::Z);
+    steps(&mut h, 3);
+    assert_eq!(count(&look(&mut h), Kind::End), 1);
+    // Прогон до награды.
+    look(&mut h);
+    click(&mut h, "Прогон");
+    for x in ["Возьмусь", "Игрок взял", "Всё сделано"] {
+        let b = h.query_all_by_label_contains(x).next().unwrap_or_else(|| panic!("нет «{x}»"));
+        b.click();
+        steps(&mut h, 2);
+    }
+    assert!(h.query_all_by_label("Квест пройден").count() == 1);
+    click(&mut h, "Закончить");
+    // Сохранение: скрипты собраны, расположение лежит рядом с исходниками.
+    ed(&mut h).save(false);
+    settle(&mut h);
+    assert!(!failed(&mut h), "{:?}", ed(&mut h).msg.as_ref().map(|m| &m.0));
+    let made: Vec<String> = std::fs::read_dir(t.path().join("Scripts")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert!(made.iter().any(|n| n.starts_with("QF_MyQuest01")) && made.iter().filter(|n| n.starts_with("TIF_")).count() == 3, "{made:?}");
+    let places = std::fs::read_to_string(src.join("Ui.esp.plot.txt")).unwrap();
+    assert!(places.contains("согласен") && places.contains("подумает"), "{places}");
+}
+
+/// Квест с нуля одними людьми, предметами и местами. Слова «алиас» на вкладке «Сюжет» нет нигде.
+#[test]
+fn a_quest_from_scratch_never_mentions_aliases() {
+    use fk_core::plot::{Cause, New, Spot};
+    let (_t, mut h) = harness();
+    steps(&mut h, 2);
+    { let s = &mut ed(&mut h).s; person(s, "SmithNpc"); person(s, "ThiefNpc"); s.create(*b"NPC_", "AnyGuard").unwrap(); }
+    click(&mut h, "Квест");
+    let quest = |h: &mut Harness<'static, fk_app::App>, n: &str| {
+        click(h, "+ Квест");
+        h.event(eframe::egui::Event::Text(n.into()));
+        steps(h, 1);
+        h.key_press(eframe::egui::Key::Enter);
+        steps(h, 3);
+        ed(h).s.resolve(n).unwrap()
+    };
+    let ready = |h: &mut Harness<'static, fk_app::App>, q: Key| { let t = std::time::Instant::now(); loop { steps(h, 2); let d = ed(h).drawing(q); if ed(h).plot_ready() { if let Some(d) = d { return d } } assert!(t.elapsed().as_secs() < 20); std::thread::sleep(std::time::Duration::from_millis(5)); } };
+    let clean = |h: &mut Harness<'static, fk_app::App>, at: &str| {
+        // Вкладка «Алиасы» рядом осталась: она для тех, кому нужны тонкости.
+assert_eq!(h.query_all_by_label_contains("лиас").count(), h.query_all_by_label("Алиасы").count(), "{at}: на вкладке всплыл алиас");
+    };
+    let q = quest(&mut h, "ScratchQuest");
+    let at = |x: f32| eframe::egui::pos2(x, 0.0);
+    ed(&mut h).add_node(q, New::Talk, at(300.0), Some((Spot::Start, None, 0)));
+    ready(&mut h, q);
+    clean(&mut h, "разговор");
+    click(&mut h, "Персонаж…");
+    take(&mut h, "SmithNpc");
+    let talk = ed(&mut h).qw.plot.sel.clone().unwrap();
+    ed(&mut h).add_node(q, New::Step, at(600.0), Some((talk, None, 0)));
+    let step = ed(&mut h).qw.plot.sel.clone().unwrap();
+    ed(&mut h).add_node(q, New::Wait(Cause::Taken), at(900.0), Some((step.clone(), None, 0)));
+    ready(&mut h, q);
+    clean(&mut h, "ожидание");
+    assert!(h.query_all_by_label("не выбрано").count() > 0);
+    // Предмет — и сразу вопрос, где он лежит.
+    click(&mut h, "Предмет…");
+    take(&mut h, "AlphaSword");
+    assert!(h.query_all_by_label_contains("Где лежит «").count() == 1);
+    click(&mut h, "У персонажа…");
+    take(&mut h, "ThiefNpc");
+    assert!(!failed(&mut h), "{:?}", ed(&mut h).msg.as_ref().map(|m| &m.0));
+    let d = ready(&mut h, q);
+    let Some(Spot::Wait(a, _)) = ed(&mut h).qw.plot.sel.clone() else { panic!() };
+    assert!(d.plot.wires.iter().any(|w| w.from == step && matches!(w.to, Spot::Wait(b, _) if b == a)), "{:?}", d.plot.wires);
+    assert_eq!(ed(&mut h).s.roles(q).into_iter().map(|r| r.1).collect::<Vec<_>>(), ["ThiefNpc", "AlphaSword"]);
+    clean(&mut h, "предмет выбран");
+    // Другой NPC: обычного стражника программа не берёт и говорит об этом словами.
+    click(&mut h, "Другое");
+    click(&mut h, "Персонаж…");
+    take(&mut h, "AnyGuard");
+    assert!(failed(&mut h) && ed(&mut h).msg.as_ref().unwrap().0.contains("может быть много"), "{:?}", ed(&mut h).msg.as_ref().map(|m| &m.0));
+    // Цель: маркер встал сам и виден рядом.
+    ed(&mut h).qw.plot.sel = Some(step.clone());
+    ready(&mut h, q);
+    click(&mut h, "Новая цель");
+    h.event(eframe::egui::Event::Text("Вернуть меч".into()));
+    steps(&mut h, 1);
+    h.key_press(eframe::egui::Key::Enter);
+    ready(&mut h, q);
+    assert!(h.query_all_by_label("Маркер: AlphaSword").count() == 1);
+    clean(&mut h, "шаг");
+    // Имя стадии, ещё не записанное в файл, переживает создание другого квеста.
+    let Spot::Stage(n) = step else { panic!() };
+    ed(&mut h).name_for_view(q, &[(n, "взял дело".into())]);
+    quest(&mut h, "NextQuest");
+    ed(&mut h).open_quest(q);
+    assert!(ready(&mut h, q).plot.nodes.iter().any(|x| x.title == "взял дело"));
 }

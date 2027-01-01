@@ -250,3 +250,169 @@ fn body_tone_follows_the_face() {
     s.undo();
     assert!(s.tone(a).unwrap().have.is_none() && s.revision > was, "отмена одна");
 }
+
+/// «Особая добыча»: уровень случайный. Доли посчитаны по формуле движка отдельно, простым перебором случайных чисел.
+#[test]
+fn special_loot_reaches_above_the_level() {
+    let (_t, mut s) = new();
+    let v: Vec<Key> = ["Iron", "Steel", "Glass", "Ebony"].iter().map(|n| s.create(*b"WEAP", n).unwrap()).collect();
+    let rows: Vec<(i64, Key, i64)> = [1, 20, 30, 40].into_iter().zip(&v).map(|(l, k)| (l, *k, 1)).collect();
+    let list_ = list(&mut s, "Special", 0, 8, &rows);
+    // Границы, степень и ступени → доля каждой ступени.
+    let by_hand = |low: f64, high: f64| {
+        let n = 200_000;
+        let mut got = [0.0; 4];
+        for i in 0..n {
+            let level = (((i as f64 + 0.5) / n as f64).powi(4) * (high - low) + low) as i64;
+            if let Some(j) = (0..4).rev().find(|j| [1, 20, 30, 40][*j] <= level) { got[j] += 1.0 / n as f64 }
+        }
+        got
+    };
+    let check = |s: &Session, level: i64, low: f64, high: f64| {
+        let l = &s.loot(list_, level, 1).0[0];
+        for (k, want) in v.iter().zip(by_hand(low, high)) { close(odds(l, *k), (want, want), 1e-3) }
+        assert_eq!(l.nothing, 0.0);
+    };
+    // Без записей действуют значения движка: 0,5 и 0,5, сверху 1 и 1,5.
+    check(&s, 20, 20.0, 50.0);
+    // С теми же настройками, что в файлах игры.
+    for (n, x) in [("fSpecialLootMinPCLevelMult", 0.6), ("fSpecialLootMinZoneLevelMult", 0.4), ("fspeciallootmaxzonelevelmult", 1.0)] {
+        let k = s.create(*b"GMST", n).unwrap();
+        s.edit(k, &[EOp::Set("Value".into(), EVal::Val(Val::F32(x)))]).unwrap();
+    }
+    check(&s, 20, 20.0, 40.0);
+    check(&s, 29, 29.0, 58.0);
+    close(thrown(&s, list_, 20, v[2]), odds(&s.loot(list_, 20, 1).0[0], v[2]), 0.03);
+    // «Со всех уровней»: уровень места урезан до верхней строки, выбирается любая строка не выше выпавшего.
+    let low = list(&mut s, "Low", 0, 8 | 1, &rows[..2]);
+    let l = &s.loot(low, 50, 1).0[0];
+    close(odds(l, v[0]), (0.5, 0.5), 1e-9);
+    // Вложенный список бросает свой уровень сам.
+    let nest = list(&mut s, "Nest", 50, 0, &[(1, list_, 2)]);
+    let (a, b) = (s.loot(nest, 20, 1).0.remove(0), s.loot(list_, 20, 1).0.remove(0));
+    close(odds(&a, v[2]), (odds(&b, v[2]).0 / 2.0, odds(&b, v[2]).0), 1e-9);
+}
+
+#[test]
+fn flags_give_way_as_in_the_engine() {
+    let (_t, mut s) = new();
+    let [a, b] = ["A", "B"].map(|n| s.create(*b"MISC", n).unwrap());
+    // Строку с уровнем 0 игра не берёт никогда, «использовать все» выдаёт и её.
+    let zero = list(&mut s, "Zero", 0, 1, &[(0, a, 1), (1, b, 1)]);
+    let whole = list(&mut s, "Whole", 0, 4, &[(0, a, 1), (1, b, 1)]);
+    assert_eq!((odds(&s.loot(zero, 9, 1).0[0], a).0, odds(&s.loot(zero, 9, 1).0[0], b).0, odds(&s.loot(whole, 9, 1).0[0], a).0), (0.0, 1.0, 1.0));
+    // «Для каждого предмета» важнее, чем «использовать все»: бросок даёт одну запись.
+    let both = list(&mut s, "Both", 0, 1 | 2 | 4, &[(1, a, 1), (1, b, 1)]);
+    close(odds(&s.loot(both, 9, 1).0[0], a), (0.5, 0.5), 1e-9);
+    // Порядок строк в файле не важен: игра расставляет их по уровню сама.
+    let mixed = list(&mut s, "Mixed", 0, 0, &[(20, b, 1), (1, a, 1)]);
+    assert_eq!(odds(&s.loot(mixed, 9, 1).0[0], a).0, 1.0);
+}
+
+/// Списки заклинаний NPC: решает навык в школе, а не уровень.
+#[test]
+fn spells_follow_the_skill_of_the_school() {
+    let (_t, mut s) = new();
+    let num = |p: &str, v: f32| EOp::Set(p.into(), EVal::Val(Val::F32(v)));
+    let spell = |s: &mut Session, name: &str, kind: i64, effects: &[(i64, f32)]| {
+        let k = s.create(*b"SPEL", name).unwrap();
+        s.edit(k, &[int("Data.Type", kind)]).unwrap();
+        for (i, (skill, cost)) in effects.iter().enumerate() {
+            let m = s.create(*b"MGEF", &format!("{name}Effect{i}")).unwrap();
+            s.edit(m, &[int("Data.Skill", *skill), num("Data.BaseCost", *cost)]).unwrap();
+            s.edit(k, &[EOp::Add("Effects".into()), form(&format!("Effects[{i}].Effect"), m), num(&format!("Effects[{i}].Data.Magnitude"), 10.0)]).unwrap();
+        }
+        k
+    };
+    const FIRE: i64 = 20;
+    const HEAL: i64 = 22;
+    let flames = spell(&mut s, "Flames", 0, &[(FIRE, 1.0)]);
+    // Школу задаёт самый дорогой эффект.
+    let bolt = spell(&mut s, "Bolt", 0, &[(HEAL, 1.0), (FIRE, 5.0)]);
+    let ball = spell(&mut s, "Ball", 0, &[(FIRE, 9.0)]);
+    let heal = spell(&mut s, "Heal", 0, &[(HEAL, 2.0)]);
+    let power = spell(&mut s, "Power", 2, &[(FIRE, 2.0)]);
+    assert_eq!([flames, bolt, heal, power].map(|k| s.school(k)), [Some(2), Some(2), Some(4), None]);
+    let charms = |s: &mut Session, name: &str, none: i64, flags: i64, rows: &[(i64, Key)]| {
+        let k = s.create(*b"LVSP", name).unwrap();
+        s.edit(k, &[int("ChanceNone", none), int("Flags", flags)]).unwrap();
+        for (i, (l, x)) in rows.iter().enumerate() {
+            let e = format!("Entries[{i}].Entry");
+            s.edit(k, &[EOp::Add("Entries".into()), int(&format!("{e}.Level"), *l), form(&format!("{e}.Spell"), *x), int(&format!("{e}.Count"), 1)]).unwrap();
+        }
+        k
+    };
+    let steps = charms(&mut s, "Steps", 0, 0, &[(1, flames), (20, bolt), (50, ball)]);
+    let mage = s.create(*b"NPC_", "Mage").unwrap();
+    s.edit(mage, &[EOp::Add("Spells".into()), form("Spells[0]", steps), int("Stats.Skills.Destruction", 30), int("Stats.Offsets.Destruction", 25), int("Config.Flags", 16)]).unwrap();
+    let knows = |s: &Session, k: Key, level: i64| -> Vec<(Key, f64)> {
+        let (v, notes) = s.loot(k, level, 1);
+        assert!(notes.is_empty(), "{notes:?}");
+        let l = v.iter().find(|l| l.title == "Заклинания").unwrap();
+        assert!(l.sample.iter().all(|x| l.shares.iter().any(|y| y.key == x.0)));
+        l.shares.iter().map(|x| (x.key, x.chance)).collect()
+    };
+    // Навык 30 при любом уровне игрока.
+    assert_eq!((knows(&s, mage, 1), knows(&s, mage, 90)), (vec![(bolt, 1.0)], vec![(bolt, 1.0)]));
+    // Без авторасчёта к навыку прибавляется смещение.
+    s.edit(mage, &[int("Config.Flags", 0)]).unwrap();
+    assert_eq!(knows(&s, mage, 1), [(ball, 1.0)]);
+    // Кто растёт с игроком, у того растут и навыки: 15 + 8 очков за уровень, все в разрушение.
+    let (class, race) = (s.create(*b"CLAS", "MageClass").unwrap(), s.create(*b"RACE", "MageRace").unwrap());
+    s.edit(class, &[int("Data.Destruction", 1)]).unwrap();
+    s.edit(mage, &[int("Config.Flags", 16 | 128), EOp::Set("Config.Level".into(), EVal::Val(Val::Div(1.0))), form("Class", class), form("Race", race)]).unwrap();
+    assert_eq!([1, 2, 6].map(|l| knows(&s, mage, l)[0].0), [flames, bolt, ball]);
+    // Отдельно открытый список считает число навыком.
+    assert_eq!([19, 20].map(|l| s.loot(steps, l, 1).0[0].shares[0].key), [flames, bolt]);
+
+    // В смешанном списке игра останавливается на первой строке чужой школы.
+    let mixed = charms(&mut s, "Mixed", 0, 1, &[(1, flames), (1, bolt), (1, heal)]);
+    let l = s.loot(mixed, 50, 1).0.remove(0);
+    close(odds(&l, flames), (0.5, 0.5), 1e-9);
+    assert_eq!((odds(&l, heal).0, l.nothing), (0.0, 0.0));
+    // «Использовать все» выдаёт всё, даже силу, и не смотрит ни на школу, ни на шанс пустоты. Вложенный список остаётся списком.
+    let half = charms(&mut s, "Half", 50, 1, &[(1, ball), (1, flames)]);
+    let all = charms(&mut s, "All", 100, 4, &[(1, bolt), (90, heal), (1, power), (1, half)]);
+    let l = s.loot(all, 5, 1).0.remove(0);
+    assert_eq!(([bolt, heal, power].map(|k| odds(&l, k).0), l.nothing), ([1.0; 3], 0.0));
+    close(odds(&l, ball), (0.25, 0.25), 1e-9);
+    // Бросок и расчёт согласны.
+    let n = (0..4000u64).filter(|i| s.loot(half, 5, i.wrapping_mul(0x9E37_79B9_7F4A_7C15)).0[0].sample.iter().any(|x| x.0 == ball)).count();
+    assert!((n as f64 / 4000.0 - 0.25).abs() < 0.03, "{n}");
+    // Силу из обычного списка NPC не получит: об этом сказано.
+    let bad = charms(&mut s, "Bad", 0, 0, &[(1, power)]);
+    let (v, notes) = s.loot(bad, 5, 1);
+    assert!(v[0].shares.is_empty() && v[0].nothing == 1.0 && notes.len() == 1 && notes[0].contains("нет школы магии"), "{notes:?}");
+    // И список внутри самого себя не вешает расчёт.
+    s.edit(half, &[EOp::Add("Entries".into()), int("Entries[2].Entry.Level", 1), form("Entries[2].Entry.Spell", half), int("Entries[2].Entry.Count", 1)]).unwrap();
+    assert!(s.loot(half, 5, 1).1[0].contains("содержит сам себя"));
+}
+
+/// Таблица настроек движка: имя находится в любом написании, новая запись начинается со значения движка.
+#[test]
+fn engine_settings_are_known() {
+    use fk_core::settings::{all, find};
+    let (_t, mut s) = new();
+    assert!(all().len() > 3500 && all().iter().all(|x| find(x.name) == Some(x)), "таблица не по алфавиту");
+    assert!(all().iter().all(|x| x.value.is_none() == x.name.starts_with(['s', 'S'])), "у числа нет значения");
+    // В `Skyrim.esm` у этой настройки 76: там её уже поменяли.
+    for (n, want) in [("fjumpheightmin", Val::F32(64.0)), ("iMaxCharacterLevel", Val::Int(20)), ("bRegenNPCMagickaDuringCast", Val::Int(1)), ("fNobodyKnowsThis", Val::F32(0.0))] {
+        let k = s.create(*b"GMST", n).unwrap();
+        let v = fk_core::tree::find(&s.decode_winner(k).unwrap().1.nodes, "Value").unwrap().val().cloned();
+        assert_eq!(v, Some(want), "{n}");
+    }
+    assert_eq!(s.settings(["fJumpHeightMin", "fMinBuyMult", "fNobodyKnowsThis"]), [64.0, 1.0, 0.0]);
+    let k = s.resolve("fJumpHeightMin").unwrap();
+    s.edit(k, &[EOp::Set("Value".into(), EVal::Val(Val::F32(90.0)))]).unwrap();
+    assert_eq!(s.settings(["fJumpHeightMin"]), [90.0]);
+}
+
+/// Названия условий — как в CK и в игре: по другим их не найти ни в справке CK, ни в чужих уроках.
+#[test]
+fn conditions_are_called_as_in_the_ck() {
+    let s = fk_core::schema::schema();
+    for (id, n) in [(519, "GetIsLockBroken"), (680, "GetActivationHeight"), (681, "EPModSkillUsage_IsAdvanceSkill"), (725, "GetKnockStateEnum"), (732, "IsFlyingMountPatrolQueued"), (638, "IsInFriendStatewithPlayer")] {
+        assert_eq!(s.func(id).unwrap().name, n);
+    }
+    assert!(matches!(s.func(497).unwrap().params[0], fk_core::schema::ParamKind::Form), "у CanPayCrimeGold есть фракция");
+}

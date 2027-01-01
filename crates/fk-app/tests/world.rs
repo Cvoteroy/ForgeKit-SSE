@@ -387,6 +387,26 @@ fn copies_deletes_and_switches_follow_the_keys() {
     assert_eq!(t.pos(a), [was[0] + 1.0, was[1], was[2]]);
 }
 
+/// Ctrl+A выбирает всё, что видно, а снятый с показа вид не трогает; общие клавиши в окне мира работают тоже.
+#[test]
+fn everything_visible_is_chosen_at_once() {
+    let mut t = T::opened();
+    let at = t.on([0.0, -120.0, 0.0]);
+    t.click(at, PointerButton::Primary, 1);
+    t.key(Modifiers::COMMAND, K::A);
+    let all = t.ed().world.picked.clone();
+    assert!(t.crates().iter().all(|k| all.contains(k)));
+    t.key(Modifiers::NONE, K::D);
+    assert!(t.ed().world.picked.is_empty());
+    // Из списка команд — то же самое.
+    t.key(Modifiers { shift: true, ..Modifiers::COMMAND }, K::P);
+    t.h.event(egui::Event::Text("выбрать все".into()));
+    t.steps(2);
+    t.key(Modifiers::NONE, K::Enter);
+    t.steps(3);
+    assert_eq!(t.ed().world.picked, all);
+}
+
 #[test]
 fn records_are_dropped_from_the_table_and_replaced() {
     let mut t = T::opened();
