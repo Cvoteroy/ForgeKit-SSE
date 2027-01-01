@@ -2,13 +2,23 @@
 
 ## English
 
-This fork adds the following features to upstream `main` at `1136136`.
+This fork adds the following features to upstream `main` at `1442f3c`.
 
 | Feature | Where to find it | Implementation commit |
 | --- | --- | --- |
+| [Script colors and filters](#script-colors-and-filters) | Scripts → With source only / Active plugin only | [`0c93871`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/0c93871fbdfa11b0a2c9b2f03afdbe916a234817) |
 | [Search for a record type](#search-for-a-record-type) | New record → Type | [`c73a1c5`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/c73a1c5525b4d82ccaa2bf1690ddde5f40466981) |
 | [Player shortcut](#player-shortcut) | Quest → Aliases → Fill type | [`63d1fc3`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/63d1fc3842fba89986afee3c87bff49f72146eb0) |
 | [Numbered alias groups](#numbered-alias-groups) | Quest → Aliases → Group tree | [`47bdf59`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/47bdf59f261cc8dba70499aa2349b5f24511d38a) |
+
+### Script colors and filters
+
+In **Scripts**, the list uses the default text color when ForgeKit finds a `.psc` file and dim gray when it finds only a `.pex`. Hover over a name to check source availability. Compilation errors appear on the editor tab and leave the list color unchanged. The list includes sources from `Scripts.zip` and compiled scripts from indexed BSA archives. Use **Refresh** after adding files outside ForgeKit.
+
+Both filters start off and work together with the name search.
+
+- **With source only** hides scripts without a `.psc`. A saved `MyQuest.psc` stays visible even before its first build.
+- **Active plugin only** shows scripts attached to records or aliases in the active plugin, including fragment scripts. A helper called only from Papyrus code will be missing unless it also has a direct attachment. A script can appear for multiple plugins.
 
 ### Search for a record type
 
@@ -74,13 +84,23 @@ When you grow a group, check the lowest-numbered member first. If `Slot00` has a
 
 ## Русский
 
-Возможности форка по сравнению с веткой `main` исходного проекта на коммите `1136136`.
+Возможности форка по сравнению с веткой `main` исходного проекта на коммите `1442f3c`.
 
 | Возможность | Где найти | Коммит реализации |
 | --- | --- | --- |
+| [Цвета и фильтры скриптов](#цвета-и-фильтры-скриптов) | Скрипты → Только с исходниками / Только из активного плагина | [`0c93871`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/0c93871fbdfa11b0a2c9b2f03afdbe916a234817) |
 | [Поиск типа записи](#поиск-типа-записи) | Новая запись → Тип | [`c73a1c5`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/c73a1c5525b4d82ccaa2bf1690ddde5f40466981) |
 | [Быстрый выбор игрока](#быстрый-выбор-игрока) | Квест → Алиасы → Как заполняется | [`63d1fc3`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/63d1fc3842fba89986afee3c87bff49f72146eb0) |
 | [Группы нумерованных алиасов](#группы-нумерованных-алиасов) | Квест → Алиасы → Дерево групп | [`47bdf59`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/47bdf59f261cc8dba70499aa2349b5f24511d38a) |
+
+### Цвета и фильтры скриптов
+
+На вкладке **«Скрипты»** обычный цвет имени в списке означает, что ForgeKit нашёл `.psc`, приглушённый серый — что найден только `.pex`. При наведении на имя появляется подсказка о наличии исходника. Ошибки компиляции отмечаются на вкладке открытого скрипта и не меняют цвет в списке. Учитываются исходники из `Scripts.zip` и скрипты из проиндексированных архивов BSA. Если добавили файлы вне ForgeKit, нажмите **«Обновить»**.
+
+Оба фильтра по умолчанию выключены. Их можно сочетать друг с другом и с поиском по имени.
+
+- **«Только с исходниками»** скрывает скрипты без `.psc`. Например, сохранённый `MyQuest.psc` виден в списке ещё до первой компиляции.
+- **«Только из активного плагина»** показывает скрипты записей, алиасов и фрагментов активного плагина. Если вспомогательный скрипт только вызывается из кода Papyrus и нигде не прикреплён, он в выборку не попадёт. Один скрипт может использоваться в нескольких плагинах.
 
 ### Поиск типа записи
 
