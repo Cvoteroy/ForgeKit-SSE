@@ -1,5 +1,6 @@
 //! Редактор скриптов Papyrus и код фрагментов.
 use super::*;
+use crate::jobs::{Job, Poll};
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::{Color32, FontId};
 use fk_core::deeds::Shelf;
@@ -39,19 +40,38 @@ impl Doc {
     }
 }
 
+struct ScriptRow {
+    name: String,
+    key: String,
+    has_source: bool,
+}
+
+enum PluginScripts {
+    Loading(Job<HashSet<String>>),
+    Ready(HashSet<String>),
+}
+
+fn script_rows(sources: Vec<String>, compiled: Vec<String>) -> Vec<ScriptRow> {
+    let mut rows = std::collections::BTreeMap::new();
+    for name in sources {
+        rows.insert(name.to_lowercase(), (name, true));
+    }
+    for name in compiled {
+        rows.entry(name.to_lowercase()).or_insert((name, false));
+    }
+    rows.into_iter().map(|(key, (name, has_source))| ScriptRow { name, key, has_source }).collect()
+}
+
 /// Исходники и имена всех скриптов; собирается в фоне вместе со списком собранных.
 pub struct Sources {
     env: Env,
-    names: Vec<String>,
+    rows: Vec<ScriptRow>,
 }
 impl Sources {
     pub fn new(data: &std::path::Path, lib: &Arc<Library>) -> Sources {
         let env = Env::of_data(data, Some(lib.clone()));
-        let mut names = env.names();
-        names.extend(lib.names());
-        names.sort_by_cached_key(|x| x.to_lowercase());
-        names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-        Sources { env, names }
+        let rows = script_rows(env.names(), lib.names());
+        Sources { env, rows }
     }
 }
 
@@ -75,7 +95,10 @@ pub struct Code {
     pub docs: Vec<Doc>,
     cur: usize,
     env: Option<Env>,
-    names: Vec<String>,
+    rows: Vec<ScriptRow>,
+    sources_only: bool,
+    plugin_only: bool,
+    plugin_scripts: Option<(u64, PluginScripts)>,
     q: String,
     find: String,
     /// Поле поиска ждёт ввода.
@@ -99,9 +122,16 @@ impl Code {
     }
     pub fn set_sources(&mut self, s: Sources) {
         self.env = Some(s.env);
-        self.names = s.names;
+        self.rows = s.rows;
         // Появились новые определения: открытые скрипты нужно проверить заново.
         self.docs.iter_mut().for_each(|d| d.checked = "\0".into());
+    }
+    fn source_saved(&mut self, name: &str) {
+        let key = name.to_lowercase();
+        match self.rows.binary_search_by(|row| row.key.cmp(&key)) {
+            Ok(i) => self.rows[i].has_source = true,
+            Err(i) => self.rows.insert(i, ScriptRow { name: name.into(), key, has_source: true }),
+        }
     }
     /// Момент последней правки несохранённых скриптов.
     pub fn changed(&self) -> Option<Instant> {
@@ -353,7 +383,12 @@ impl Editor {
             ctx.request_repaint_after(Duration::from_millis(420));
             return;
         }
+        let had_errors = d.errors() > 0;
         self.compile_doc(i);
+        // Вкладки уже нарисованы в этом кадре.
+        if had_errors != (self.code.docs[i].errors() > 0) {
+            ctx.request_repaint();
+        }
     }
     fn compile_doc(&mut self, i: usize) -> Option<fk_core::pexfile::Pex> {
         let open: Vec<(String, String)> = self.code.docs.iter().enumerate().filter(|(j, d)| *j != i && d.dirty()).map(|(_, d)| (d.name.clone(), d.text.clone())).collect();
@@ -377,6 +412,7 @@ impl Editor {
         d.saved = Some(d.text.clone());
         let (name, text) = (d.name.clone(), d.text.clone());
         self.env().set_open(&name, &text);
+        self.code.source_saved(&name);
         if !compile {
             return Ok(true);
         }
@@ -439,6 +475,29 @@ impl Editor {
         });
     }
 
+    fn plugin_script_filter(&mut self, ui: &mut Ui) -> bool {
+        ui.checkbox(&mut self.code.plugin_only, t!("Только из активного плагина"));
+        if !self.code.plugin_only { return true }
+        let rev = self.s.revision;
+        if self.code.plugin_scripts.as_ref().is_none_or(|(at, _)| *at != rev) {
+            let s = self.s.share();
+            let job = Job::spawn(&self.work.ctx, move || s.own_scripts().into_iter().map(|n| n.to_lowercase()).collect());
+            self.code.plugin_scripts = Some((rev, PluginScripts::Loading(job)));
+        }
+        if let Some((_, PluginScripts::Loading(job))) = &self.code.plugin_scripts {
+            match job.poll() {
+                Poll::Ready(names) => self.code.plugin_scripts = Some((rev, PluginScripts::Ready(names))),
+                Poll::Wait => { ui.spinner(); return false }
+                Poll::Dead => {
+                    self.code.plugin_scripts = None;
+                    self.code.plugin_only = false;
+                    self.say(t!("Поиск прервался, подробности в crash.log"), true);
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn scripts_ui(&mut self, ui: &mut Ui) {
         self.watch_docs();
         self.env();
@@ -468,17 +527,32 @@ impl Editor {
                     self.ask = Some(Ask::new(AskKind::Script, String::new()));
                 }
             });
+            ui.checkbox(&mut self.code.sources_only, t!("Только с исходниками"));
+            if !self.plugin_script_filter(ui) { return }
+            let own = match &self.code.plugin_scripts {
+                Some((_, PluginScripts::Ready(names))) if self.code.plugin_only => Some(names),
+                _ => None,
+            };
             let q = self.code.q.to_lowercase();
-            let v: Vec<&String> = self.code.names.iter().filter(|n| n.to_lowercase().contains(&q)).collect();
+            let v: Vec<_> = self.code.rows.iter().filter(|row| {
+                (!self.code.sources_only || row.has_source) && row.key.contains(&q)
+                    && own.is_none_or(|names| names.contains(&row.key))
+            }).collect();
             ui.horizontal(|ui| {
                 ui.weak(tf!("Скриптов: {}", v.len()));
                 again = ui.small_button(t!("Обновить")).on_hover_text(t!("Перечитать папки скриптов: например, после распаковки исходников")).clicked();
                 many = ui.small_button(t!("Собрать много…")).on_hover_text(t!("Собрать все изменённые или выбранные скрипты разом")).clicked();
             });
             egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, 20.0, v.len(), |ui, r| {
-                for n in &v[r] {
-                    if ui.add(egui::Button::selectable(false, n.as_str()).min_size([ui.available_width(), 20.0].into())).clicked() {
-                        open = Some(n.to_string());
+                for row in &v[r] {
+                    let label = egui::RichText::new(&row.name);
+                    let (label, hint) = if row.has_source {
+                        (label, t!("Есть исходник (.psc)"))
+                    } else {
+                        (label.weak(), t!("Исходник (.psc) не найден"))
+                    };
+                    if ui.add(egui::Button::selectable(false, label).min_size([ui.available_width(), 20.0].into())).on_hover_text(hint).clicked() {
+                        open = Some(row.name.clone());
                     }
                 }
             });
@@ -890,7 +964,7 @@ impl Editor {
         let d = &self.code.docs[i];
         let Some((owner, word)) = typing::selection(ctx, d.field()).and_then(|s| typing::word_at(&d.text, s.0)) else { return };
         let (mut name, mut text) = (d.name.clone(), Some(d.text.clone()));
-        let known = |e: &Editor, n: &str| e.code.names.iter().find(|x| x.eq_ignore_ascii_case(n)).cloned();
+        let known = |e: &Editor, n: &str| e.code.rows.iter().find(|row| row.name.eq_ignore_ascii_case(n)).map(|row| row.name.clone());
         if let Some(o) = owner.and_then(|o| known(self, &o)) {
             text = self.env().text(&o);
             name = o;

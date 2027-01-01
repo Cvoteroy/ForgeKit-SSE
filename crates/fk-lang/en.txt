@@ -302,6 +302,10 @@ Y небо · 8 трава · 1 прозрачно, скрыто · Alt+1 пок
 Компилятор CK не собрал {n}	The CK compiler failed to build {n}
 Компилятор CK не запустился: {e}	The CK compiler did not start: {e}
 Найти скрипт	Find script
+Только с исходниками	With source only
+Только из активного плагина	Active plugin only
+Есть исходник (.psc)	Source (.psc) available
+Исходник (.psc) не найден	Source (.psc) not found
 + Скрипт	+ Script
 Скриптов: {}	Scripts: {}
 Обновить	Refresh

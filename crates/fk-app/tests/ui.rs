@@ -367,6 +367,94 @@ fn quest_window_builds_a_quest_with_dialog_code_and_scene() {
 }
 
 #[test]
+fn script_filter_keeps_uncompiled_sources() {
+    let (t, mut h) = harness();
+    for path in ["Source/Scripts/OnlySource.psc", "Scripts/Source/BothFiles.psc", "Scripts/bothfiles.pex", "Scripts/OnlyCompiled.pex"] {
+        let p = t.path().join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "").unwrap();
+    }
+    steps(&mut h, 3);
+    click(&mut h, "Скрипты");
+    click(&mut h, "Обновить");
+    let start = std::time::Instant::now();
+    while h.query_by_label("OnlyCompiled").is_none() {
+        assert!(start.elapsed().as_secs() < 10);
+        steps(&mut h, 1);
+    }
+    assert!(h.query_by_label("Скриптов: 3").is_some());
+    for (name, hint) in [
+        ("BothFiles", "Есть исходник (.psc)"),
+        ("OnlySource", "Есть исходник (.psc)"),
+        ("OnlyCompiled", "Исходник (.psc) не найден"),
+    ] {
+        h.get_by_label(name).hover();
+        h.run_steps(8);
+        assert!(h.query_by_label(hint).is_some(), "{name}");
+    }
+    click(&mut h, "Только с исходниками");
+    assert!(h.query_by_label("OnlyCompiled").is_none());
+    assert!(h.query_by_label("OnlySource").is_some());
+    assert!(h.query_by_label("BothFiles").is_some());
+    assert!(h.query_by_label("Скриптов: 2").is_some());
+    click(&mut h, "Только с исходниками");
+    assert!(h.query_by_label("OnlyCompiled").is_some());
+    let k = ed(&mut h).s.resolve("AlphaSword").unwrap();
+    ed(&mut h).s.edit(k, &[
+        EOp::AddScript("Scripts".into(), "onlysource".into()),
+        EOp::AddScript("Scripts".into(), "OnlyCompiled".into()),
+    ]).unwrap();
+    click(&mut h, "Только из активного плагина");
+    let wait_count = |h: &mut Harness<'static, fk_app::App>, count: usize| {
+        let start = std::time::Instant::now();
+        while h.query_by_label(&format!("Скриптов: {count}")).is_none() {
+            assert!(start.elapsed().as_secs() < 5, "ожидалось скриптов: {count}");
+            steps(h, 1);
+        }
+    };
+    wait_count(&mut h, 2);
+    assert!(h.query_by_label("BothFiles").is_none());
+    click(&mut h, "Только с исходниками");
+    assert!(h.query_by_label("OnlySource").is_some());
+    assert!(h.query_by_label("OnlyCompiled").is_none());
+    ed(&mut h).s.undo().unwrap();
+    wait_count(&mut h, 0);
+    ed(&mut h).s.redo().unwrap();
+    wait_count(&mut h, 1);
+    click(&mut h, "Только из активного плагина");
+    assert!(h.query_by_label("BothFiles").is_some());
+}
+
+#[test]
+fn script_list_shows_source_even_when_opening_invalid_code() {
+    let (t, mut h) = harness();
+    let src = t.path().join("Source/Scripts");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(t.path().join("Scripts")).unwrap();
+    std::fs::write(src.join("BrokenQuest.psc"), "ScriptName BrokenQuest\n").unwrap();
+    let old = fk_core::scripts::build_all(t.path(), None, &[], &["BrokenQuest".into()], &|| true)
+        .pop().unwrap().pex.unwrap();
+    let pex = t.path().join("Scripts/BrokenQuest.pex");
+    std::fs::write(&pex, &old).unwrap();
+    std::fs::write(src.join("BrokenQuest.psc"), "ScriptName BrokenQuest\ndontcompile\n").unwrap();
+    steps(&mut h, 3);
+    click(&mut h, "Скрипты");
+    click(&mut h, "Обновить");
+    let start = std::time::Instant::now();
+    while h.query_by_label("BrokenQuest").is_none() {
+        assert!(start.elapsed().as_secs() < 10);
+        steps(&mut h, 1);
+    }
+    click(&mut h, "BrokenQuest");
+    let code = &ed(&mut h).code;
+    assert!(!code.dirty() && code.docs[0].diags.iter().any(|d| !d.warn));
+    h.query_all_by_label("BrokenQuest").next().unwrap().hover();
+    h.run_steps(8);
+    assert!(h.query_by_label("Есть исходник (.psc)").is_some());
+    assert_eq!(std::fs::read(pex).unwrap(), old);
+}
+
+#[test]
 fn script_editor_shows_errors_and_builds() {
     let (t, mut h) = harness();
     isolate();
@@ -384,6 +472,23 @@ fn script_editor_shows_errors_and_builds() {
     let e = ed(&mut h);
     assert!(e.code.docs[0].diags.is_empty() && !e.code.dirty(), "{:?}", e.code.docs[0].diags);
     assert!(t.path().join("Scripts/UiScript.pex").is_file());
+    let old = std::fs::read(t.path().join("Scripts/UiScript.pex")).unwrap();
+    let valid = e.code.docs[0].text.clone();
+    e.code.docs[0].text.push_str("dontcompile\n");
+    h.key_press(eframe::egui::Key::F7);
+    steps(&mut h, 3);
+    assert_eq!(std::fs::read(t.path().join("Scripts/UiScript.pex")).unwrap(), old);
+    assert!(!ed(&mut h).code.docs[0].diags.is_empty());
+    click(&mut h, "Обновить");
+    h.query_all_by_label("UiScript").next().unwrap().hover();
+    h.run_steps(8);
+    assert!(h.query_by_label("Есть исходник (.psc)").is_some());
+    ed(&mut h).code.docs[0].text = valid;
+    h.key_press(eframe::egui::Key::F7);
+    steps(&mut h, 3);
+    h.query_all_by_label("UiScript").next().unwrap().hover();
+    h.run_steps(8);
+    assert!(h.query_by_label("Есть исходник (.psc)").is_some());
 }
 
 #[test]
