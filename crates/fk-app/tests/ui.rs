@@ -1617,36 +1617,6 @@ fn a_chest_shows_what_drops_from_it() {
     assert_eq!(seen, [true; 3]);
 }
 
-/// Настройку движка можно найти, даже если записи для неё ещё нет: в таблице её не видно.
-#[test]
-fn engine_settings_are_found_when_creating_one() {
-    use eframe::egui::{Event, Key as K, Modifiers};
-    let (_t, mut h) = harness();
-    let have = ed(&mut h).s.create(*b"GMST", "fJumpHeightMin").unwrap();
-    ed(&mut h).open(have);
-    steps(&mut h, 3);
-    let ask = |h: &mut Harness<'static, fk_app::App>, t: &str| {
-        h.key_press_modifiers(Modifiers::COMMAND, K::N);
-        steps(h, 3);
-        h.event(Event::Text(t.into()));
-        steps(h, 3);
-    };
-    ask(&mut h, "LootWeight");
-    assert!(h.query_by_label_contains("Настройки движка: 1.").is_some());
-    h.get_by_label_contains("fSpecialLootWeighting").click();
-    steps(&mut h, 3);
-    click(&mut h, "Создать");
-    let k = ed(&mut h).s.resolve("fSpecialLootWeighting").unwrap();
-    assert_eq!((ed(&mut h).current, ed(&mut h).s.f32_at(k, "Value")), (Some(k), Some(4.0)));
-    // Запись уже есть — открывается она.
-    ask(&mut h, "JumpHeightMin");
-    h.get_by_label("fJumpHeightMin 64").click();
-    steps(&mut h, 3);
-    assert!(ed(&mut h).current == Some(have) && h.query_by_label("Создать").is_none());
-    ask(&mut h, "fNobodyKnowsThis");
-    assert!(h.query_by_label("Движок настройки с таким именем не знает").is_some());
-}
-
 #[test]
 fn spell_lists_ask_for_a_skill() {
     let (_t, mut h) = harness();

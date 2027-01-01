@@ -22,12 +22,11 @@ A new first tab of the quest window: *Story*. The classic tabs are still there. 
 - World window: Ctrl+A selects everything visible. Ctrl with +, − and 0 changes the size of the whole window. F11 full screen, Ctrl+O other plugins, Ctrl+, settings, mouse side buttons back and forward.
 - All of them can be changed in *Edit → Keys*.
 
-**New and changed: rules of the Creation Kit and the game**
+**New and changed: closer to the Creation Kit and the game**
 - Unique NPCs of a location are listed in its record, as the Creation Kit does, including what a mod takes out of a location of another plugin.
-- *Find cover* follows the rules of the Creation Kit: long edges are measured in parts and cut where the wall changes.
+- *Find cover* measures long edges in parts and cuts them where the wall changes, as the Creation Kit does.
 - *What drops* matches the game. *Special loot* lists show the better items they can give above the level of the player.
 - Spells an NPC takes from leveled lists depend on its skill in each school of magic, not on its level.
-- A new *Game Setting* record lists the 3,510 settings the game knows, with their built-in values.
 - Replies of a topic are shown in the order in which the game puts them.
 - *Start Game Enabled* cannot be switched on for a quest started by a Story Manager event: the game clears it.
 

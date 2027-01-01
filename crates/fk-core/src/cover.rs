@@ -66,7 +66,7 @@ fn lay(f: &mut Face, e: usize, high: u16, sides: u16) -> bool {
     true
 }
 
-/// Что считать укрытием. Размеры и порядок замера — из кода CK («Find Cover Edges»), сверены с укрытиями игры.
+/// Что считать укрытием. Размеры и порядок замера — как у «Find Cover Edges» в CK, сверены с укрытиями игры.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rules {
     /// Стена не дальше этого от края навмеша.

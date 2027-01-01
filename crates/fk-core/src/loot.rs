@@ -1,7 +1,7 @@
 //! Что выпадет: списки уровней, сундуки, комплекты одежды, вещи и заклинания NPC. В CK это «Preview Calculated Result».
 //!
 //! CK показывает один случайный бросок. Здесь вероятности считаются точно, а бросок — рядом, для примера.
-//! Правила прочитаны в коде `SkyrimSE.exe` 1.7.104, рядом с запущенной игрой не сверены:
+//! Правила подсчёта, рядом с запущенной игрой не сверены:
 //! - без флагов выбирается одна запись из тех, чей уровень самый высокий, но не выше заданного;
 //! - «со всех уровней» — одна из всех, что не выше заданного; строку с уровнем 0 игра не берёт никогда;
 //! - «использовать все» отменяет оба выбора и выдаёт список целиком, но уступает флагу «для каждого предмета»;
@@ -21,9 +21,9 @@ const INVENTORY: i64 = 1 << 8;
 const SPELLS: i64 = 1 << 3;
 const STATS: i64 = 1 << 1;
 /// Настройки «особой добычи»: слагаемые и множители нижней границы, затем верхней, в конце степень случайного числа.
-const LUCK: [&str; 9] = [
-    "fSpecialLootMinPCLevelMult", "fSpecialLootMinPCLevelBase", "fSpecialLootMinZoneLevelBase", "fSpecialLootMinZoneLevelMult",
-    "fSpecialLootMaxPCLevelMult", "fSpecialLootMaxPCLevelBase", "fSpecialLootMaxZoneLevelBase", "fSpecialLootMaxZoneLevelMult", "fSpecialLootWeighting",
+const LUCK: [(&str, f64); 9] = [
+    ("fSpecialLootMinPCLevelMult", 0.5), ("fSpecialLootMinPCLevelBase", 0.0), ("fSpecialLootMinZoneLevelBase", 0.0), ("fSpecialLootMinZoneLevelMult", 0.5),
+    ("fSpecialLootMaxPCLevelMult", 1.0), ("fSpecialLootMaxPCLevelBase", 0.0), ("fSpecialLootMaxZoneLevelBase", 0.0), ("fSpecialLootMaxZoneLevelMult", 1.5), ("fSpecialLootWeighting", 4.0),
 ];
 
 /// Предмет: какова вероятность получить хотя бы один и сколько их в среднем.

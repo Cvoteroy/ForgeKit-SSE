@@ -5813,9 +5813,6 @@ F7 собрать · Ctrl+F найти, F3 и Shift+F3 дальше и наза�
 Замен: {n}	Replaced: {n}
 Раньше	Previous
 {}: нет школы магии, из списка игра такое не берёт	{}: no school of magic, the game does not take it from a list
-Движок настройки с таким именем не знает	The engine has no setting with this name
-Настройки движка: {}. Справа значение, которое действует без записи	Engine settings: {}. On the right is the value in force without a record
-Подставить имя; если запись уже есть, откроется она	Use this name; if a record already exists, it opens
 Навык магии у NPC	NPC magic skill
 Особая добыча: уровень игра берёт случайный, обычно чуть выше уровня игрока	Special loot: the game takes a random level, usually slightly above the player's
 текст	text
