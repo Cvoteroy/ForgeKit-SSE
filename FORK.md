@@ -2,42 +2,132 @@
 
 ## English
 
-Compared with upstream `main` (`fa61d97`), this fork adds two features under **Quest → Aliases**.
+This fork adds the following features to upstream `main` at `fa61d97`.
+
+| Feature | Where to find it | Implementation commit |
+| --- | --- | --- |
+| [Search for a record type](#search-for-a-record-type) | New record → Type | [`c73a1c5`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/c73a1c5525b4d82ccaa2bf1690ddde5f40466981) |
+| [Player shortcut](#player-shortcut) | Quest → Aliases → Fill type | [`63d1fc3`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/63d1fc3842fba89986afee3c87bff49f72146eb0) |
+| [Numbered alias groups](#numbered-alias-groups) | Quest → Aliases → Group tree | [`47bdf59`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/47bdf59f261cc8dba70499aa2349b5f24511d38a) |
+
+### Search for a record type
+
+Press `Ctrl+N` and open **Type**. Start typing immediately to narrow the list of types you can create. Each row shows the name in the current interface language and the four-character record code.
+
+| Try typing | What matches |
+| --- | --- |
+| `ques` | **Quest · QUST** in English |
+| `qust` | The quest type in any interface language |
+| `que qu` | **Quest · QUST** because the name contains `que` and the code contains `qu` |
+
+The search ignores case. Every space-separated term must match somewhere in the same row, in any order. Click a result to select it and return to **EditorID**. You can enter the ID before choosing the type. Your text stays in place.
+
+Press `Esc` to close the list without changing the selection. Clear the search or reopen the list to browse all available types from the top.
 
 ### Player shortcut
 
-Select a reference alias and choose **Player** in the fill menu, just above **Specific Reference**. This works for individual aliases even when the group tree is off. The option is enabled when `Skyrim.esm` is loaded.
+In **Quest → Aliases**, select a reference alias and choose **Player** under **Fill type**. ForgeKit assigns the player immediately, without opening the reference picker. The shortcut works with **Group tree** on or off. Load `Skyrim.esm` to enable it.
 
-ForgeKit sets **Specific Reference → PlayerRef** (`00000014`) without opening the reference picker. Existing aliases that point directly to PlayerRef also display **Player**. **Unique NPC → Player** (`00000007`) remains a separate choice.
+| Choice | What the plugin stores |
+| --- | --- |
+| **Player** | **Specific reference** pointing to `PlayerRef` (`00000014`), the player in the world |
+| **Unique actor → Player** | A unique actor fill using the base NPC record `Player` (`00000007`) |
 
-### Edit numbered aliases as a group
+Existing aliases that point directly to `PlayerRef` also display **Player**. To pick a different reference, switch to **Specific reference** and choose the target.
 
-If a quest has twelve slots named `Slot00` through `Slot11`, you can add an inventory item to all twelve in one edit. You can still select `Slot04` to give just that alias an extra item.
+### Numbered alias groups
 
-ForgeKit groups two or more aliases of the same kind when their names share a case-sensitive prefix followed by digits. Gaps are fine. Reference and location aliases form separate groups. Opening the tree leaves names and fill order untouched. The plugin stores ordinary aliases without extra group data.
+For a quest with twelve follower slots, select **Slot (12)** to add an inventory item to all twelve. Select **Slot04** to give just that follower an extra item. A group edit can be undone in one step.
 
-- **Navigate.** Click the arrow to expand or collapse a group. Click its name to edit the group, or a member to edit it individually. Turn off **Group tree** to change the fill order.
-- **Edit together.** The group panel uses the lowest-numbered member as its starting point. Only the setting you change applies to everyone. You can undo the group edit in one step. If lists differ, edit existing entries individually.
-- **Manage members.** Create a group, include existing aliases, rename the group or renumber members from `00` while keeping their alias IDs. Growing a group copies fields and scripts from the lowest-numbered member. Shrinking it proposes removing the highest numbers first. ForgeKit lists the affected aliases and blocks deletion if it finds references to them.
-- **Spot differences.** A warning on the right shows how many members differ from the most common configuration. Hover over a marked member to see which fields differ. In the example above, only `Slot04` is marked if the other eleven match. If several configurations tie for first place, all members are marked.
+#### How the tree finds groups
+
+Enable **Group tree** in **Quest → Aliases**. ForgeKit groups two or more aliases of the same kind when their names share a case-sensitive prefix followed by digits.
+
+- `Slot00`, `Slot01` and `Slot04` form one group even with gaps in the numbering.
+- `slot02` has a different prefix. `Slot` has no number. Neither joins that group.
+- Reference and location aliases always form separate groups.
+
+Click the arrow to expand or collapse a group. Click its name to edit the group without toggling it. Turn the tree off to change the fill order. Switching views preserves names and order. The plugin stores ordinary aliases, with no extra group data.
+
+#### Editing and comparing members
+
+The group panel starts from the lowest-numbered member. Only the setting you change applies to everyone. For example, changing a flag preserves each member’s inventory. If lists differ, edit existing entries on individual members.
+
+The warning count on the right shows how many members differ from the most common configuration. Hover over the group warning for a summary or a member warning for the fields that differ. If only `Slot04` has the extra item, the group shows **⚠ 1**. If multiple configurations tie for first place, all members are marked.
+
+#### Managing membership
+
+| Action | Result |
+| --- | --- |
+| **+ Group** | Choose reference or location aliases, a base name such as `Slot` and a total of 2–999 members. The base name cannot end in a digit. Existing matches count toward the total. |
+| **+ To group…** | Bring existing aliases into the group by renaming them. They keep their fields, scripts and alias IDs. |
+| Change the base name | Replace the common prefix and keep the existing numeric suffixes. |
+| **Renumber** | Close gaps by numbering names from `00`. Existing alias IDs stay the same. |
+| Increase the count | Copy fields and scripts from the lowest-numbered member into new aliases with their own IDs. Resizing also renumbers names from `00`. |
+| Decrease the count | Review the highest-numbered members proposed for removal. ForgeKit blocks deletion if it finds references to them. |
 
 ## Русский
 
-По сравнению с веткой `main` исходного проекта (`fa61d97`) в разделе **Квест → Алиасы** появились две возможности.
+Возможности форка по сравнению с веткой `main` исходного проекта на коммите `fa61d97`.
+
+| Возможность | Где найти | Коммит реализации |
+| --- | --- | --- |
+| [Поиск типа записи](#поиск-типа-записи) | Новая запись → Тип | [`c73a1c5`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/c73a1c5525b4d82ccaa2bf1690ddde5f40466981) |
+| [Быстрый выбор игрока](#быстрый-выбор-игрока) | Квест → Алиасы → Как заполняется | [`63d1fc3`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/63d1fc3842fba89986afee3c87bff49f72146eb0) |
+| [Группы нумерованных алиасов](#группы-нумерованных-алиасов) | Квест → Алиасы → Дерево групп | [`47bdf59`](https://github.com/Cvoteroy/ForgeKit-SSE/commit/47bdf59f261cc8dba70499aa2349b5f24511d38a) |
+
+### Поиск типа записи
+
+Нажмите `Ctrl+N`, раскройте список **«Тип»** и сразу начните печатать. Поиск отбирает доступные для создания типы записей. В каждой строке видны название на языке интерфейса и четырёхсимвольный код типа.
+
+| Что ввести | Что найдётся |
+| --- | --- |
+| `квес` | **Квест · QUST** в русском интерфейсе |
+| `qust` | Тип записи квеста на любом языке интерфейса |
+| `кве qu` | **Квест · QUST**, потому что `кве` входит в название, а `qu` — в код |
+
+Регистр и порядок слов не важны. Все части запроса, разделённые пробелами, должны встретиться в одной строке. Щёлкните по результату, чтобы выбрать тип и вернуться в поле **EditorID**. Если вы уже ввели идентификатор, он сохранится.
+
+Нажмите `Esc`, чтобы закрыть список без изменения выбора. Очистите поиск или откройте список заново, чтобы просмотреть все доступные типы с начала.
 
 ### Быстрый выбор игрока
 
-Выберите ссылочный алиас и откройте список «Как заполняется». Пункт **«Игрок»** находится прямо перед «Конкретным объектом». Он доступен при загруженном `Skyrim.esm` и работает для отдельных алиасов даже при выключенном дереве групп.
+В разделе **«Квест → Алиасы»** выберите ссылочный алиас и в списке **«Как заполняется»** нажмите **«Игрок»**. Редактор сразу назначит игрока без окна выбора объекта. Пункт доступен при загруженном `Skyrim.esm` и работает даже при выключенном дереве групп.
 
-Редактор сразу устанавливает «Конкретный объект → PlayerRef» (`00000014`) без окна поиска. Если алиас уже указывает напрямую на PlayerRef, в списке тоже отображается «Игрок». Вариант «Уникальный NPC → Player» (`00000007`) остаётся доступен отдельно.
+| Вариант | Что сохраняется в плагине |
+| --- | --- |
+| **Игрок** | Способ заполнения «Конкретный объект» со ссылкой на `PlayerRef` (`00000014`) — игрока в мире |
+| **Уникальный NPC → Player** | Способ заполнения «Уникальный NPC» с базовой записью персонажа `Player` (`00000007`) |
 
-### Групповая правка нумерованных алиасов
+Если алиас уже ссылается напрямую на `PlayerRef`, в списке тоже отображается «Игрок». Чтобы назначить другую ссылку, переключитесь на «Конкретный объект» и выберите цель.
 
-Если в квесте двенадцать слотов от `Slot00` до `Slot11`, теперь можно за один раз добавить предмет в инвентарь всех двенадцати. А если дополнительный предмет нужен только `Slot04`, его по-прежнему можно выбрать отдельно.
+### Группы нумерованных алиасов
 
-ForgeKit объединяет в группу два и более алиаса одного типа, если у них совпадает часть имени перед конечными цифрами. Регистр важен, пропуски в нумерации допустимы. Ссылки и локации группируются отдельно. Открытие дерева сохраняет имена и порядок заполнения. В плагине остаются обычные алиасы без дополнительных данных о группах.
+Допустим, в квесте двенадцать слотов для спутников. Выберите **Slot (12)**, чтобы добавить предмет в инвентарь всех двенадцати. Выберите **Slot04**, чтобы выдать дополнительный предмет только этому спутнику. Общую правку можно отменить одним действием.
 
-- **Навигация.** Стрелка раскрывает и сворачивает группу. Клик по названию открывает общие настройки, клик по участнику — его собственные. Чтобы изменить порядок заполнения, отключите «Дерево групп».
-- **Общие настройки.** Панель показывает значения участника с наименьшим номером в имени. На всех распространяется только изменённая настройка. Правку можно отменить одним действием. Если состав списков различается, существующие элементы нужно править по отдельности.
-- **Состав группы.** Можно создать группу, включить в неё существующие алиасы, изменить общее имя или перенумеровать участников с `00`, сохранив их AliasID. При расширении группы редактор копирует поля и скрипты участника с наименьшим номером. При сокращении предлагает удалить алиасы с конца нумерации. Перед удалением показывает список и блокирует операцию, если находит ссылки на эти алиасы.
-- **Расхождения.** Значок справа от группы показывает, сколько участников отличаются от самого распространённого варианта. Наведите курсор на значок у участника, чтобы увидеть различающиеся поля. В примере выше отметка появится только у `Slot04`, если остальные одиннадцать одинаковы. Если несколько вариантов делят первое место по частоте, отметки получат все участники.
+#### Как дерево определяет группы
+
+Включите **«Дерево групп»** в разделе **«Квест → Алиасы»**. ForgeKit объединяет два и более алиаса одного вида, если у них совпадает часть имени перед конечными цифрами. Регистр важен.
+
+- `Slot00`, `Slot01` и `Slot04` образуют одну группу даже с пропусками в нумерации.
+- У `slot02` другая первая буква, а у `Slot` нет номера. Оба останутся вне этой группы.
+- Ссылочные алиасы и алиасы локаций всегда группируются отдельно.
+
+Стрелка раскрывает и сворачивает группу. Клик по названию открывает общие настройки, оставляя ветку в прежнем состоянии. Для изменения порядка заполнения отключите дерево. Само переключение сохраняет имена и порядок. В плагине остаются обычные алиасы без дополнительных данных о группах.
+
+#### Общие правки и сравнение участников
+
+За основу панель группы берёт участника с наименьшим номером в имени. На всех распространяется только изменённая настройка. Например, при изменении флага у каждого участника сохранится собственный инвентарь. Если состав списков различается, существующие элементы нужно править у отдельных участников.
+
+Число справа от группы показывает, сколько участников отличаются от самого распространённого варианта. Наведите курсор на предупреждение у группы, чтобы увидеть сводку, или у участника, чтобы узнать, какие поля расходятся. Если дополнительный предмет есть только у `Slot04`, у группы появится **⚠ 1**. Если несколько вариантов делят первое место по частоте, отметки получат все участники.
+
+#### Управление составом
+
+| Действие | Результат |
+| --- | --- |
+| **«+ Группа»** | Выберите вид алиасов, базовое имя вроде `Slot` и общее количество от 2 до 999. Имя не должно заканчиваться цифрой. Уже существующие алиасы с подходящими именами входят в это количество. |
+| **«+ В группу…»** | Редактор переименует выбранные алиасы, сохранив их поля, скрипты и AliasID. |
+| Изменить базовое имя | Заменится общая часть имени. Номера в конце имён сохранятся. |
+| **«Упорядочить»** | Нумерация в именах пойдёт подряд с `00`, без изменения AliasID. |
+| Увеличить количество | Новые алиасы получат собственные AliasID, а поля и скрипты скопируются от участника с наименьшим номером. При изменении размера группы имена также нумеруются заново с `00`. |
+| Уменьшить количество | Перед подтверждением редактор покажет, какие алиасы с наибольшими номерами будут удалены. Если на них найдутся ссылки, редактор заблокирует удаление. |
